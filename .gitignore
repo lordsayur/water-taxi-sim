@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.DS_Store
+
+# Graphify knowledge graph (regenerable; contains a machine-local interpreter path)
+graphify-out/
+
+# Agent scratch/state
+.kilo/agent-manager.json
+
+# Env / secrets
+.env
+.env.*

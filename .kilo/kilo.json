@@ -1,0 +1,4 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "plugin": ["file:///workspaces/water-taxi/.kilo/plugins/graphify.js"]
+}
