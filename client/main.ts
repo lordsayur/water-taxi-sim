@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import boatUrl from './assets/boat.glb?url';
 import {
   WAVES,
   WAKE,
@@ -245,35 +247,39 @@ scene.add(sunLight);
 
 const boat = createBoat([0, 0, 0]);
 const boatGroup = new THREE.Group();
-const hullMat = new THREE.MeshStandardMaterial({ color: 0xf2c14e });
-const hull = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.9, 8), hullMat);
-hull.position.y = -0.1;
-const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.7, 2.6), new THREE.MeshStandardMaterial({ color: 0xffffff }));
-cabin.position.set(0, 0.75, 0.4);
-const lid = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.02, 7.9), new THREE.MeshBasicMaterial());
-(lid.material as THREE.MeshBasicMaterial).colorWrite = false;
-lid.position.y = 0.29;
 
-const engine = new THREE.Group();
-engine.position.set(BOAT.prop[0], BOAT.prop[1], BOAT.prop[2]);
-const engineMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.6, metalness: 0.4 });
-const cowling = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.6), engineMat);
-cowling.position.set(0, 0.7, -0.1);
-const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.95, 0.2), engineMat);
-leg.position.set(0, 0.15, -0.1);
-const skeg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.6), engineMat);
-skeg.position.set(0, -0.35, -0.15);
-const prop = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.18, 0.18, 0.06, 8).rotateX(Math.PI / 2),
-  new THREE.MeshStandardMaterial({ color: 0xd9d9d9, metalness: 0.7, roughness: 0.35 }),
-);
-prop.position.set(0, -0.5, -0.35);
-engine.add(cowling, leg, skeg, prop);
-let engineAngle = 0;
-boatGroup.add(hull, cabin, engine, lid);
-hull.renderOrder = 0;
-cabin.renderOrder = 0;
-lid.renderOrder = 1;
+// Depth-only material for the hull's WaterMask: writes depth, no colour, so water
+// fragments behind the opening fail the depth test (plan 6.5 A).
+const waterMaskMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+
+// boat.glb source: an OBJ in 3ds-Max axes (Y-up on import), 270 units long on +X
+// with the bow at +X and a built-in outboard at the stern. Scale to 8 m, yaw so the
+// bow faces +z (three.js forward), then reuse the post-transform bbox to recentre
+// on the body origin and sit the keel at -0.55 m. The WaterMask node is the
+// cockpit cap generated from the hull rim.
+new GLTFLoader().load(boatUrl, (gltf) => {
+  const model = gltf.scene;
+  model.scale.setScalar(8 / new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).x);
+  model.rotation.y = -Math.PI / 2;
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model);
+  const center = box.getCenter(new THREE.Vector3());
+  model.position.set(-center.x, -0.55 - box.min.y, -center.z);
+  model.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    if (o.name === 'WaterMask') {
+      o.material = waterMaskMat;
+      o.renderOrder = 1;
+    } else {
+      o.renderOrder = 0;
+      const m = o.material as THREE.MeshStandardMaterial;
+      m.roughness = 0.7;
+      m.metalness = 0.1;
+    }
+  });
+  boatGroup.add(model);
+});
+
 water.renderOrder = 2;
 scene.add(boatGroup);
 
@@ -398,8 +404,6 @@ function frame() {
 
   boatGroup.position.set(boat.pos[0], boat.pos[1], boat.pos[2]);
   boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
-  engineAngle += (steer * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
-  engine.rotation.y = engineAngle;
   for (const d of debris) {
     d.mesh.position.set(d.body.pos[0], d.body.pos[1], d.body.pos[2]);
     d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);

@@ -261,9 +261,53 @@ grad += dh/dr · (p − source)/r
 - **Evaluate `wake()` in the vertex shader** and pass it to the fragment shader as a varying. Evaluating 64 sources per pixel is far more work than per vertex, for nearly the same look.
 - Foam trail (GPU only): per source, `foam += power · exp(−τ/1.8) · exp(−r²/(0.5 + 0.35τ)²) · step(0.25, τ)`. Add crest foam `0.45 · smoothstep(0.05, 0.12, h)`, then break it up with two octaves of value noise (scales 2.3 and 7.1, drifting with time). Final: `mix(col, (0.7, 0.72, 0.66), 0.85 · smoothstep(1 − foam, 1.2 − foam, grain))`.
 
-### 6.5 Keep water out of the open hull
+### 6.5 Keep water out of the boat interior
 
-The water plane passes through the boat. Add an invisible "lid" mesh spanning gunwale to gunwale with `colorWrite: false`. Draw the boat first (renderOrder 0), then the lid (1), then the water (2). The lid writes depth only, so water inside the hull fails the depth test while the floor and seats stay visible.
+The water is one continuous plane, so it passes straight through any boat whose inside is modelled: an open hull, a cockpit, a cabin, or a deck below the waterline. The water's shape is also what the physics uses, so fix this **only in rendering**; never move or cut the water surface itself. Buoyancy is unaffected either way.
+
+Pick the method by where the camera can be:
+
+| Method | Works when | Fails when |
+|---|---|---|
+| A. Depth-only lid (default) | The camera stays outside the hull opening (third-person chase or orbit) | The camera goes below the lid, inside the boat (first-person, seated passenger, cabin view) |
+| B. Interior clip volume in the water shader | Any camera position, including inside the cabin | Only as accurate as the interior shape you describe |
+
+Use A for a third-person game, and add B as soon as any camera can enter the boat. Both can run together.
+
+#### A. Depth-only lid (what the prototype uses)
+
+1. **Mask shape.** A mesh that exactly covers every opening where you could see down into the hull: the gunwale outline of an open boat, a cockpit well, and any hatches. It must sit **on the opening's edge**, not above it. Then every line of sight that crosses it is heading into the interior, where the real hull walls would hide the outside water anyway, so masking is exact. Inset it 1 to 2 cm from the rim so it never shows past the hull edge or flickers against the hull (z-fighting).
+2. **Material.** Colour writes off, depth writes and depth test on, double-sided, no lighting. In three.js that is `new MeshBasicMaterial({ colorWrite: false, side: DoubleSide })`.
+3. **Draw order: boat → mask → water.** In three.js set `renderOrder` to 0 for the boat meshes, 1 for the mask, and 2 for the water. The boat's interior (floor, seats) draws first and stays visible. The mask then writes a nearer depth over the opening, so water fragments behind it fail the depth test.
+4. **Parenting.** Make the mask a child of the boat so it follows every heave, pitch and roll. Exclude it from shadow casting, raycasts or picking, and collision.
+5. **Procedurally built hull (like the prototype):** build the mask from the same vertices as the hull, as a strip between the port and starboard gunwale vertices at each station. It then matches the rim exactly.
+6. **Imported model (glTF, FBX):** have the artist add a mesh node named `WaterMask` that caps each opening at the rim. At load time, find it by name, swap its material for the depth-only one, and set its render order. If the model has no mask, generate one: take the boat's top outline (from the artist, or by projecting the hull's top edge loop) and triangulate it at gunwale height. Also check the model is in metres, has +z forward, and has its origin where the physics puts the centre of mass (see section 1).
+7. **Anything you draw after the water** (particles, transparent glass, spray) is also hidden behind the mask. Draw those before the mask, or keep them out of the opening.
+
+Why depth and not the stencil buffer: a stencil mask hides water by screen position alone. From a low camera, a wave crest *in front of* the boat would then be wrongly cut out. The depth test keeps nearer water, so it gets that case right.
+
+#### B. Interior clip volume in the water shader
+
+1. Describe the interior in the **boat's local frame** as simple solids: an outline that tapers to the bow and runs from keel height to gunwale height, or one to three boxes or capsules for a cabin model. Reuse the hull's half-width function when the hull is procedural. For imported models, have the artist add simple named volume nodes (for example `InteriorVolume_*`) and read their bounds at load time.
+2. Every frame, upload the boat's world-to-local matrix (`inverse(boat.matrixWorld)`) as a uniform. For several boats, upload an array of matrices plus a boat count.
+3. In the water fragment shader:
+
+```glsl
+uniform mat4 uBoatInv;
+vec3 lp = (uBoatInv * vec4(vWorld, 1.0)).xyz;
+if (lp.z > STERN_Z && lp.z < BOW_Z && lp.y > KEEL_Y && lp.y < GUNWALE_Y
+    && abs(lp.x) < halfWidth(lp.z) - 0.02) discard;
+```
+
+4. `discard` skips both colour and depth for those fragments, so render order no longer matters for this method.
+5. Cost: one matrix multiply and a few comparisons per water pixel per boat. Test it against the frame-time budget in section 10.
+
+#### Acceptance checks (visual)
+
+- Orbit the full circle and full pitch range at rest: no water visible on the floor or seats, and no gap between the hull rim and the outside water.
+- Put the camera low beside the boat with a wave crest between camera and hull: the crest in front stays visible (this catches a stencil-style mistake).
+- Turn hard at full throttle so the boat heels towards the water and the wake passes: the interior stays dry, and the foam trail does not show inside the hull.
+- If the camera can go inside (method B): from a seated eye position, look down at the floor and out over the side. The floor is dry, and the water outside is drawn right up to the hull.
 
 ### 6.6 Acceptance tests
 
@@ -353,7 +397,7 @@ update the camera; sky dome to the camera; render
 ## 10. Final verification checklist
 
 1. All unit tests pass (12 in the prototype).
-2. Idle: the boat heaves and pitches in step with the drawn waves, with no visible gap or clipping between hull and water.
+2. Idle: the boat heaves and pitches in step with the drawn waves, with no visible gap or clipping between hull and water, and no water inside the hull from any camera angle (section 6.5 checks).
 3. Full throttle: about 9 m/s, bow lifts slightly, the V wake opens at about 19.5° behind the boat, and a foam trail follows the propeller.
 4. Turning: the boat heels into the turn, and crossing its own wake visibly rocks it.
 5. Debris: logs sit low, buoys ride high, everything bobs and tilts as the wake reaches it, and the boat shoves debris aside.
@@ -369,7 +413,8 @@ update the camera; sky dome to the camera; render
 | Boat bobs out of sync with the drawn water | Sampled height at (x, z) without undoing the Gerstner sideways shift | Fixed-point inversion (2.3) |
 | Wake emission occasionally skipped | Floating-point sums of 1/120 fall just short of 0.1 | `interval − 1e-9` |
 | Boat jitters or climbs its own wave | Buoyancy sampled rings emitted this instant under the hull | minAge = 1 s for the boat |
-| Water visible inside the boat | Water plane passes through the open hull | Depth-only lid, render order boat → lid → water |
+| Water visible inside the boat | Water plane passes through the open hull | Depth-only lid on the hull rim, render order boat → lid → water (6.5 A); clip volume in the water shader if the camera can go inside (6.5 B) |
+| Wave crest in front of the boat disappears | Hull masked by screen area (stencil) instead of depth | Depth-only lid, or the shader clip volume |
 | Debris flips chaotically | Bottom-corner sample points on a near-neutral box are genuinely unstable | Centre-height points with `offset = h/2` |
 | Top speed about 28 knots | Forward drag scales with the wet fraction, and the boat sits high | Forward drag 80, not 50 |
 | Browser shows the old behaviour after edits | Static server revalidation serves a cached module | Hard reload, or disable the cache in dev tools |
@@ -400,4 +445,8 @@ The physics modules are engine-independent. Port them line for line, then:
 - **Unity (C#):** run `stepBody` in `FixedUpdate` with `Time.fixedDeltaTime = 1/120`, or call it from your own accumulator. Write the Gerstner and wake maths in HLSL for a custom water shader, and pass the wake sources as a `Vector4[]` through `Material.SetVectorArray`. Unity is left-handed with +z forward: re-check the steering sign and the cross products.
 - **Godot 4:** GDScript or C# for the physics; a `ShaderMaterial` spatial shader for the water (`VERTEX` displacement, `NORMAL` from the analytic normal). Pass the wake as a `uniform vec4 wake[64]`.
 - **Babylon.js or PlayCanvas:** the three.js code maps almost one-to-one; use `ShaderMaterial` and the same GLSL.
+- **Hull mask (6.5) per engine:**
+  - *Unity:* the mask shader uses `ColorMask 0` and `ZWrite On`, with the mask material's render queue between the boat and the water (for example boat 2000, mask 2001, water 2002; or leave water in the Transparent queue).
+  - *Babylon.js:* `material.disableColorWrite = true`; make the mask draw after the boat and before the water in the same rendering group (separate groups clear depth by default).
+  - *Godot 4:* spatial shaders have no simple colour-mask switch, so prefer method B (the clip volume with `discard` in the water shader); it avoids render-order issues entirely.
 - Whatever the engine, keep the rule that **one wave parameter list feeds both CPU and GPU**, and the physics timestep stays fixed and independent of frame rate.
