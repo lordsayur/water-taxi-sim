@@ -173,8 +173,8 @@ export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, wa
   const extra: [V3, V3][] = [];
   if (s.height > wProp[1]) {
     const mag = BOAT.thrust * input.throttle;
-    const dir: V3 = [Math.sin(input.steer * BOAT.maxSteer), 0, Math.cos(input.steer * BOAT.maxSteer)];
-    extra.push([prop, v3.scale(dir, mag)]);
+    const dir = rotate(boat.q, [Math.sin(input.steer * BOAT.maxSteer), 0, Math.cos(input.steer * BOAT.maxSteer)]);
+    extra.push([rProp, v3.scale(dir, mag)]);
   }
   stepBody(boatSpec(), boat, dt, t, water, extra);
 }

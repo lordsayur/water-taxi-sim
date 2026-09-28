@@ -253,7 +253,24 @@ cabin.position.set(0, 0.75, 0.4);
 const lid = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.02, 7.9), new THREE.MeshBasicMaterial());
 (lid.material as THREE.MeshBasicMaterial).colorWrite = false;
 lid.position.y = 0.29;
-boatGroup.add(hull, cabin, lid);
+
+const engine = new THREE.Group();
+engine.position.set(BOAT.prop[0], BOAT.prop[1], BOAT.prop[2]);
+const engineMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.6, metalness: 0.4 });
+const cowling = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.6), engineMat);
+cowling.position.set(0, 0.7, -0.1);
+const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.95, 0.2), engineMat);
+leg.position.set(0, 0.15, -0.1);
+const skeg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.6), engineMat);
+skeg.position.set(0, -0.35, -0.15);
+const prop = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.18, 0.18, 0.06, 8).rotateX(Math.PI / 2),
+  new THREE.MeshStandardMaterial({ color: 0xd9d9d9, metalness: 0.7, roughness: 0.35 }),
+);
+prop.position.set(0, -0.5, -0.35);
+engine.add(cowling, leg, skeg, prop);
+let engineAngle = 0;
+boatGroup.add(hull, cabin, engine, lid);
 hull.renderOrder = 0;
 cabin.renderOrder = 0;
 lid.renderOrder = 1;
@@ -381,6 +398,8 @@ function frame() {
 
   boatGroup.position.set(boat.pos[0], boat.pos[1], boat.pos[2]);
   boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
+  engineAngle += (steer * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
+  engine.rotation.y = engineAngle;
   for (const d of debris) {
     d.mesh.position.set(d.body.pos[0], d.body.pos[1], d.body.pos[2]);
     d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);

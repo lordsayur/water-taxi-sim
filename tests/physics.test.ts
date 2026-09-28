@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { G, WAVES, gerstner, prepareWaves, waterAt, createWake, emitWake, wakeAt } from '../shared/waves';
-import { createBody, boatSpec, stepBody, stepBoat, createBoat, pushAside, floaterSpec, horizontalSpeed } from '../shared/boat';
+import { createBody, boatSpec, stepBody, stepBoat, createBoat, pushAside, floaterSpec, horizontalSpeed, rotate } from '../shared/boat';
 import { flatWater } from '../shared/waves';
 
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b} (eps ${eps})`);
@@ -56,6 +56,20 @@ test('boat reaches speed and stays afloat on real waves', () => {
     if (i % 12 === 0) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
   }
   assert.ok(boat.pos[1] > -0.8 && boat.pos[1] < 0.8, `y ${boat.pos[1]}`);
+  assert.ok(horizontalSpeed(boat) > 4, `speed ${horizontalSpeed(boat)}`);
+});
+
+test('boat keeps speed through a long full-steer turn', () => {
+  const wake = createWake();
+  const boat = createBoat([0, 0, 0]);
+  const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 1);
+  for (let i = 0; i < 30 * 120; i++) {
+    const t = i / 120;
+    stepBoat(boat, 1 / 120, t, { throttle: 1, steer: 1 }, water);
+    if (i % 12 === 0) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
+  }
+  assert.ok(boat.pos[1] > -0.8 && boat.pos[1] < 0.8, `y ${boat.pos[1]}`);
+  assert.ok(rotate(boat.q, [0, 1, 0])[1] > 0.9, 'boat stayed upright');
   assert.ok(horizontalSpeed(boat) > 4, `speed ${horizontalSpeed(boat)}`);
 });
 
