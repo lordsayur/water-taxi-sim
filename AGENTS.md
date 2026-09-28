@@ -1,12 +1,23 @@
 # water-taxi
 
-Browser-based online water taxi game. (Scaffold only — no gameplay implemented
-yet.)
+Browser-based online water taxi game. Players will pick up customers at one
+point and ferry them to another. Current focus is the **water and boat
+physics**, built from `water-physics-recreation-plan.md`.
 
 ## Status
 
-Repository scaffold. The devcontainer, toolchain, and a minimal three.js page
-exist so development can start. The game itself is not built.
+Phases 1–7 of the plan are implemented: Gerstner waves, point-sampled
+buoyancy, the outboard boat with thrust, a Kelvin-style wake felt by the
+physics and drawn on the GPU, floating debris, and an orbit chase camera.
+Gameplay (customers, docking, scoring) is **not** built yet.
+
+## Plan
+
+`water-physics-recreation-plan.md` is the build spec for the water/boat
+physics. Work phase by phase and do not start a phase until the previous
+phase's acceptance checks pass. Section 12 lists the deliberate
+simplifications and their upgrade paths — keep those marked with `ponytail:`
+comments.
 
 ## Stack
 
@@ -15,15 +26,20 @@ exist so development can start. The game itself is not built.
   middleware in development
 - Vite 6 client — source root `client/`, builds to `dist/`
 - three.js for rendering
-- Shared types in `shared/types.ts`
+- Physics modules in `shared/` are **pure code with no renderer imports**;
+  they run under `node --test`.
 
 ## Commands
 
 Run all of these inside the devcontainer:
 
+- `npm test` — physics tests (Gerstner, buoyancy, boat, wake, debris)
 - `npm run dev` — server + Vite HMR at `http://localhost:3000/`
 - `npm run typecheck` — `tsc --noEmit`, must pass with zero errors
 - `npm run build` then `npm start` — production build, served statically
+
+Controls: `W`/`S` throttle, `A`/`D` steer; drag to orbit, wheel to zoom,
+double-click to reset the camera.
 
 ## Development environment
 

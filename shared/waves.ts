@@ -1,0 +1,198 @@
+export const G = 9.81;
+export const RHO = 1000;
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
+
+export interface SurfSample {
+  height: number;
+  nx: number;
+  ny: number;
+  nz: number;
+}
+
+export interface GerstnerSample {
+  dx: number;
+  dy: number;
+  dz: number;
+  normal: [number, number, number];
+  jacobian: number;
+}
+
+export type Wave = [dirX: number, dirZ: number, steepness: number, wavelength: number];
+
+export const WAVES: Wave[] = [
+  [1.0, 0.25, 0.07, 17],
+  [0.7, 0.7, 0.1, 5.5],
+  [0.25, 1.0, 0.09, 3.6],
+  [-0.65, 0.75, 0.07, 2.3],
+];
+
+export interface PreparedWave {
+  dx: number;
+  dz: number;
+  q: number;
+  k: number;
+  a: number;
+  c: number;
+}
+
+export function prepareWaves(waves: Wave[]): PreparedWave[] {
+  return waves.map(([dx, dz, q, L]) => {
+    const len = Math.hypot(dx, dz) || 1;
+    const k = (2 * Math.PI) / L;
+    return { dx: dx / len, dz: dz / len, q, k, a: q / k, c: Math.sqrt(G / k) };
+  });
+}
+
+const PREPARED = prepareWaves(WAVES);
+
+export function gerstner(x: number, z: number, t: number, waves: PreparedWave[] = PREPARED): GerstnerSample {
+  let dx = 0;
+  let dy = 0;
+  let dz = 0;
+  let tx = 1;
+  let ty = 0;
+  let tz = 0;
+  let bx = 0;
+  let by = 0;
+  let bz = 1;
+
+  for (const w of waves) {
+    const f = w.k * (w.dx * x + w.dz * z - w.c * t);
+    const cos = Math.cos(f);
+    const sin = Math.sin(f);
+    dx += w.dx * w.a * cos;
+    dy += w.a * sin;
+    dz += w.dz * w.a * cos;
+
+    tx += -w.dx * w.dx * w.q * sin;
+    ty += w.dx * w.q * cos;
+    tz += -w.dx * w.dz * w.q * sin;
+    bx += -w.dx * w.dz * w.q * sin;
+    by += w.dz * w.q * cos;
+    bz += -w.dz * w.dz * w.q * sin;
+  }
+
+  const nx = by * tz - bz * ty;
+  const ny = bz * tx - bx * tz;
+  const nz = bx * ty - by * tx;
+  const nl = Math.hypot(nx, ny, nz) || 1;
+
+  return {
+    dx,
+    dy,
+    dz,
+    normal: [nx / nl, ny / nl, nz / nl],
+    jacobian: tx * bz - tz * bx,
+  };
+}
+
+export interface Wake {
+  count: number;
+  interval: number;
+  wavelength: number;
+  width: number;
+  decay: number;
+  amplitude: number;
+  fullSpeed: number;
+  sources: Float32Array;
+  index: number;
+  lastEmit: number;
+}
+
+export const WAKE = {
+  count: 64,
+  interval: 0.1,
+  wavelength: 2.2,
+  width: 0.9,
+  decay: 2.5,
+  amplitude: 0.12,
+  fullSpeed: 8,
+};
+
+export function createWake(): Wake {
+  return { ...WAKE, sources: new Float32Array(WAKE.count * 4), index: 0, lastEmit: -Infinity };
+}
+
+export function emitWake(wake: Wake, x: number, z: number, speed: number, t: number): boolean {
+  if (speed < 0.3) return false;
+  if (t - wake.lastEmit < wake.interval - 1e-9) return false;
+  const i = wake.index * 4;
+  wake.sources[i] = x;
+  wake.sources[i + 1] = z;
+  wake.sources[i + 2] = t;
+  wake.sources[i + 3] = speed;
+  wake.index = (wake.index + 1) % wake.count;
+  wake.lastEmit = t;
+  return true;
+}
+
+export interface WakeSample {
+  h: number;
+  gx: number;
+  gz: number;
+}
+
+export function wakeAt(wake: Wake, x: number, z: number, t: number, minAge = 0): WakeSample {
+  const K = (2 * Math.PI) / wake.wavelength;
+  let h = 0;
+  let gx = 0;
+  let gz = 0;
+  const s = wake.sources;
+  for (let i = 0; i < wake.count; i++) {
+    const j = i * 4;
+    const speed = s[j + 3];
+    if (speed === 0) continue;
+    const tau = t - s[j + 2];
+    if (tau < minAge) continue;
+    const px = x - s[j];
+    const pz = z - s[j + 1];
+    const r = Math.hypot(px, pz);
+    if (r < 1e-6) continue;
+    const R = 0.7 + (speed / 3) * tau;
+    const u = (r - R) / wake.width;
+    if (Math.abs(u) > 3) continue;
+    const A = (wake.amplitude * Math.min(speed / wake.fullSpeed, 1.2) * Math.exp(-tau / wake.decay)) / Math.sqrt(1 + R);
+    const e = Math.exp(-u * u);
+    const phase = K * (r - R);
+    const sin = Math.sin(phase);
+    const cos = Math.cos(phase);
+    h += A * e * sin;
+    const dhdr = A * e * (K * cos - ((2 * u) / wake.width) * sin);
+    gx += (dhdr * px) / r;
+    gz += (dhdr * pz) / r;
+  }
+  return { h, gx, gz };
+}
+
+export function waterAt(x: number, z: number, t: number, wake?: Wake, minAge = 0): SurfSample {
+  let px = x;
+  let pz = z;
+  let w = gerstner(px, pz, t);
+  for (let i = 0; i < 4; i++) {
+    px = x - w.dx;
+    pz = z - w.dz;
+    w = gerstner(px, pz, t);
+  }
+  let height = w.dy;
+  let [nx, ny, nz] = w.normal;
+  if (wake) {
+    const wk = wakeAt(wake, px, pz, t, minAge);
+    height += wk.h;
+    nx = nx / ny - wk.gx;
+    nz = nz / ny - wk.gz;
+    ny = 1;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl;
+    ny /= nl;
+    nz /= nl;
+  }
+  return { height, nx, ny, nz };
+}
+
+export function flatWater(): SurfSample {
+  return { height: 0, nx: 0, ny: 1, nz: 0 };
+}

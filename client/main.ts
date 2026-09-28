@@ -1,58 +1,407 @@
 import * as THREE from 'three';
+import {
+  WAVES,
+  WAKE,
+  createWake,
+  emitWake,
+  waterAt,
+  type Wake,
+} from '../shared/waves';
+import {
+  BOAT,
+  createBoat,
+  floaterSpec,
+  horizontalSpeed,
+  pushAside,
+  stepBody,
+  stepBoat,
+  type Body,
+  type FloaterSpec,
+} from '../shared/boat';
+import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
+
+const STEP = 1 / 120;
+const SUN = new THREE.Vector3(0.45, 0.55, 0.7).normalize();
+
+const waveUniform = WAVES.map(([dx, dz, q, L]) => {
+  const len = Math.hypot(dx, dz) || 1;
+  return [dx / len, dz / len, q, L];
+});
+
+const skyGLSL = /* glsl */ `
+vec3 sky(vec3 d) {
+  vec3 horizon = vec3(0.62, 0.66, 0.66);
+  vec3 zenith = vec3(0.14, 0.32, 0.66);
+  vec3 col = mix(horizon, zenith, pow(max(d.y, 0.0), 0.45));
+  float s = max(dot(d, uSun), 0.0);
+  col += vec3(1.0, 0.9, 0.75) * (pow(s, 900.0) * 30.0 + pow(s, 12.0) * 0.3);
+  return col;
+}
+`;
+
+const gerstnerGLSL = /* glsl */ `
+struct Gerstner { float dx; float dy; float dz; vec3 normal; float jacobian; };
+
+Gerstner gerstner(vec2 p, float t) {
+  float dx = 0.0; float dy = 0.0; float dz = 0.0;
+  vec3 T = vec3(1.0, 0.0, 0.0);
+  vec3 B = vec3(0.0, 0.0, 1.0);
+  for (int i = 0; i < 4; i++) {
+    vec3 w = uWave[i].xyz;
+    float L = uWave[i].w;
+    float dX = w.x; float dZ = w.y; float Q = w.z;
+    float k = 6.28318530718 / L;
+    float a = Q / k;
+    float c = sqrt(9.81 / k);
+    float f = k * (dX * p.x + dZ * p.y - c * t);
+    float co = cos(f); float si = sin(f);
+    dx += dX * a * co;
+    dy += a * si;
+    dz += dZ * a * co;
+    T += vec3(-dX * dX * Q * si, dX * Q * co, -dX * dZ * Q * si);
+    B += vec3(-dX * dZ * Q * si, dZ * Q * co, -dZ * dZ * Q * si);
+  }
+  Gerstner g;
+  g.dx = dx; g.dy = dy; g.dz = dz;
+  g.normal = normalize(cross(B, T));
+  g.jacobian = T.x * B.z - T.z * B.x;
+  return g;
+}
+
+// User-supplied wake feedback is factored out; see uWake loop in the shader.
+`;
+
+const wakeGLSL = /* glsl */ `
+vec3 wakeAt(vec2 p, float t, out float foam) {
+  float K = 6.28318530718 / ${WAKE.wavelength.toFixed(4)};
+  float h = 0.0; vec2 grad = vec2(0.0); foam = 0.0;
+  for (int i = 0; i < ${WAKE.count}; i++) {
+    vec4 src = uWake[i];
+    float speed = src.w;
+    if (speed < 0.001) continue;
+    float tau = t - src.z;
+    if (tau < 0.0) continue;
+    vec2 d = p - src.xy;
+    float r = length(d);
+    if (r < 1e-5) continue;
+    float R = 0.7 + (speed / 3.0) * tau;
+    float u = (r - R) / ${WAKE.width.toFixed(4)};
+    if (abs(u) > 3.0) continue;
+    float A = ${WAKE.amplitude.toFixed(4)} * min(speed / ${WAKE.fullSpeed.toFixed(4)}, 1.2) * exp(-tau / ${WAKE.decay.toFixed(4)}) / sqrt(1.0 + R);
+    float e = exp(-u * u);
+    float ph = K * (r - R);
+    h += A * e * sin(ph);
+    float dhdr = A * e * (K * cos(ph) - (2.0 * u / ${WAKE.width.toFixed(4)}) * sin(ph));
+    grad += dhdr * d / r;
+    float power = min(speed / ${WAKE.fullSpeed.toFixed(4)}, 1.0);
+    foam += power * exp(-tau / 1.8) * exp(-(r * r) / pow(0.5 + 0.35 * tau, 2.0)) * step(0.25, tau);
+  }
+  foam += 0.45 * smoothstep(0.05, 0.12, h);
+  return vec3(h, grad.x, grad.y);
+}
+`;
+
+const waterVert = /* glsl */ `
+uniform float uTime;
+uniform vec4 uWave[4];
+uniform vec4 uWake[${WAKE.count}];
+varying vec2 vGrid;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec2 vWakeSlope;
+varying float vHeight;
+varying float vFoam;
+${gerstnerGLSL}
+${wakeGLSL}
+void main() {
+  vec3 world = (modelMatrix * vec4(position, 1.0)).xyz;
+  vGrid = world.xz;
+  Gerstner g = gerstner(vGrid, uTime);
+  float foam;
+  vec3 wk = wakeAt(vGrid, uTime, foam);
+  vec3 p = world + vec3(g.dx, g.dy + wk.x, g.dz);
+  vHeight = g.dy + wk.x;
+  vFoam = foam;
+  vWakeSlope = wk.yz;
+  vNormal = g.normal;
+  vWorld = p;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}
+`;
+
+const waterFrag = /* glsl */ `
+uniform vec3 uSun;
+uniform float uTime;
+uniform vec4 uWave[4];
+uniform vec3 uCamera;
+varying vec2 vGrid;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec2 vWakeSlope;
+varying float vHeight;
+varying float vFoam;
+${gerstnerGLSL}
+${skyGLSL}
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p);
+  float a = hash(i); float b = hash(i + vec2(1.0, 0.0));
+  float c = hash(i + vec2(0.0, 1.0)); float d = hash(i + vec2(1.0, 1.0));
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+void main() {
+  Gerstner g = gerstner(vGrid, uTime);
+  vec3 n = normalize(vec3(g.normal.x / g.normal.y - vWakeSlope.x, 1.0, g.normal.z / g.normal.y - vWakeSlope.y));
+  vec3 v = normalize(uCamera - vWorld);
+  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  vec3 r = reflect(-v, n);
+  r.y = abs(r.y);
+  vec3 deep = vec3(0.018, 0.035, 0.022);
+  vec3 crest = vec3(0.08, 0.10, 0.045);
+  vec3 body = mix(deep, crest, clamp(vHeight / 0.5 + 0.5, 0.0, 1.0));
+  body *= 0.5 + 0.5 * max(dot(n, uSun), 0.0);
+  vec3 col = mix(body, sky(r), fres);
+  col += vec3(0.3, 0.3, 0.27) * smoothstep(0.74, 0.62, g.jacobian);
+  float grain = noise(vGrid * 2.3 + uTime * 0.5) * 0.5 + noise(vGrid * 7.1 - uTime * 0.8) * 0.5;
+  col = mix(col, vec3(0.7, 0.72, 0.66), 0.85 * smoothstep(1.0 - vFoam, 1.2 - vFoam, grain));
+  float dist = length(vWorld.xz - uCamera.xz);
+  float fog = 1.0 - exp(-pow(dist * 0.009, 2.0));
+  vec3 toCam = normalize(vWorld - uCamera);
+  col = mix(col, sky(normalize(vec3(-toCam.x, 0.0, -toCam.z))), fog);
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+const skyVert = /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const skyFrag = /* glsl */ `
+uniform vec3 uSun;
+varying vec3 vDir;
+${skyGLSL}
+void main() {
+  gl_FragColor = vec4(sky(normalize(vDir)), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
 
 const canvas = document.getElementById('app') as HTMLCanvasElement;
+canvas.style.touchAction = 'none';
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87c5e8);
-scene.fog = new THREE.Fog(0x87c5e8, 30, 90);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
 
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
-camera.position.set(0, 8, 14);
-camera.lookAt(0, 0, 0);
+const wake: Wake = createWake();
+const wakeUniform = Array.from({ length: WAKE.count }, () => new THREE.Vector4());
+const waveUniforms = waveUniform.map((w) => new THREE.Vector4(w[0], w[1], w[2], w[3]));
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x335577, 1.2));
-const sun = new THREE.DirectionalLight(0xffffff, 1.5);
-sun.position.set(10, 20, 8);
-scene.add(sun);
+const waterUniforms: Record<string, THREE.IUniform> = {
+  uTime: { value: 0 },
+  uCamera: { value: new THREE.Vector3() },
+  uSun: { value: SUN },
+  uWave: { value: waveUniforms },
+  uWake: { value: wakeUniform },
+};
 
+const CELL = 240 / 400;
 const water = new THREE.Mesh(
-  new THREE.PlaneGeometry(400, 400, 1, 1),
-  new THREE.MeshStandardMaterial({ color: 0x2f7dbd, roughness: 0.4, metalness: 0.1 }),
+  new THREE.PlaneGeometry(240, 240, 400, 400).rotateX(-Math.PI / 2),
+  new THREE.ShaderMaterial({ uniforms: waterUniforms, vertexShader: waterVert, fragmentShader: waterFrag }),
 );
-water.rotation.x = -Math.PI / 2;
+water.frustumCulled = false;
 scene.add(water);
 
-const taxi = new THREE.Group();
-const hull = new THREE.Mesh(
-  new THREE.BoxGeometry(3, 1, 1.2),
-  new THREE.MeshStandardMaterial({ color: 0xf2c14e }),
+const skyUniforms: Record<string, THREE.IUniform> = { uSun: { value: SUN } };
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(500, 32, 16),
+  new THREE.ShaderMaterial({
+    uniforms: skyUniforms,
+    vertexShader: skyVert,
+    fragmentShader: skyFrag,
+    side: THREE.BackSide,
+    depthWrite: false,
+  }),
 );
-const cabin = new THREE.Mesh(
-  new THREE.BoxGeometry(1.2, 0.8, 1),
-  new THREE.MeshStandardMaterial({ color: 0xffffff }),
+scene.add(skyDome);
+
+scene.add(new THREE.HemisphereLight(0xbcd8ff, 0x2a3a2a, 1.2));
+const sunLight = new THREE.DirectionalLight(0xffffff, 2.5);
+sunLight.position.copy(SUN).multiplyScalar(50);
+scene.add(sunLight);
+
+const boat = createBoat([0, 0, 0]);
+const boatGroup = new THREE.Group();
+const hullMat = new THREE.MeshStandardMaterial({ color: 0xf2c14e });
+const hull = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.9, 8), hullMat);
+hull.position.y = -0.1;
+const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.7, 2.6), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+cabin.position.set(0, 0.75, 0.4);
+const lid = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.02, 7.9), new THREE.MeshBasicMaterial());
+(lid.material as THREE.MeshBasicMaterial).colorWrite = false;
+lid.position.y = 0.29;
+boatGroup.add(hull, cabin, lid);
+hull.renderOrder = 0;
+cabin.renderOrder = 0;
+lid.renderOrder = 1;
+water.renderOrder = 2;
+scene.add(boatGroup);
+
+interface Debris {
+  type: DebrisType;
+  spec: FloaterSpec;
+  body: Body;
+  mesh: THREE.Mesh;
+}
+const debris: Debris[] = [];
+for (let i = 0; i < DEBRIS_COUNT; i++) {
+  const type = DEBRIS_TYPES[i % DEBRIS_TYPES.length];
+  const geo =
+    type.shape === 'cylinder'
+      ? new THREE.CylinderGeometry(type.dims[0] / 2, type.dims[0] / 2, type.dims[2], 10).rotateX(Math.PI / 2)
+      : type.shape === 'sphere'
+        ? new THREE.SphereGeometry(type.dims[0] / 2, 10, 8)
+        : new THREE.BoxGeometry(type.dims[0], type.dims[1], type.dims[2]);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: type.color, roughness: 0.9 }));
+  mesh.renderOrder = 0;
+  scene.add(mesh);
+  debris.push({
+    type,
+    spec: floaterSpec(type.dims, type.density),
+    body: createBoat([(Math.random() - 0.5) * 50, 0, 6 + Math.random() * 70], Math.random() * Math.PI * 2),
+    mesh,
+  });
+}
+
+function recycleFar() {
+  for (const d of debris) {
+    const dx = d.body.pos[0] - boat.pos[0];
+    const dz = d.body.pos[2] - boat.pos[2];
+    if (Math.hypot(dx, dz) <= 90) continue;
+    const yaw = Math.random() * Math.PI * 2;
+    d.body.pos = [
+      boat.pos[0] + (Math.random() - 0.5) * 60,
+      d.spec.offset,
+      boat.pos[2] + 40 + Math.random() * 40,
+    ];
+    d.body.vel = [0, 0, 0];
+    d.body.q = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
+    d.body.omega = [0, 0, 0];
+  }
+}
+
+const held = new Set<string>();
+addEventListener('keydown', (e) => held.add(e.code));
+addEventListener('keyup', (e) => held.delete(e.code));
+
+const orbit = { yaw: 0, pitch: 0.33, distance: 15 };
+let camHeading = 0;
+let dragging = false;
+canvas.addEventListener('pointerdown', (e) => {
+  dragging = true;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointerup', () => (dragging = false));
+canvas.addEventListener('pointercancel', () => (dragging = false));
+canvas.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  orbit.yaw -= e.movementX * 0.006;
+  orbit.pitch = Math.min(1.45, Math.max(0.05, orbit.pitch + e.movementY * 0.006));
+});
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    orbit.distance = Math.min(80, Math.max(5, orbit.distance * Math.exp(e.deltaY * 0.001)));
+  },
+  { passive: false },
 );
-cabin.position.set(-0.2, 0.9, 0);
-taxi.add(hull, cabin);
-taxi.position.y = 0.5;
-scene.add(taxi);
+canvas.addEventListener('dblclick', () => {
+  orbit.yaw = 0;
+  orbit.pitch = 0.33;
+  orbit.distance = 15;
+});
 
 function resize() {
-  const w = innerWidth;
-  const h = innerHeight;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
 resize();
 
-const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => {
-  const t = clock.getElapsedTime();
-  taxi.position.y = 0.5 + Math.sin(t * 2) * 0.05;
-  taxi.rotation.z = Math.sin(t * 2) * 0.03;
+let t = 0;
+let acc = 0;
+let last = performance.now() / 1000;
+
+const boatWater = (x: number, z: number, time: number) => waterAt(x, z, time, wake, 1);
+const debrisWater = (x: number, z: number, time: number) => waterAt(x, z, time, wake, 0);
+
+function frame() {
+  const now = performance.now() / 1000;
+  const dt = Math.min(now - last, 0.1);
+  acc = Math.min(acc + dt, 0.5);
+  last = now;
+
+  const throttle = held.has('KeyW') || held.has('ArrowUp') ? 1 : held.has('KeyS') || held.has('ArrowDown') ? BOAT.reverse : 0;
+  const steer = held.has('KeyA') || held.has('ArrowLeft') ? -1 : held.has('KeyD') || held.has('ArrowRight') ? 1 : 0;
+
+  while (acc >= STEP) {
+    stepBoat(boat, STEP, t, { throttle, steer }, boatWater);
+    emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
+    for (const d of debris) {
+      stepBody(d.spec, d.body, STEP, t, debrisWater);
+      pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2);
+    }
+    t += STEP;
+    acc -= STEP;
+  }
+
+  for (let i = 0; i < WAKE.count; i++) {
+    const j = i * 4;
+    wakeUniform[i].set(wake.sources[j], wake.sources[j + 1], wake.sources[j + 2], wake.sources[j + 3]);
+  }
+  waterUniforms.uTime.value = t;
+  waterUniforms.uCamera.value.copy(camera.position);
+  water.position.x = Math.round(boat.pos[0] / CELL) * CELL;
+  water.position.z = Math.round(boat.pos[2] / CELL) * CELL;
+
+  boatGroup.position.set(boat.pos[0], boat.pos[1], boat.pos[2]);
+  boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
+  for (const d of debris) {
+    d.mesh.position.set(d.body.pos[0], d.body.pos[1], d.body.pos[2]);
+    d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);
+  }
+  recycleFar();
+
+  const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(boatGroup.quaternion);
+  const heading = Math.atan2(fwd.x, fwd.z);
+  const wrap = Math.atan2(Math.sin(heading - camHeading), Math.cos(heading - camHeading));
+  camHeading += wrap * (1 - Math.exp(-dt * 2.5));
+
+  const a = camHeading + orbit.yaw;
+  const target = new THREE.Vector3(boat.pos[0], boat.pos[1] + 1, boat.pos[2]);
+  camera.position.set(
+    target.x - Math.sin(a) * Math.cos(orbit.pitch) * orbit.distance,
+    target.y + Math.sin(orbit.pitch) * orbit.distance,
+    target.z - Math.cos(a) * Math.cos(orbit.pitch) * orbit.distance,
+  );
+  camera.lookAt(target);
+  skyDome.position.copy(camera.position);
+
   renderer.render(scene, camera);
-});
+}
+renderer.setAnimationLoop(frame);

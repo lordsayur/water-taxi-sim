@@ -1,0 +1,251 @@
+import { G, RHO, type SurfSample } from './waves';
+
+export type V3 = [number, number, number];
+export type Q = [number, number, number, number];
+
+export const v3 = {
+  add: (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  scale: (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s],
+  dot: (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a: V3, b: V3): V3 => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ],
+};
+
+export function rotate(q: Q, v: V3): V3 {
+  const [x, y, z, w] = q;
+  const t: V3 = [
+    2 * (y * v[2] - z * v[1]),
+    2 * (z * v[0] - x * v[2]),
+    2 * (x * v[1] - y * v[0]),
+  ];
+  return [
+    v[0] + w * t[0] + (y * t[2] - z * t[1]),
+    v[1] + w * t[1] + (z * t[0] - x * t[2]),
+    v[2] + w * t[2] + (x * t[1] - y * t[0]),
+  ];
+}
+
+export const conj = (q: Q): Q => [-q[0], -q[1], -q[2], q[3]];
+
+function quatMul(a: Q, b: Q): Q {
+  const [ax, ay, az, aw] = a;
+  const [bx, by, bz, bw] = b;
+  return [
+    aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz,
+  ];
+}
+
+export interface FloaterSpec {
+  mass: number;
+  inertia: V3;
+  points: V3[];
+  area: number;
+  maxDepth: number;
+  offset: number;
+  drag: V3;
+  angularDamping: number;
+}
+
+export interface Body {
+  pos: V3;
+  vel: V3;
+  q: Q;
+  omega: V3;
+}
+
+export function createBody(pos: V3, yaw = 0): Body {
+  return { pos, vel: [0, 0, 0], q: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], omega: [0, 0, 0] };
+}
+
+export type WaterFn = (x: number, z: number, t: number) => SurfSample;
+
+export function stepBody(
+  spec: FloaterSpec,
+  body: Body,
+  dt: number,
+  t: number,
+  water: WaterFn,
+  extra: [V3, V3][] = [],
+): void {
+  let force: V3 = [0, -spec.mass * G, 0];
+  let torque: V3 = [0, 0, 0];
+
+  for (const p of spec.points) {
+    const r = rotate(body.q, p);
+    const wp = v3.add(body.pos, r);
+    const s = water(wp[0], wp[2], t);
+    const depth = s.height - wp[1] + spec.offset;
+    if (depth <= 0) continue;
+
+    const mag = RHO * G * spec.area * Math.min(depth, spec.maxDepth);
+    const buoy: V3 = [s.nx * mag, s.ny * mag, s.nz * mag];
+
+    const rel = v3.add(body.vel, v3.cross(body.omega, r));
+    const vLocal = rotate(conj(body.q), rel);
+    const wet = Math.min(depth / 0.2, 1);
+    const dragLocal: V3 = [-spec.drag[0] * vLocal[0] * wet, -spec.drag[1] * vLocal[1] * wet, -spec.drag[2] * vLocal[2] * wet];
+    const drag = rotate(body.q, dragLocal);
+
+    const f = v3.add(buoy, drag);
+    force = v3.add(force, f);
+    torque = v3.add(torque, v3.cross(r, f));
+  }
+
+  for (const [r, f] of extra) {
+    force = v3.add(force, f);
+    torque = v3.add(torque, v3.cross(r, f));
+  }
+
+  body.vel = v3.add(body.vel, v3.scale(force, dt / spec.mass));
+  body.pos = v3.add(body.pos, v3.scale(body.vel, dt));
+
+  const tauBody = rotate(conj(body.q), torque);
+  const dOmega: V3 = [tauBody[0] / spec.inertia[0], tauBody[1] / spec.inertia[1], tauBody[2] / spec.inertia[2]];
+  body.omega = v3.add(body.omega, v3.scale(rotate(body.q, dOmega), dt));
+  const damp = Math.exp(-spec.angularDamping * dt);
+  body.omega = v3.scale(body.omega, damp);
+
+  const dq = quatMul([body.omega[0], body.omega[1], body.omega[2], 0], body.q);
+  let q: Q = [
+    body.q[0] + 0.5 * dt * dq[0],
+    body.q[1] + 0.5 * dt * dq[1],
+    body.q[2] + 0.5 * dt * dq[2],
+    body.q[3] + 0.5 * dt * dq[3],
+  ];
+  const ql = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  body.q = [q[0] / ql, q[1] / ql, q[2] / ql, q[3] / ql];
+}
+
+export const BOAT = {
+  mass: 900,
+  inertia: [4908, 4992, 300] as V3,
+  area: 0.95,
+  maxDepth: 0.6,
+  offset: 0,
+  drag: [600, 700, 80] as V3,
+  angularDamping: 0.5,
+  thrust: 3500,
+  reverse: -0.5,
+  maxSteer: 0.5,
+  prop: [0, -0.45, -4.1] as V3,
+};
+
+export function boatSpec(): FloaterSpec {
+  const points: V3[] = [];
+  for (const z of [-3.2, -1.1, 1.1, 3.0]) {
+    const x = z === 3.0 ? 0.35 : 0.5;
+    points.push([x, -0.25, z], [-x, -0.25, z]);
+  }
+  return {
+    mass: BOAT.mass,
+    inertia: BOAT.inertia,
+    points,
+    area: BOAT.area,
+    maxDepth: BOAT.maxDepth,
+    offset: BOAT.offset,
+    drag: BOAT.drag,
+    angularDamping: BOAT.angularDamping,
+  };
+}
+
+export interface BoatInput {
+  throttle: number;
+  steer: number;
+}
+
+export function createBoat(pos: V3, yaw = 0): Body {
+  return createBody(pos, yaw);
+}
+
+export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, water: WaterFn): void {
+  const prop = BOAT.prop;
+  const rProp = rotate(boat.q, prop);
+  const wProp = v3.add(boat.pos, rProp);
+  const s = water(wProp[0], wProp[2], t);
+
+  const extra: [V3, V3][] = [];
+  if (s.height > wProp[1]) {
+    const mag = BOAT.thrust * input.throttle;
+    const dir: V3 = [Math.sin(input.steer * BOAT.maxSteer), 0, Math.cos(input.steer * BOAT.maxSteer)];
+    extra.push([prop, v3.scale(dir, mag)]);
+  }
+  stepBody(boatSpec(), boat, dt, t, water, extra);
+}
+
+export function horizontalSpeed(boat: Body): number {
+  return Math.hypot(boat.vel[0], boat.vel[2]);
+}
+
+const HULL_RADIUS = 0.75;
+const HULL_A: V3 = [0, 0, -4];
+const HULL_B: V3 = [0, 0, 3.6];
+
+export function pushAside(boat: Body, body: Body, radius: number): boolean {
+  const a: V3 = [boat.pos[0] + HULL_A[0], 0, boat.pos[2] + HULL_A[2]];
+  const b: V3 = [boat.pos[0] + HULL_B[0], 0, boat.pos[2] + HULL_B[2]];
+  const c: V3 = [body.pos[0], 0, body.pos[2]];
+
+  const ab: V3 = [b[0] - a[0], 0, b[2] - a[2]];
+  const len2 = ab[0] * ab[0] + ab[2] * ab[2] || 1;
+  const ac: V3 = [c[0] - a[0], 0, c[2] - a[2]];
+  let u = (ac[0] * ab[0] + ac[2] * ab[2]) / len2;
+  u = Math.max(0, Math.min(1, u));
+  const closest: V3 = [a[0] + ab[0] * u, 0, a[2] + ab[2] * u];
+
+  let nx = c[0] - closest[0];
+  let nz = c[2] - closest[2];
+  let d = Math.hypot(nx, nz);
+  const min = HULL_RADIUS + radius;
+  if (d >= min) return false;
+  if (d < 1e-6) {
+    nx = 1;
+    nz = 0;
+    d = 0;
+  } else {
+    nx /= d;
+    nz /= d;
+  }
+
+  body.pos[0] = closest[0] + nx * min;
+  body.pos[2] = closest[2] + nz * min;
+
+  const rel: V3 = [body.vel[0] - boat.vel[0], 0, body.vel[2] - boat.vel[2]];
+  const vn = rel[0] * nx + rel[2] * nz;
+  if (vn < 0) {
+    body.vel[0] += nx * -1.2 * vn;
+    body.vel[2] += nz * -1.2 * vn;
+  }
+  return true;
+}
+
+export function floaterSpec([w, h, l]: V3, density: number): FloaterSpec {
+  const mass = w * h * l * density;
+  const area = (w * l) / 4;
+  const points: V3[] = [
+    [w / 2, 0, l / 2],
+    [-w / 2, 0, l / 2],
+    [w / 2, 0, -l / 2],
+    [-w / 2, 0, -l / 2],
+  ];
+  return {
+    mass,
+    inertia: [
+      (mass / 12) * (h * h + l * l),
+      (mass / 12) * (w * w + l * l),
+      (mass / 12) * (w * w + h * h),
+    ],
+    points,
+    area,
+    maxDepth: h,
+    offset: h / 2,
+    drag: [900 * area, 900 * area, 900 * area],
+    angularDamping: 1,
+  };
+}

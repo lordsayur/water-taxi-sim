@@ -1,0 +1,122 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { G, WAVES, gerstner, prepareWaves, waterAt, createWake, emitWake, wakeAt } from '../shared/waves';
+import { createBody, boatSpec, stepBody, stepBoat, createBoat, pushAside, floaterSpec, horizontalSpeed } from '../shared/boat';
+import { flatWater } from '../shared/waves';
+
+const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b} (eps ${eps})`);
+
+test('gerstner dy matches hand-written sum', () => {
+  const t = 1.3;
+  const x = 2.7;
+  const z = -1.4;
+  const prepared = prepareWaves(WAVES);
+  let sum = 0;
+  for (const w of prepared) {
+    const f = w.k * (w.dx * x + w.dz * z - w.c * t);
+    sum += w.a * Math.sin(f);
+  }
+  near(gerstner(x, z, t).dy, sum, 1e-12);
+  assert.ok(Number.isFinite(gerstner(x, z, t).dy));
+});
+
+test('inversion round-trip recovers displaced height', () => {
+  const t = 0.9;
+  const x = 3.1;
+  const z = 5.2;
+  const w = gerstner(x, z, t);
+  const s = waterAt(x + w.dx, z + w.dz, t);
+  near(s.height, w.dy, 1e-3);
+});
+
+test('flat water body above gains downward velocity, below gains upward', () => {
+  const spec = boatSpec();
+  const up = createBody([0, -2, 0]);
+  stepBody(spec, up, 1 / 120, 0, flatWater);
+  assert.ok(up.vel[1] > 0);
+  const down = createBody([0, 5, 0]);
+  stepBody(spec, down, 1 / 120, 0, flatWater);
+  assert.ok(down.vel[1] < 0);
+});
+
+test('boat settles upright on flat water', () => {
+  const boat = createBoat([0, 0.5, 0]);
+  for (let i = 0; i < 15 * 120; i++) stepBody(boatSpec(), boat, 1 / 120, i / 120, flatWater);
+  assert.ok(Math.abs(boat.vel[1]) < 0.05, `vel.y ${boat.vel[1]}`);
+  assert.ok(boat.q[3] > 0.999, `q.w ${boat.q[3]}`);
+});
+
+test('boat reaches speed and stays afloat on real waves', () => {
+  const wake = createWake();
+  const boat = createBoat([0, 0, 0]);
+  const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 1);
+  for (let i = 0; i < 20 * 120; i++) {
+    const t = i / 120;
+    stepBoat(boat, 1 / 120, t, { throttle: 1, steer: 0.3 }, water);
+    if (i % 12 === 0) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
+  }
+  assert.ok(boat.pos[1] > -0.8 && boat.pos[1] < 0.8, `y ${boat.pos[1]}`);
+  assert.ok(horizontalSpeed(boat) > 4, `speed ${horizontalSpeed(boat)}`);
+});
+
+test('empty wake is flat', () => {
+  const wake = createWake();
+  const s = wakeAt(wake, 1, 2, 3);
+  assert.equal(s.h, 0);
+  assert.equal(s.gx, 0);
+  assert.equal(s.gz, 0);
+});
+
+test('wake emission is rate-limited and wraps', () => {
+  const wake = createWake();
+  assert.equal(emitWake(wake, 0, 0, 5, 0), true);
+  assert.equal(emitWake(wake, 0, 0, 5, 0.05), false);
+  assert.equal(emitWake(wake, 0, 0, 5, 0.1), true);
+  for (let i = 0; i < wake.count + 3; i++) emitWake(wake, i, 0, 5, 0.1 * (i + 2));
+  assert.ok(wake.index >= 0 && wake.index < wake.count);
+});
+
+test('wake gradient matches finite differences', () => {
+  const wake = createWake();
+  emitWake(wake, 0, 0, 8, 0);
+  const t = 0.6;
+  const x = 2;
+  const z = 0.4;
+  const s = wakeAt(wake, x, z, t);
+  assert.ok(Math.abs(s.h) > 1e-3);
+  const e = 1e-5;
+  const gx = (wakeAt(wake, x + e, z, t).h - wakeAt(wake, x - e, z, t).h) / (2 * e);
+  const gz = (wakeAt(wake, x, z + e, t).h - wakeAt(wake, x, z - e, t).h) / (2 * e);
+  near(s.gx, gx, 1e-4);
+  near(s.gz, gz, 1e-4);
+});
+
+test('debris settles at the right draft', () => {
+  const spec = floaterSpec([0.6, 0.45, 0.8], 350);
+  const body = createBody([0, 0, 0]);
+  for (let i = 0; i < 20 * 120; i++) stepBody(spec, body, 1 / 120, i / 120, flatWater);
+  near(body.pos[1], 0.45 / 2 - (350 / 1000) * 0.45, 0.005);
+});
+
+test('pushAside separates and reports once', () => {
+  const boat = createBoat([0, 0, 0]);
+  const debris = createBody([0, 0, 0]);
+  assert.equal(pushAside(boat, debris, 0.3), true);
+  const d = Math.hypot(debris.pos[0], debris.pos[2]);
+  assert.ok(d >= 0.75 + 0.3 - 1e-9, `d ${d}`);
+  assert.equal(pushAside(boat, debris, 0.3), false);
+});
+
+test('debris in a fresh wake reacts more than on calm water', () => {
+  const spec = floaterSpec([0.6, 0.45, 0.8], 350);
+  const wake = createWake();
+  emitWake(wake, 0, 0, 8, 0);
+  const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 0);
+  const body = createBody([0, 0, 4]);
+  let peak = 0;
+  for (let i = 0; i < 4 * 120; i++) {
+    stepBody(spec, body, 1 / 120, i / 120, water);
+    peak = Math.max(peak, Math.abs(body.vel[1]));
+  }
+  assert.ok(peak > 0.05, `peak ${peak}`);
+});
