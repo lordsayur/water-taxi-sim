@@ -6,15 +6,7 @@
     "ghcr.io/devcontainers/features/github-cli:1": {},
     "ghcr.io/devcontainers-extra/features/uv:1": {}
   },
-  "postCreateCommand": "npm install && uv tool install 'graphifyy[mcp]'",
-  "runArgs": ["-p", "3003:3000"],
-  "forwardPorts": [3000],
-  "portsAttributes": {
-    "3000": {
-      "label": "Game (Vite dev + server)",
-      "onAutoForward": "openBrowser"
-    }
-  },
+  "postCreateCommand": "npm install && uv tool install 'graphifyy[mcp]' && curl -fsSL https://get.routeup.dev | sh",
   "customizations": {
     "vscode": {
       "extensions": ["dbaeumer.vscode-eslint", "esbenp.prettier-vscode"]

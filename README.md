@@ -18,6 +18,16 @@ devcontainer exec --workspace-folder . npm run dev
 
 Then open `http://localhost:3000/`.
 
+Public exposure runs **inside the container** (outbound tunnel, no published
+host port) with routeup, installed by `postCreateCommand`:
+
+```bash
+devcontainer exec --workspace-folder . ~/.local/bin/routeup setup --no-bind --port 8443 --server https://edge.routeup.dev
+devcontainer exec --workspace-folder . ~/.local/bin/routeup serve water-taxi --port 3000 --expose
+```
+
+Token-less public URLs are under `try.routeup.dev` and are session-only.
+
 ## Commands
 
 | Command | Purpose |
