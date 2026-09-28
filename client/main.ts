@@ -254,15 +254,25 @@ const waterMaskMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THRE
 
 // boat.glb source: an OBJ in 3ds-Max axes (Y-up on import), 270 units long on +X
 // with the bow at +X and a built-in outboard at the stern. Scale to 8 m, yaw so the
-// bow faces +z (three.js forward), then reuse the post-transform bbox to recentre
-// on the body origin and sit the keel at -0.55 m. The WaterMask node is the
-// cockpit cap generated from the hull rim.
+// bow faces +z (three.js forward), then recentre on the hull and sit the hull keel
+// at -0.55 m. Anchor on the hull, not the whole scene: the outboard hangs below the
+// keel and overhangs the stern, so the scene bounds would leave the hull floating
+// high and pushed off-centre. The WaterMask node is the cockpit cap generated from
+// the hull rim. The Engine node is the outboard, split out of the hull and pivoted
+// on its swivel axis so steering turns it.
+let engine: THREE.Object3D | null = null;
+let engineAngle = 0;
 new GLTFLoader().load(boatUrl, (gltf) => {
   const model = gltf.scene;
   model.scale.setScalar(8 / new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).x);
   model.rotation.y = -Math.PI / 2;
   model.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(model);
+  const hullBox = new THREE.Box3();
+  model.traverse((o) => {
+    if (o.name === 'BoatHull') hullBox.setFromObject(o);
+    if (o.name === 'Engine') engine = o;
+  });
+  const box = hullBox.isEmpty() ? new THREE.Box3().setFromObject(model) : hullBox;
   const center = box.getCenter(new THREE.Vector3());
   model.position.set(-center.x, -0.55 - box.min.y, -center.z);
   model.traverse((o) => {
@@ -278,6 +288,7 @@ new GLTFLoader().load(boatUrl, (gltf) => {
     }
   });
   boatGroup.add(model);
+  if (!engine) console.warn('boat.glb has no Engine node; re-run scripts/split-engine.mjs to restore steering');
 });
 
 water.renderOrder = 2;
@@ -404,6 +415,10 @@ function frame() {
 
   boatGroup.position.set(boat.pos[0], boat.pos[1], boat.pos[2]);
   boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
+  if (engine) {
+    engineAngle += (steer * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
+    engine.rotation.y = engineAngle;
+  }
   for (const d of debris) {
     d.mesh.position.set(d.body.pos[0], d.body.pos[1], d.body.pos[2]);
     d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);

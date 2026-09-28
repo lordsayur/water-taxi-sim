@@ -11,3 +11,7 @@ graphify-out/
 # Env / secrets
 .env
 .env.*
+
+# Scratch / debug
+firebase-debug.log
+boat.rar
