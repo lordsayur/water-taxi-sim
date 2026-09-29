@@ -1,5 +1,6 @@
 node_modules/
 dist/
+storybook-static/
 .DS_Store
 
 # Graphify knowledge graph (regenerable; contains a machine-local interpreter path)

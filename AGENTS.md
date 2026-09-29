@@ -35,6 +35,8 @@ Run all of these inside the devcontainer:
 
 - `npm test` — physics tests (Gerstner, buoyancy, boat, wake, debris)
 - `npm run dev` — server + Vite HMR at `http://localhost:3000/`
+- `npm run storybook` — Storybook at `http://localhost:6006/`, one story per
+  custom model rendered on the game's water (`client/models.stories.ts`)
 - `npm run typecheck` — `tsc --noEmit`, must pass with zero errors
 - `npm run build` then `npm start` — production build, served statically
 
