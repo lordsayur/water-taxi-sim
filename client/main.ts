@@ -118,6 +118,18 @@ async function loadModels(): Promise<void> {
   );
   buildVillage();
   buildDocks();
+  buildDriver();
+}
+
+// The boat's driver: Awang Bro stands at the helm, at the stern (boat local -z),
+// parented to the boat so he heaves with the hull. Feet on the deck just above
+// the waterline, facing the bow.
+function buildDriver(): void {
+  const driver = characterModel('awang_bro');
+  if (!driver) return;
+  driver.position.set(0, 0.0, -1.7);
+  driver.rotation.y = 0;
+  boatGroup.add(driver);
 }
 
 function instance(name: string): THREE.Object3D | null {
@@ -224,27 +236,27 @@ for (let i = 0; i < DEBRIS_COUNT; i++) {
   });
 }
 
-// Passengers: a capsule per customer. Waiting ones stand on their dock pier;
-// aboard ones are parented to the boat so they heave with the hull for free.
+// Passengers use the Awang Mamat model; the boat's driver is Awang Bro. Waiting
+// ones stand on their dock pier, aboard ones are parented to the boat so they
+// heave with the hull for free. Both characters load with the rest of the pack.
 void loadModels();
+const CHARACTER_SCALE = 0.85;
 const SEATED: [number, number, number][] = [
-  [0.35, 0.95, 0.6],
-  [-0.35, 0.95, 0.6],
-  [0.35, 0.95, -0.6],
-  [-0.35, 0.95, -0.6],
+  [0.35, 0.45, 0.6],
+  [-0.35, 0.45, 0.6],
+  [0.35, 0.45, -0.6],
+  [-0.35, 0.45, -0.6],
 ];
-const WAITING_COLOR = 0x2f7fd0;
-const ABOARD_COLOR = 0x30b56a;
-const passengerGeo = new THREE.CapsuleGeometry(0.22, 1.1, 4, 8).translate(0, 0.85, 0);
-const passengers = new Map<number, THREE.Mesh>();
+const passengers = new Map<number, THREE.Object3D>();
 
-function passengerMesh(): THREE.Mesh {
-  const mesh = new THREE.Mesh(
-    passengerGeo,
-    new THREE.MeshStandardMaterial({ color: WAITING_COLOR, roughness: 0.8 }),
-  );
-  mesh.renderOrder = 0;
-  return mesh;
+function characterModel(name: string): THREE.Object3D | null {
+  const model = instance(name);
+  if (!model) return null;
+  model.scale.setScalar(CHARACTER_SCALE);
+  model.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.renderOrder = 0;
+  });
+  return model;
 }
 
 // One reusable destination marker: a translucent beacon at the target berth.
@@ -258,10 +270,12 @@ scene.add(marker);
 
 const UP = new THREE.Vector3(0, 1, 0);
 const waitingLocal = new THREE.Vector3();
-function placeWaiting(mesh: THREE.Mesh, customer: Customer) {
+function placeWaiting(obj: THREE.Object3D, customer: Customer) {
   const dock = DOCKS[customer.from];
   waitingLocal.set(1.2, 0.6, ((customer.id % 5) - 2) * 1.5).applyAxisAngle(UP, dock.yaw);
-  mesh.position.set(dock.pos[0] + waitingLocal.x, dock.pos[1] + 0.6, dock.pos[2] + waitingLocal.z);
+  obj.position.set(dock.pos[0] + waitingLocal.x, dock.pos[1] + 0.6, dock.pos[2] + waitingLocal.z);
+  // Look toward the berth the boat arrives at, so they face the water.
+  obj.rotation.y = dock.yaw;
 }
 
 function recycleFar() {
@@ -359,35 +373,40 @@ function passengerIdSet(list: Customer[]): Set<number> {
 function syncPassengers() {
   const waitingIds = passengerIdSet(game.waiting);
   const aboardIds = passengerIdSet(game.aboard);
-  for (const [id, mesh] of passengers) {
+  for (const [id, obj] of passengers) {
     if (!waitingIds.has(id) && !aboardIds.has(id)) {
-      mesh.removeFromParent();
+      obj.removeFromParent();
       passengers.delete(id);
     }
   }
   for (const c of game.waiting) {
-    let mesh = passengers.get(c.id);
-    if (!mesh) {
-      mesh = passengerMesh();
-      passengers.set(c.id, mesh);
+    let obj = passengers.get(c.id);
+    if (!obj) {
+      // The character GLBs load asynchronously; if they are not ready yet, skip
+      // this customer rather than caching an empty placeholder that would keep
+      // them invisible for good.
+      const model = characterModel('awang_mamat');
+      if (!model) continue;
+      obj = model;
+      passengers.set(c.id, obj);
     }
-    if (mesh.parent !== scene) scene.add(mesh);
-    (mesh.material as THREE.MeshStandardMaterial).color.setHex(WAITING_COLOR);
-    placeWaiting(mesh, c);
-    mesh.visible = true;
+    if (obj.parent !== scene) scene.add(obj);
+    placeWaiting(obj, c);
   }
   let seat = 0;
   for (const c of game.aboard) {
-    let mesh = passengers.get(c.id);
-    if (!mesh) {
-      mesh = passengerMesh();
-      passengers.set(c.id, mesh);
+    let obj = passengers.get(c.id);
+    if (!obj) {
+      const model = characterModel('awang_mamat');
+      if (!model) continue;
+      obj = model;
+      passengers.set(c.id, obj);
     }
-    if (mesh.parent !== boatGroup) boatGroup.add(mesh);
-    (mesh.material as THREE.MeshStandardMaterial).color.setHex(ABOARD_COLOR);
+    if (obj.parent !== boatGroup) boatGroup.add(obj);
     const [sx, sy, sz] = SEATED[Math.min(seat, SEATED.length - 1)];
-    mesh.position.set(sx, sy, sz);
-    mesh.rotation.y = 0;
+    obj.position.set(sx, sy, sz);
+    // Face the bow (+z), the direction the hull travels.
+    obj.rotation.y = 0;
     seat++;
   }
 

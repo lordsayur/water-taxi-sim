@@ -15,6 +15,7 @@ per file (ramp, rail, pillar_a, pillar_b, shield) for the game to assemble.
 
 import mathutils
 import bpy
+import math
 import os
 import re
 import sys
@@ -69,15 +70,31 @@ def base_tex_name(name):
 DATA_MAP = re.compile(r"(_n|normal|_s|specular|roughness|_r|_ao|_e|emissive)(\.|$)", re.I)
 
 
+def resolve_texture(image, keep):
+    """Find the on-disk file for a Blender image, or None.
+
+    A source .blend names its image datablocks loosely: Awang Bro keeps a
+    datablock called "awang_d.png" whose real file is "Awang Bro.png", and a
+    team material points at "blue.psd". Match the datablock name first, then the
+    filepath basename, so neither a renamed datablock nor a moved file is missed.
+    """
+    candidates = [base_tex_name(image.name)]
+    if image.filepath:
+        candidates.append(base_tex_name(os.path.basename(image.filepath)))
+    for name in candidates:
+        if name in keep:
+            return keep[name]
+    return None
+
+
 def colour_texture_node(nodes, keep):
     """First TEX_IMAGE node that is a colour map and resolves on disk, else None."""
     for n in nodes:
         if n.type != "TEX_IMAGE" or not n.image:
             continue
-        name = base_tex_name(n.image.name)
-        if DATA_MAP.search(name):
+        if DATA_MAP.search(base_tex_name(n.image.name)):
             continue
-        on_disk = keep.get(name)
+        on_disk = resolve_texture(n.image, keep)
         if not on_disk:
             continue
         try:
@@ -95,7 +112,7 @@ def build_texmap():
     models = os.path.join(ROOT, "assets", "models")
     for root, _, files in os.walk(models):
         for f in files:
-            if f.lower().endswith((".png", ".jpg", ".jpeg")):
+            if f.lower().endswith((".png", ".jpg", ".jpeg", ".psd")):
                 texmap[f.lower()] = os.path.join(root, f)
     return texmap
 
@@ -145,24 +162,61 @@ def prep(o):
         o.matrix_world = mw
 
 
+# The Awang characters are skinned to an armature whose rest pose is a T-pose.
+# A driver or passenger standing with arms straight out looks broken, so the
+# shoulders are rotated at export to drop the arms to the sides. Both shoulders
+# take -70 degrees on their local X; the mesh follows through its armature
+# modifier, so this bakes into the exported vertices.
+ARM_DROP_DEG = -70.0
+ARM_BONES = ("Shoulder.L", "Shoulder.R")
+
+
+def relax_arms():
+    for ob in bpy.data.objects:
+        if ob.type != "ARMATURE":
+            continue
+        for name in ARM_BONES:
+            pb = ob.pose.bones.get(name)
+            if pb is None:
+                continue
+            pb.rotation_mode = "XYZ"
+            pb.rotation_euler = (math.radians(ARM_DROP_DEG), 0.0, 0.0)
+    bpy.context.view_layer.update()
+
+
 def export(texmap, blend_file, include, out_name):
     scene = bpy.data.scenes.new("E_" + out_name[:20])
     old = bpy.context.window.scene
     bpy.context.window.scene = scene
     src = os.path.join(BASE, blend_file)
     with bpy.data.libraries.load(src, link=False) as (df, dt):
-        dt.objects = [n for n in df.objects if n in include]
+        # Armatures come along when a model is skinned (the Awang characters);
+        # the pose is baked below, so they are not exported themselves.
+        dt.objects = [n for n in df.objects if n in include or n.startswith("Armature")]
         dt.materials = [m for m in df.materials]
     linked = [o for o in dt.objects if o is not None and o.type == "MESH"]
     if not linked:
         bpy.data.scenes.remove(scene)
         bpy.context.window.scene = old
         return f"{out_name}: NO MESH"
-    for o in linked:
-        scene.collection.objects.link(o)
+    for o in dt.objects:
+        if o is not None:
+            scene.collection.objects.link(o)
     # Evaluate before reading matrix_world: a freshly linked object still has a
     # stale identity matrix, which would drop its parent's transform.
     bpy.context.view_layer.update()
+
+    # Pose then bake, so a skinned model exports as a static posed mesh.
+    relax_arms()
+    for o in linked:
+        bpy.context.view_layer.objects.active = o
+        for m in list(o.modifiers):
+            if m.type == "ARMATURE":
+                bpy.ops.object.modifier_apply(modifier=m.name)
+    for o in list(scene.objects):
+        if o.type == "ARMATURE":
+            bpy.data.objects.remove(o, do_unlink=True)
+
     for o in linked:
         prep(o)
     bpy.context.view_layer.update()
