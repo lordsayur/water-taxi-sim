@@ -17,16 +17,7 @@ import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
 import { createGame, stepGame, type Customer, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
-import manifestJson from './models.manifest.json';
-
-interface ModelMeasure {
-  foot: number;
-  top: number;
-  deck: number | null;
-  min: number[];
-  max: number[];
-}
-const manifest = manifestJson as Record<string, ModelMeasure>;
+import { DECK_Y, PREFAB_SCALE, assemble, measure, placePrefab } from './prefabs';
 
 const STEP = 1 / 120;
 
@@ -132,36 +123,34 @@ async function loadModels(): Promise<void> {
 }
 
 // The boat's driver: Awang Bro stands at the helm, at the stern (boat local -z),
-// parented to the boat so he heaves with the hull. Feet on the deck just above
-// the waterline, facing the bow.
+// parented to the boat so he heaves with the hull. Placed through the prefab
+// layer to the boat deck (local y=0), scaled to life size, facing the bow.
 function buildDriver(): void {
-  const driver = characterModel('awang_bro');
-  if (!driver) return;
-  driver.position.set(0, 0.0, -1.7);
-  driver.rotation.y = 0;
-  boatGroup.add(driver);
+  const driver = character('awang_bro', 0, -1.7, 0, 0);
+  if (driver) boatGroup.add(driver);
 }
 
-function instance(name: string): THREE.Object3D | null {
-  const src = models.get(name);
-  return src ? src.clone(true) : null;
+function source(name: string): THREE.Object3D | null {
+  return models.get(name) ?? null;
 }
 
-// Every platform and building floor is levelled to this height above the water,
-// so a pier ramp laid flat bridges any two of them. The buildings' stilts all run
-// from a common foot (manifest `foot`), so raising each by DECK_Y - deck*SCALE
-// puts every floor on this reference.
-const DECK_Y = 1.6;
-const VILLAGE_SCALE = 0.45;
-
-function deckOffset(name: string): number {
-  const deck = manifest[name]?.deck;
-  if (deck == null) return 0;
-  return DECK_Y - deck * VILLAGE_SCALE;
+// Build a prefab from the loaded sources: one model, or a composite unit (the
+// bridge is the pier kit's ramp + two pillars, assembled in client/prefabs.ts).
+function prefab(name: string): THREE.Object3D | null {
+  return assemble(name, models);
 }
 
-// Buildings, as [model, x, z, yawDegrees]. Y is set from the measured deck so
-// floors line up with the jetty and each other; a pier ramp bridges the gaps.
+// A character placed through the prefab layer: life-sized, feet on `deckHeight`.
+function character(name: string, x: number, z: number, yawRad: number, deckHeight: number): THREE.Object3D | null {
+  const src = source(name);
+  if (!src) return null;
+  const { object } = placePrefab(src, name, x, z, THREE.MathUtils.radToDeg(yawRad), { deckHeight });
+  return object;
+}
+
+// Buildings, as [model, x, z, yawDegrees]. Placement goes through placePrefab
+// (client/prefabs.ts), which levels every floor to DECK_Y from the measured
+// manifest and centres each model on its own bounds; a pier ramp bridges the gaps.
 const VILLAGE: [string, number, number, number][] = [
   ['house_a', 26, 30, -20],
   ['house_b', 48, 10, 35],
@@ -177,16 +166,11 @@ const VILLAGE: [string, number, number, number][] = [
 ];
 
 function placeBuilding(name: string, x: number, z: number, yawDeg: number): THREE.Object3D | null {
-  const obj = instance(name);
-  if (!obj) return null;
-  obj.position.set(x, deckOffset(name), z);
-  obj.rotation.y = THREE.MathUtils.degToRad(yawDeg);
-  obj.scale.setScalar(VILLAGE_SCALE);
-  obj.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.renderOrder = 0;
-  });
-  scene.add(obj);
-  return obj;
+  const src = prefab(name);
+  if (!src) return null;
+  const { object } = placePrefab(src, name, x, z, yawDeg, { deckHeight: DECK_Y });
+  scene.add(object);
+  return object;
 }
 
 function buildVillage(): void {
@@ -203,54 +187,44 @@ function buildVillage(): void {
         best = b;
       }
     }
-    if (best) bridge(dock.pos[0], dock.pos[2], best[1], best[2]);
+    if (best) bridgeSpans(dock.pos[0], dock.pos[2], best[1], best[2]);
   }
 }
 
-// Pier ramps laid flat at deck height, tiled end to end, form a bridge from one
-// platform to another. The ramp is 6 m long before scale.
-const RAMP_NATIVE = 6.0;
-function bridge(ax: number, az: number, bx: number, bz: number): void {
-  const span = RAMP_NATIVE * VILLAGE_SCALE;
+// Bridge the gap between two platforms by tiling the `bridge` composite unit
+// (the pier kit's ramp on two pillars) end to end, yawed to the span. Its deck
+// is a measured floor, so placePrefab levels it to DECK_Y like any structure.
+function bridgeSpans(ax: number, az: number, bx: number, bz: number): void {
   const dx = bx - ax;
   const dz = bz - az;
   const dist = Math.hypot(dx, dz);
   if (dist < 1e-3) return;
-  const yaw = Math.atan2(dx, dz);
+  const yawDeg = THREE.MathUtils.radToDeg(Math.atan2(dx, dz));
+  const span = (measure('bridge').max[2] - measure('bridge').min[2]) * PREFAB_SCALE;
   const count = Math.max(1, Math.round(dist / span));
   for (let i = 0; i < count; i++) {
     const t = (i + 0.5) / count;
-    const ramp = instance('pier_ramp');
-    if (!ramp) return;
-    ramp.position.set(ax + dx * t, DECK_Y, az + dz * t);
-    ramp.rotation.y = yaw;
-    ramp.scale.setScalar(VILLAGE_SCALE);
-    ramp.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.renderOrder = 0;
+    const src = prefab('bridge');
+    if (!src) return;
+    const { object } = placePrefab(src, 'bridge', ax + dx * t, az + dz * t, yawDeg, {
+      deckHeight: DECK_Y,
     });
-    scene.add(ramp);
+    scene.add(object);
   }
 }
 
-// The pier kit's ramp is reused as a bridge deck between platforms; see
-// bridge() above. The pillars/rail/shield are not placed by the game.
-
-// Tambing is the boarding platform at each dock: a stilt deck with a staircase
-// down toward the water. It is lowered so its lowest stair treads sit below the
-// waterline (deck at DECK_Y, the stair foot well under it), which is the same
-// reference the village buildings are levelled to. Customers wait on its deck.
-const TAMBING_DECK_NATIVE = manifest.tambing?.deck ?? 10.5;
+// Tambing is the boarding platform at each dock; customers wait on its deck.
+// The game keeps it static on DECK_Y rather than bobbing: a moving boarding deck
+// would make docking and waiting deterministic-hostile.
 function buildDocks(): void {
   for (const dock of DOCKS) {
-    const platform = instance('tambing');
-    if (!platform) continue;
-    platform.position.set(dock.pos[0], DECK_Y - TAMBING_DECK_NATIVE * VILLAGE_SCALE, dock.pos[2]);
-    platform.rotation.y = dock.yaw;
-    platform.scale.setScalar(VILLAGE_SCALE);
-    platform.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.renderOrder = 0;
+    const src = prefab('tambing');
+    if (!src) continue;
+    const yawDeg = THREE.MathUtils.radToDeg(dock.yaw);
+    const { object } = placePrefab(src, 'tambing', dock.pos[0], dock.pos[2], yawDeg, {
+      deckHeight: DECK_Y,
     });
-    scene.add(platform);
+    scene.add(object);
   }
 }
 
@@ -281,10 +255,10 @@ for (let i = 0; i < DEBRIS_COUNT; i++) {
 }
 
 // Passengers use the Awang Mamat model; the boat's driver is Awang Bro. Waiting
-// ones stand on their dock pier, aboard ones are parented to the boat so they
-// heave with the hull for free. Both characters load with the rest of the pack.
-void loadModels();
-const CHARACTER_SCALE = 0.85;
+// ones stand on their dock platform, aboard ones are parented to the boat so
+// they heave with the hull for free. Both characters load with the rest of the
+// pack. The deck seats and the waiting spots are on DECK_Y, the same reference
+// the dock platform is levelled to, so feet meet the floor.
 const SEATED: [number, number, number][] = [
   [0.35, 0.45, 0.6],
   [-0.35, 0.45, 0.6],
@@ -292,16 +266,7 @@ const SEATED: [number, number, number][] = [
   [-0.35, 0.45, -0.6],
 ];
 const passengers = new Map<number, THREE.Object3D>();
-
-function characterModel(name: string): THREE.Object3D | null {
-  const model = instance(name);
-  if (!model) return null;
-  model.scale.setScalar(CHARACTER_SCALE);
-  model.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.renderOrder = 0;
-  });
-  return model;
-}
+void loadModels();
 
 // One reusable destination marker: a translucent beacon at the target berth.
 const marker = new THREE.Mesh(
@@ -314,12 +279,22 @@ scene.add(marker);
 
 const UP = new THREE.Vector3(0, 1, 0);
 const waitingLocal = new THREE.Vector3();
+// Reposition a waiting character on its dock platform's deck. Its y (feet on
+// DECK_Y) was set by the prefab layer when it was created; only x/z/yaw move.
 function placeWaiting(obj: THREE.Object3D, customer: Customer) {
   const dock = DOCKS[customer.from];
-  // Stand on the Tambing platform's deck, spread along it, facing the berth.
   waitingLocal.set(((customer.id % 5) - 2) * 1.2, 0, 0).applyAxisAngle(UP, dock.yaw);
-  obj.position.set(dock.pos[0] + waitingLocal.x, DECK_Y, dock.pos[2] + waitingLocal.z);
+  obj.position.x = dock.pos[0] + waitingLocal.x;
+  obj.position.z = dock.pos[2] + waitingLocal.z;
   obj.rotation.y = dock.yaw;
+}
+
+// Create a waiting passenger through the prefab layer, feet on the dock deck.
+function makeWaiting(customer: Customer): THREE.Object3D | null {
+  const dock = DOCKS[customer.from];
+  const obj = character('awang_mamat', dock.pos[0], dock.pos[2], dock.yaw, DECK_Y);
+  if (obj) placeWaiting(obj, customer);
+  return obj;
 }
 
 function recycleFar() {
@@ -429,7 +404,7 @@ function syncPassengers() {
       // The character GLBs load asynchronously; if they are not ready yet, skip
       // this customer rather than caching an empty placeholder that would keep
       // them invisible for good.
-      const model = characterModel('awang_mamat');
+      const model = makeWaiting(c);
       if (!model) continue;
       obj = model;
       passengers.set(c.id, obj);
@@ -441,7 +416,7 @@ function syncPassengers() {
   for (const c of game.aboard) {
     let obj = passengers.get(c.id);
     if (!obj) {
-      const model = characterModel('awang_mamat');
+      const model = character('awang_mamat', 0, 0, 0, DECK_Y);
       if (!model) continue;
       obj = model;
       passengers.set(c.id, obj);

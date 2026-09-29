@@ -1,9 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/html';
 import { MODEL_NAMES, modelLineup, modelStory } from './modelStory';
+import { MANIFEST, measure } from './prefabs';
 
 // One story per exported custom model, each rendered on the game's water so the
-// height relative to the waterline is visible (the keel sits at y=0, the
-// waterline). Built from MODEL_NAMES, so a new export appears automatically.
+// height relative to the waterline is visible. Every placement goes through
+// client/prefabs.ts, which reads client/models.manifest.json, so a story and the
+// game can never disagree about a model's size, floor height or centring. Built
+// from MODEL_NAMES, so a new export appears automatically.
 
 const meta: Meta = {
   title: 'Models/On water',
@@ -44,3 +47,44 @@ export const pier_rail: Story = make('pier_rail');
 export const pier_pillar_a: Story = make('pier_pillar_a');
 export const pier_pillar_b: Story = make('pier_pillar_b');
 export const pier_shield: Story = make('pier_shield');
+// The composite unit: the pier kit's ramp on two pillars, as one walkway span.
+export const bridge: Story = { name: 'bridge (with boat)', render: () => modelStory('bridge', { boat: true }) };
+
+// The prefab table: every measured model's size and floor height, before any
+// placement. This is the source of truth the game and the stories both read.
+export const Manifest: Story = {
+  name: 'Prefab manifest',
+  render: () => {
+    const names = [...Object.keys(MANIFEST), 'bridge'].sort();
+    const rows = names
+      .map((name) => {
+        const m = measure(name);
+        const size = [m.max[0] - m.min[0], m.top - m.foot, m.max[2] - m.min[2]];
+        const deck = m.deck == null ? '—' : m.deck.toFixed(2);
+        return `<tr>
+          <td>${name}</td>
+          <td>${m.foot.toFixed(2)}</td>
+          <td>${m.top.toFixed(2)}</td>
+          <td>${deck}</td>
+          <td>${size.map((v) => v.toFixed(2)).join(' × ')}</td>
+        </tr>`;
+      })
+      .join('');
+    const host = document.createElement('div');
+    host.style.cssText = 'padding:16px;font:13px/1.6 ui-monospace,monospace;background:#111;color:#eef';
+    host.innerHTML = `<table style="border-collapse:collapse">
+      <caption style="text-align:left;padding-bottom:8px">
+        Measured in model units (glTF +Y up). Deck is the walkable floor height.
+        “bridge” is a composite of the pier kit parts.
+      </caption>
+      <thead><tr>
+        <th style="text-align:left">model</th><th>foot</th><th>top</th><th>deck</th><th>size (x × y × z)</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+    host.querySelectorAll('th,td').forEach((c) => {
+      (c as HTMLElement).style.cssText = 'padding:2px 12px;text-align:right;white-space:nowrap';
+    });
+    return host;
+  },
+};

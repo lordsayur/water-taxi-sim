@@ -130,8 +130,12 @@ def measure(path):
     deck = None
     if area:
         amax = max(area.values())
+        # The walkable floor is the lowest substantial horizontal platform above
+        # the stilts -- NOT the largest band. An overhanging roof is often bigger
+        # than the floor, so picking the largest band raises the floor and sinks
+        # the model. Small stair treads land well under 4% of the biggest band.
         for y in sorted(area):
-            if y > foot + 1.0 and area[y] >= 0.4 * amax:
+            if y > foot + 1.0 and area[y] >= 0.04 * amax:
                 deck = y
                 break
     xs = [p[0] for t in tris for p in t]

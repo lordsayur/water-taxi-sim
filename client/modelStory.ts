@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import boatUrl from './assets/boat.glb?url';
 import { attachOrbit, buildOceanScene, orbitCamera, type OrbitState } from './ocean';
-
+import { COMPOSITES, assemble, placePrefab, type PrefabPlacement } from './prefabs';
 // One story per custom model, each rendering that model on the game's water so
-// its height relative to the waterline is visible. The ocean, sky and lights come
-// from client/ocean.ts, the same module the game uses, so a story and the game
-// can never disagree about where the water is. Every story has the game's orbit
-// control: drag to orbit, wheel or pinch to zoom, double-click to reset.
+// its height relative to the waterline is visible. Every model is placed through
+// client/prefabs.ts, the same contract the game uses, at the game's DECK_Y, so a
+// story and the game can never disagree about size, waterline or relative
+// height — what the story shows submerged is submerged in the game.
 
 // Every exported model, keyed by basename, discovered the same way the game does.
 const modelUrls = import.meta.glob('./assets/models/*.glb', {
@@ -23,6 +23,7 @@ function modelName(path: string): string {
 export const MODEL_NAMES = Object.keys(modelUrls).map(modelName).sort();
 
 const BOAT_X = 12;
+const BOAT_LENGTH = 8;
 
 /** A canvas + host filling the story frame, with touch gestures enabled. */
 function stage(): { host: HTMLDivElement; canvas: HTMLCanvasElement } {
@@ -39,7 +40,7 @@ function stage(): { host: HTMLDivElement; canvas: HTMLCanvasElement } {
 function loadModel(
   loader: GLTFLoader,
   name: string,
-  onLoaded: (model: THREE.Object3D, box: THREE.Box3) => void,
+  onLoaded: (model: THREE.Object3D) => void,
 ): void {
   loader.load(modelUrls[`./assets/models/${name}.glb`], (gltf) => {
     const model = gltf.scene;
@@ -53,16 +54,39 @@ function loadModel(
         }
       }
     });
-    model.updateMatrixWorld(true);
-    onLoaded(model, new THREE.Box3().setFromObject(model));
+    onLoaded(model);
   });
+}
+
+/**
+ * Load every GLB a name needs: one file for a plain model, or each part of a
+ * composite (the bridge), assembled the same way the game assembles it. Resolves
+ * to null if any part is missing, so a half-built unit is never shown.
+ */
+function loadPrefabSource(
+  loader: GLTFLoader,
+  name: string,
+  onLoaded: (source: THREE.Object3D) => void,
+): void {
+  const partNames = COMPOSITES[name]?.map((p) => p.name) ?? [name];
+  const sources = new Map<string, THREE.Object3D>();
+  let pending = partNames.length;
+  for (const part of partNames) {
+    loadModel(loader, part, (model) => {
+      sources.set(part, model);
+      if (--pending === 0) {
+        const assembled = assemble(name, sources);
+        if (assembled) onLoaded(assembled);
+      }
+    });
+  }
 }
 
 /** The 8 m boat, keel on the waterline, offset to +x for scale. */
 function loadBoat(loader: GLTFLoader, x: number, onLoaded: (boat: THREE.Object3D) => void): void {
   loader.load(boatUrl, (gltf) => {
     const boat = gltf.scene;
-    boat.scale.setScalar(8 / new THREE.Box3().setFromObject(boat).getSize(new THREE.Vector3()).x);
+    boat.scale.setScalar(BOAT_LENGTH / new THREE.Box3().setFromObject(boat).getSize(new THREE.Vector3()).x);
     boat.rotation.y = -Math.PI / 2;
     boat.updateMatrixWorld(true);
     const hull = new THREE.Box3();
@@ -93,6 +117,11 @@ function sphereRadius(box: THREE.Box3, pivot: THREE.Vector3): number {
   const half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
   const modelRadius = Math.hypot(half.x, half.y, half.z);
   return center.distanceTo(pivot) + modelRadius;
+}
+
+/** The world-space bounds of a placed prefab, for framing the camera on it. */
+function prefabBox(placement: PrefabPlacement): THREE.Box3 {
+  return new THREE.Box3().setFromObject(placement.object);
 }
 
 function runFrame(
@@ -127,12 +156,17 @@ export interface ModelStoryOptions {
   boat?: boolean;
   /** Initial orbit state. */
   orbit?: Partial<OrbitState>;
+  /**
+   * Scale the prefab so its largest dimension equals this many metres. Omit to
+   * use the game's PREFAB_SCALE, which shows the model's true relative height.
+   */
+  targetSize?: number;
 }
 
 /**
- * Render `name` on the water as a story. The model keeps its authored scale and
- * its keel at y=0 (waterline), exactly as the game places it, so the visible
- * stilt height is the real one. Drag to orbit, wheel or pinch to zoom.
+ * Render `name` on the water as a story. The model is placed through the game's
+ * prefab layer at the game's DECK_Y, so its height relative to the waterline is
+ * exactly the game's. Drag to orbit, wheel or pinch to zoom.
  */
 export function modelStory(name: string, opts: ModelStoryOptions = {}): HTMLElement {
   const { host, canvas } = stage();
@@ -146,10 +180,14 @@ export function modelStory(name: string, opts: ModelStoryOptions = {}): HTMLElem
 
   let framed = false;
   let box: THREE.Box3 | null = null;
+  let placement: PrefabPlacement | null = null;
 
-  loadModel(loader, name, (model, b) => {
-    build.scene.add(model);
-    box = b;
+  loadPrefabSource(loader, name, (source) => {
+    // The game's DECK_Y (the prefab default), so the waterline in the story is
+    // the waterline in the game.
+    placement = placePrefab(source, name, 0, 0, 0, { targetSize: opts.targetSize });
+    build.scene.add(placement.object);
+    box = prefabBox(placement);
     framed = false; // refit once the real bounds are known
   });
   if (opts.boat) loadBoat(loader, BOAT_X, (boat) => build.scene.add(boat));
@@ -178,7 +216,6 @@ export function modelLineup(names: string[], spacing = 20): HTMLElement {
     { yaw: 0, pitch: 0.3, distance: 90 },
     { minDistance: 20, maxDistance: 400 },
   );
-  const span = names.length * spacing;
   const pivot = new THREE.Vector3(0, 4, 0);
 
   const label = document.createElement('div');
@@ -192,11 +229,12 @@ export function modelLineup(names: string[], spacing = 20): HTMLElement {
   let framed = false;
   const bounds = new THREE.Box3();
   names.forEach((name, i) => {
-    loadModel(loader, name, (model, box) => {
-      model.position.x = (i - (names.length - 1) / 2) * spacing;
-      box.translate(model.position);
-      bounds.union(box);
-      build.scene.add(model);
+    loadPrefabSource(loader, name, (source) => {
+      const placement = placePrefab(source, name, 0, 0, 0);
+      // placePrefab centred it on the origin; shift the column, don't replace x.
+      placement.object.position.x += (i - (names.length - 1) / 2) * spacing;
+      bounds.union(prefabBox(placement));
+      build.scene.add(placement.object);
       loaded++;
     });
   });
