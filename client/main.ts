@@ -18,6 +18,7 @@ import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
 import { createGame, stepGame, type Customer, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
 import { DECK_Y, PREFAB_SCALE, assemble, measure, placePrefab } from './prefabs';
+import { buildVillages as layoutVillages } from './village';
 
 const STEP = 1 / 120;
 
@@ -117,8 +118,7 @@ async function loadModels(): Promise<void> {
       models.set(modelName(path), gltf.scene);
     }),
   );
-  buildVillage();
-  buildDocks();
+  buildVillages();
   buildDriver();
 }
 
@@ -148,22 +148,22 @@ function character(name: string, x: number, z: number, yawRad: number, deckHeigh
   return object;
 }
 
-// Buildings, as [model, x, z, yawDegrees]. Placement goes through placePrefab
-// (client/prefabs.ts), which levels every floor to DECK_Y from the measured
-// manifest and centres each model on its own bounds; a pier ramp bridges the gaps.
-const VILLAGE: [string, number, number, number][] = [
-  ['house_a', 26, 30, -20],
-  ['house_b', 48, 10, 35],
-  ['house_c', -32, 44, 15],
-  ['house_f', -50, 18, -40],
-  ['house_g', 64, 44, 80],
-  ['pondok', 36, 52, 10],
-  ['restaurant', -24, -36, 160],
-  ['school', 78, -20, -120],
-  ['tambing', 12, 66, 25],
-  ['tower', -62, -44, 200],
-  ['billboard', 42, -48, 180],
-];
+// Buildings, bridges and the Tambing come from the village layout
+// (client/village.ts): a grid of 10-15 houses around each dock's Tambing, one
+// village per dock. Placement goes through placePrefab (client/prefabs.ts),
+// which levels every floor to DECK_Y from the measured manifest and centres each
+// model on its bounds, so houses, bridges and the Tambing deck all meet at the
+// same height. The layout packs houses by their measured footprint and hangs
+// each off the spine by a single bridge.
+const BRIDGE_SPAN = (measure('bridge').max[2] - measure('bridge').min[2]) * PREFAB_SCALE;
+const villages = layoutVillages(DOCKS, {
+  seed: 1,
+  span: BRIDGE_SPAN,
+  footprint: (name) => {
+    const m = measure(name);
+    return [(m.max[0] - m.min[0]) * PREFAB_SCALE, (m.max[2] - m.min[2]) * PREFAB_SCALE];
+  },
+});
 
 function placeBuilding(name: string, x: number, z: number, yawDeg: number): THREE.Object3D | null {
   const src = prefab(name);
@@ -173,35 +173,16 @@ function placeBuilding(name: string, x: number, z: number, yawDeg: number): THRE
   return object;
 }
 
-function buildVillage(): void {
-  for (const [name, x, z, yaw] of VILLAGE) placeBuilding(name, x, z, yaw);
-  // Bridge each dock to the nearest building so the platforms read as connected
-  // walkways, all on the same DECK_Y reference.
-  for (const dock of DOCKS) {
-    let best: [string, number, number, number] | null = null;
-    let bestDist = Infinity;
-    for (const b of VILLAGE) {
-      const d = Math.hypot(b[1] - dock.pos[0], b[2] - dock.pos[2]);
-      if (d < bestDist) {
-        bestDist = d;
-        best = b;
-      }
-    }
-    if (best) bridgeSpans(dock.pos[0], dock.pos[2], best[1], best[2]);
-  }
-}
-
-// Bridge the gap between two platforms by tiling the `bridge` composite unit
-// (the pier kit's ramp on two pillars) end to end, yawed to the span. Its deck
-// is a measured floor, so placePrefab levels it to DECK_Y like any structure.
+// Tile the `bridge` composite (pier kit ramp on two pillars) from one point to
+// another, end to end and yawed to the span. Its deck is a measured floor, so
+// placePrefab levels it to DECK_Y like any structure.
 function bridgeSpans(ax: number, az: number, bx: number, bz: number): void {
   const dx = bx - ax;
   const dz = bz - az;
   const dist = Math.hypot(dx, dz);
   if (dist < 1e-3) return;
   const yawDeg = THREE.MathUtils.radToDeg(Math.atan2(dx, dz));
-  const span = (measure('bridge').max[2] - measure('bridge').min[2]) * PREFAB_SCALE;
-  const count = Math.max(1, Math.round(dist / span));
+  const count = Math.max(1, Math.round(dist / BRIDGE_SPAN));
   for (let i = 0; i < count; i++) {
     const t = (i + 0.5) / count;
     const src = prefab('bridge');
@@ -216,15 +197,18 @@ function bridgeSpans(ax: number, az: number, bx: number, bz: number): void {
 // Tambing is the boarding platform at each dock; customers wait on its deck.
 // The game keeps it static on DECK_Y rather than bobbing: a moving boarding deck
 // would make docking and waiting deterministic-hostile.
-function buildDocks(): void {
-  for (const dock of DOCKS) {
+function buildVillages(): void {
+  for (const v of villages) {
+    const yawDeg = THREE.MathUtils.radToDeg(v.dock.yaw);
     const src = prefab('tambing');
-    if (!src) continue;
-    const yawDeg = THREE.MathUtils.radToDeg(dock.yaw);
-    const { object } = placePrefab(src, 'tambing', dock.pos[0], dock.pos[2], yawDeg, {
-      deckHeight: DECK_Y,
-    });
-    scene.add(object);
+    if (src) {
+      const { object } = placePrefab(src, 'tambing', v.dock.pos[0], v.dock.pos[2], yawDeg, {
+        deckHeight: DECK_Y,
+      });
+      scene.add(object);
+    }
+    for (const b of v.buildings) placeBuilding(b.name, b.x, b.z, b.yaw);
+    for (const s of v.segments) bridgeSpans(s.from[0], s.from[1], s.to[0], s.to[1]);
   }
 }
 
