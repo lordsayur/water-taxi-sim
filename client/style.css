@@ -11,3 +11,108 @@ body {
   width: 100vw;
   height: 100vh;
 }
+
+#hud {
+  position: fixed;
+  top: 1rem;
+  left: 1rem;
+  z-index: 10;
+  color: #eef4f8;
+  font: 14px/1.5 system-ui, sans-serif;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  user-select: none;
+}
+
+.hud-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.hud-label {
+  opacity: 0.6;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.hud-row span:not(.hud-label) {
+  margin-right: 0.75rem;
+  font-weight: 600;
+}
+
+#hud-objective {
+  margin-top: 0.4rem;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffd24a;
+}
+
+#hud-prompt {
+  min-height: 1.5em;
+  margin-top: 0.2rem;
+  color: #9fe6bb;
+}
+
+/* On-screen controls: only shown on touch devices, so a mouse/keyboard
+   desktop keeps the canvas clear. The JS gates actual input the same way.
+   Left thumb: vertical throttle. Right thumb: horizontal steer. */
+#touch {
+  display: none;
+}
+
+body.touch #touch {
+  display: block;
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+body.touch .thumb {
+  position: absolute;
+  bottom: calc(2rem + env(safe-area-inset-bottom));
+  border-radius: 1.5rem;
+  background: rgba(10, 25, 40, 0.35);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.touch #throttle {
+  left: calc(1.5rem + env(safe-area-inset-left));
+  width: 4.5rem;
+  height: 13rem;
+}
+
+body.touch #steer {
+  right: calc(1.5rem + env(safe-area-inset-right));
+  width: 13rem;
+  height: 4.5rem;
+}
+
+body.touch .knob {
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(120, 180, 230, 0.8);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  will-change: transform;
+}
+
+body.touch #throttle .knob {
+  left: calc(50% - 1.5rem);
+  top: calc(50% - 1.5rem);
+  width: 3rem;
+  height: 3rem;
+}
+
+body.touch #steer .knob {
+  left: calc(50% - 1.5rem);
+  top: calc(50% - 1.5rem);
+  width: 3rem;
+  height: 3rem;
+}

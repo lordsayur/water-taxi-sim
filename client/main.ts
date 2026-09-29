@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import boatUrl from './assets/boat.glb?url';
+import houseUrl from './assets/house_a.glb?url';
 import {
   WAVES,
   WAKE,
@@ -21,6 +22,8 @@ import {
   type FloaterSpec,
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
+import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
+import { createGame, stepGame, type Customer, type GameEvent, type GameState } from '../shared/game';
 
 const STEP = 1 / 120;
 const SUN = new THREE.Vector3(0.45, 0.55, 0.7).normalize();
@@ -294,6 +297,19 @@ new GLTFLoader().load(boatUrl, (gltf) => {
 water.renderOrder = 2;
 scene.add(boatGroup);
 
+// A stilt house from the Ravenfield Mod Tools pack, ~11 m long with its keel at
+// y=0 and already running along +z. Placed off the boat's bow at spawn (the boat
+// faces +z), clear of the forward path, as the first of a water village. Static
+// scenery: added straight to the scene, not the boat.
+new GLTFLoader().load(houseUrl, (gltf) => {
+  const house = gltf.scene;
+  house.position.set(14, -0.4, 24);
+  house.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.renderOrder = 0;
+  });
+  scene.add(house);
+});
+
 interface Debris {
   type: DebrisType;
   spec: FloaterSpec;
@@ -320,6 +336,72 @@ for (let i = 0; i < DEBRIS_COUNT; i++) {
   });
 }
 
+const dockMat = new THREE.MeshStandardMaterial({ color: 0x8a6b45, roughness: 0.9 });
+const pilingMat = new THREE.MeshStandardMaterial({ color: 0x4d3b28, roughness: 0.95 });
+const pilingGeo = new THREE.CylinderGeometry(0.18, 0.18, 3, 6);
+
+for (const dock of DOCKS) {
+  const group = new THREE.Group();
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(...dock.size), dockMat);
+  slab.position.y = 0.35;
+  group.add(slab);
+  const half = dock.size[2] / 2;
+  const pilings: [number, number][] = [
+    [dock.berthOffset, -half],
+    [dock.berthOffset, half],
+  ];
+  for (const [px, pz] of pilings) {
+    const pile = new THREE.Mesh(pilingGeo, pilingMat);
+    pile.position.set(px, -1.1, pz);
+    group.add(pile);
+  }
+  group.position.set(dock.pos[0], dock.pos[1], dock.pos[2]);
+  group.rotation.y = dock.yaw;
+  group.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.renderOrder = 0;
+  });
+  scene.add(group);
+}
+
+// Passengers: a capsule per customer. Waiting ones stand on their dock pier;
+// aboard ones are parented to the boat so they heave with the hull for free.
+const SEATED: [number, number, number][] = [
+  [0.35, 0.95, 0.6],
+  [-0.35, 0.95, 0.6],
+  [0.35, 0.95, -0.6],
+  [-0.35, 0.95, -0.6],
+];
+const WAITING_COLOR = 0x2f7fd0;
+const ABOARD_COLOR = 0x30b56a;
+const passengerGeo = new THREE.CapsuleGeometry(0.22, 1.1, 4, 8).translate(0, 0.85, 0);
+const passengers = new Map<number, THREE.Mesh>();
+
+function passengerMesh(): THREE.Mesh {
+  const mesh = new THREE.Mesh(
+    passengerGeo,
+    new THREE.MeshStandardMaterial({ color: WAITING_COLOR, roughness: 0.8 }),
+  );
+  mesh.renderOrder = 0;
+  return mesh;
+}
+
+// One reusable destination marker: a translucent beacon at the target berth.
+const marker = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.35, 0.35, 8, 12, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }),
+);
+marker.visible = false;
+marker.renderOrder = 1;
+scene.add(marker);
+
+const UP = new THREE.Vector3(0, 1, 0);
+const waitingLocal = new THREE.Vector3();
+function placeWaiting(mesh: THREE.Mesh, customer: Customer) {
+  const dock = DOCKS[customer.from];
+  waitingLocal.set(1.2, 0.6, ((customer.id % 5) - 2) * 1.5).applyAxisAngle(UP, dock.yaw);
+  mesh.position.set(dock.pos[0] + waitingLocal.x, dock.pos[1] + 0.6, dock.pos[2] + waitingLocal.z);
+}
+
 function recycleFar() {
   for (const d of debris) {
     const dx = d.body.pos[0] - boat.pos[0];
@@ -341,19 +423,191 @@ const held = new Set<string>();
 addEventListener('keydown', (e) => held.add(e.code));
 addEventListener('keyup', (e) => held.delete(e.code));
 
+// Touch devices get two sliders instead of a keyboard: a vertical throttle on
+// the left and a horizontal steer on the right, each normalised to [-1, 1] and
+// blended into the throttle/steer the frame loop already computes.
+const isTouch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
+const touchInput = { throttle: 0, steer: 0 };
+const DEADZONE = 0.12;
+if (isTouch) {
+  document.body.classList.add('touch');
+
+  // Generic one-axis slider: thumb travels along `axis`, sets `value` to the
+  // normalised position in [-1, 1]. Returns without event handlers if absent.
+  const slider = (id: string, axis: 'x' | 'y'): void => {
+    const track = document.getElementById(id);
+    if (!track) return;
+    const knob = track.querySelector<HTMLElement>('.knob')!;
+    let pointer: number | null = null;
+
+    const update = (e: PointerEvent) => {
+      const rect = track.getBoundingClientRect();
+      const half = axis === 'x' ? rect.width / 2 : rect.height / 2;
+      const knobHalf = axis === 'x' ? knob.offsetWidth / 2 : knob.offsetHeight / 2;
+      const max = half - knobHalf;
+      const center = axis === 'x' ? rect.left + half : rect.top + half;
+      let d = (axis === 'x' ? e.clientX - center : e.clientY - center);
+      d = Math.max(-max, Math.min(max, d));
+      let v = d / max;
+      if (Math.abs(v) < DEADZONE) v = 0;
+      // Vertical: screen y is down, so throttle up is negative y.
+      touchInput[id === 'throttle' ? 'throttle' : 'steer'] = axis === 'x' ? v : -v;
+      knob.style.transform = axis === 'x' ? `translateX(${d}px)` : `translateY(${d}px)`;
+    };
+    const release = () => {
+      pointer = null;
+      knob.style.transform = '';
+      if (id === 'throttle') touchInput.throttle = 0;
+      else touchInput.steer = 0;
+    };
+
+    track.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      pointer = e.pointerId;
+      track.setPointerCapture(e.pointerId);
+      update(e);
+    });
+    track.addEventListener('pointermove', (e) => {
+      if (e.pointerId === pointer) update(e);
+    });
+    track.addEventListener('pointerup', release);
+    track.addEventListener('pointercancel', release);
+    track.addEventListener('lostpointercapture', release);
+    track.addEventListener('contextmenu', (e) => e.preventDefault());
+  };
+
+  slider('throttle', 'y');
+  slider('steer', 'x');
+}
+
+const game: GameState = createGame(DOCKS, 0);
+const hud = {
+  score: document.getElementById('hud-score'),
+  delivered: document.getElementById('hud-delivered'),
+  time: document.getElementById('hud-time'),
+  objective: document.getElementById('hud-objective'),
+  prompt: document.getElementById('hud-prompt'),
+};
+let lastHud = '';
+
+function passengerIdSet(list: Customer[]): Set<number> {
+  return new Set(list.map((c) => c.id));
+}
+
+function syncPassengers() {
+  const waitingIds = passengerIdSet(game.waiting);
+  const aboardIds = passengerIdSet(game.aboard);
+  for (const [id, mesh] of passengers) {
+    if (!waitingIds.has(id) && !aboardIds.has(id)) {
+      mesh.removeFromParent();
+      passengers.delete(id);
+    }
+  }
+  for (const c of game.waiting) {
+    let mesh = passengers.get(c.id);
+    if (!mesh) {
+      mesh = passengerMesh();
+      passengers.set(c.id, mesh);
+    }
+    if (mesh.parent !== scene) scene.add(mesh);
+    (mesh.material as THREE.MeshStandardMaterial).color.setHex(WAITING_COLOR);
+    placeWaiting(mesh, c);
+    mesh.visible = true;
+  }
+  let seat = 0;
+  for (const c of game.aboard) {
+    let mesh = passengers.get(c.id);
+    if (!mesh) {
+      mesh = passengerMesh();
+      passengers.set(c.id, mesh);
+    }
+    if (mesh.parent !== boatGroup) boatGroup.add(mesh);
+    (mesh.material as THREE.MeshStandardMaterial).color.setHex(ABOARD_COLOR);
+    const [sx, sy, sz] = SEATED[Math.min(seat, SEATED.length - 1)];
+    mesh.position.set(sx, sy, sz);
+    mesh.rotation.y = 0;
+    seat++;
+  }
+
+  const target = game.aboard[0];
+  if (target) {
+    const b = berthPoint(DOCKS[target.to]);
+    marker.position.set(b[0], 4, b[2]);
+    marker.visible = true;
+  } else {
+    marker.visible = false;
+  }
+}
+
+function updateHud(prompt: string) {
+  if (!hud.score) return;
+  const objective = game.aboard.length
+    ? `Deliver to ${[...new Set(game.aboard.map((c) => DOCKS[c.to].name))].join(', ')}`
+    : game.waiting.length
+      ? `Pick up at ${DOCKS[game.waiting[0].from].name}`
+      : 'Cruise';
+  const key = `${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}`;
+  if (key === lastHud) return;
+  lastHud = key;
+  hud.score!.textContent = String(game.score);
+  hud.delivered!.textContent = String(game.delivered);
+  hud.time!.textContent = `${Math.floor(game.elapsed)}s`;
+  hud.objective!.textContent = objective;
+  hud.prompt!.textContent = prompt;
+}
+
+let prompt = '';
+function applyEvents(events: GameEvent[]) {
+  for (const e of events) {
+    if (e.type === 'pickup') prompt = `${DOCKS[e.customer.from].name}: passenger boarded`;
+    else prompt = `Delivered +${e.fare}`;
+  }
+  if (!events.length) return;
+  const shown = prompt;
+  setTimeout(() => {
+    if (prompt === shown) prompt = '';
+  }, 1500);
+}
+
 const orbit = { yaw: 0, pitch: 0.33, distance: 15 };
 let camHeading = 0;
-let dragging = false;
+// Track active pointers so one finger orbits and two pinch to zoom. A single
+// `dragging` flag is not enough: on touch the second finger arrives on the same
+// canvas and must not be read as an orbit drag.
+const pointers = new Map<number, { x: number; y: number }>();
+let pinchDist = 0;
+
 canvas.addEventListener('pointerdown', (e) => {
-  dragging = true;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   canvas.setPointerCapture(e.pointerId);
+  if (pointers.size === 2) pinchDist = pointerDistance();
 });
-canvas.addEventListener('pointerup', () => (dragging = false));
-canvas.addEventListener('pointercancel', () => (dragging = false));
+function pointerDistance(): number {
+  const [a, b] = [...pointers.values()];
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+function endPointer(e: PointerEvent) {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinchDist = 0;
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('pointermove', (e) => {
-  if (!dragging) return;
-  orbit.yaw -= e.movementX * 0.006;
-  orbit.pitch = Math.min(1.45, Math.max(0.05, orbit.pitch + e.movementY * 0.006));
+  const prev = pointers.get(e.pointerId);
+  if (!prev) return;
+  if (pointers.size === 1) {
+    orbit.yaw -= (e.clientX - prev.x) * 0.006;
+    orbit.pitch = Math.min(1.45, Math.max(0.05, orbit.pitch + (e.clientY - prev.y) * 0.006));
+  } else if (pointers.size === 2 && pinchDist > 0) {
+    prev.x = e.clientX;
+    prev.y = e.clientY;
+    const d = pointerDistance();
+    if (d > 0) orbit.distance = Math.min(80, Math.max(5, orbit.distance * (pinchDist / d)));
+    pinchDist = d;
+    return;
+  }
+  prev.x = e.clientX;
+  prev.y = e.clientY;
 });
 canvas.addEventListener(
   'wheel',
@@ -390,8 +644,12 @@ function frame() {
   acc = Math.min(acc + dt, 0.5);
   last = now;
 
-  const throttle = held.has('KeyW') || held.has('ArrowUp') ? 1 : held.has('KeyS') || held.has('ArrowDown') ? BOAT.reverse : 0;
-  const steer = held.has('KeyA') || held.has('ArrowLeft') ? -1 : held.has('KeyD') || held.has('ArrowRight') ? 1 : 0;
+  const keyThrottle = held.has('KeyW') || held.has('ArrowUp') ? 1 : held.has('KeyS') || held.has('ArrowDown') ? BOAT.reverse : 0;
+  const keySteer = held.has('KeyA') || held.has('ArrowLeft') ? -1 : held.has('KeyD') || held.has('ArrowRight') ? 1 : 0;
+  // Keyboard wins when used; otherwise the touch sliders drive. Reverse is
+  // capped at BOAT.reverse, matching the keyboard's S key.
+  const throttle = keyThrottle !== 0 ? keyThrottle : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
+  const steer = keySteer !== 0 ? keySteer : touchInput.steer;
 
   while (acc >= STEP) {
     stepBoat(boat, STEP, t, { throttle, steer }, boatWater);
@@ -400,6 +658,7 @@ function frame() {
       stepBody(d.spec, d.body, STEP, t, debrisWater);
       pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2);
     }
+    applyEvents(stepGame(game, dockedAt(boat), DOCKS, t, STEP));
     t += STEP;
     acc -= STEP;
   }
@@ -424,6 +683,8 @@ function frame() {
     d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);
   }
   recycleFar();
+  syncPassengers();
+  updateHud(prompt);
 
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(boatGroup.quaternion);
   const heading = Math.atan2(fwd.x, fwd.z);

@@ -1,0 +1,42 @@
+import { horizontalSpeed, rotate, type Body, type V3 } from './boat';
+
+export interface Dock {
+  name: string;
+  pos: V3;
+  yaw: number;
+  size: [number, number, number];
+  berthOffset: number;
+}
+
+export const DOCK_RADIUS = 4.5;
+export const DOCK_MAX_SPEED = 1.5;
+
+export const DOCKS: Dock[] = [
+  { name: 'Ferry Terminal', pos: [0, 0, -45], yaw: 0, size: [4, 0.5, 14], berthOffset: 2.5 },
+  { name: 'Market Pier', pos: [62, 0, 18], yaw: -Math.PI / 2, size: [4, 0.5, 14], berthOffset: 2.5 },
+  { name: 'Marina', pos: [-70, 0, 34], yaw: Math.PI / 2, size: [4, 0.5, 14], berthOffset: 2.5 },
+];
+
+export function berthPoint(dock: Dock): V3 {
+  const r = rotate([0, Math.sin(dock.yaw / 2), 0, Math.cos(dock.yaw / 2)], [dock.berthOffset, 0, 0]);
+  return [dock.pos[0] + r[0], dock.pos[1] + r[1], dock.pos[2] + r[2]];
+}
+
+export function dockedAt(
+  boat: Body,
+  docks: Dock[] = DOCKS,
+  radius = DOCK_RADIUS,
+  maxSpeed = DOCK_MAX_SPEED,
+): number | null {
+  if (horizontalSpeed(boat) >= maxSpeed) return null;
+  let best: number | null = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < docks.length; i++) {
+    const b = berthPoint(docks[i]);
+    const d = Math.hypot(boat.pos[0] - b[0], boat.pos[2] - b[2]);
+    if (d >= radius || d >= bestDist) continue;
+    bestDist = d;
+    best = i;
+  }
+  return best;
+}

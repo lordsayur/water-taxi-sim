@@ -8,6 +8,23 @@
   </head>
   <body>
     <canvas id="app"></canvas>
+    <div id="hud">
+      <div class="hud-row">
+        <span class="hud-label">Score</span><span id="hud-score">0</span>
+        <span class="hud-label">Trips</span><span id="hud-delivered">0</span>
+        <span class="hud-label">Time</span><span id="hud-time">0s</span>
+      </div>
+      <div id="hud-objective">Pick up at…</div>
+      <div id="hud-prompt"></div>
+    </div>
+    <div id="touch">
+      <div id="throttle" class="thumb" aria-label="Throttle">
+        <div class="knob"></div>
+      </div>
+      <div id="steer" class="thumb" aria-label="Steer">
+        <div class="knob"></div>
+      </div>
+    </div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
