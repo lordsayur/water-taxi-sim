@@ -288,3 +288,108 @@ export function orbitCamera(
   );
   camera.lookAt(target);
 }
+
+export interface OrbitState {
+  yaw: number;
+  pitch: number;
+  distance: number;
+}
+
+export interface OrbitLimits {
+  minPitch?: number;
+  maxPitch?: number;
+  minDistance?: number;
+  maxDistance?: number;
+}
+
+const ORBIT_DEFAULTS = { minPitch: 0.05, maxPitch: 1.45, minDistance: 5, maxDistance: 80 };
+
+/**
+ * Drag to orbit, wheel or pinch to zoom, double-click to reset. The same
+ * interaction the game uses, so a story's camera behaves like the game's.
+ * Returns the live state (mutated in place) and a dispose function.
+ */
+export function attachOrbit(
+  el: HTMLElement,
+  initial: OrbitState,
+  limits: OrbitLimits = {},
+): { state: OrbitState; reset: () => void; dispose: () => void } {
+  const l = { ...ORBIT_DEFAULTS, ...limits };
+  const state: OrbitState = { ...initial };
+  const home: OrbitState = { ...initial };
+
+  // Track active pointers so one finger orbits and two pinch. A single dragging
+  // flag is not enough: on touch the second finger arrives on the same element
+  // and must not be read as an orbit drag.
+  const pointers = new Map<number, { x: number; y: number }>();
+  let pinchDist = 0;
+
+  const distance = (): number => {
+    const [a, b] = [...pointers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+
+  function onDown(e: PointerEvent) {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    el.setPointerCapture(e.pointerId);
+    if (pointers.size === 2) pinchDist = distance();
+  }
+
+  function release(e: PointerEvent) {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchDist = 0;
+  }
+
+  function onMove(e: PointerEvent) {
+    const prev = pointers.get(e.pointerId);
+    if (!prev) return;
+    if (pointers.size === 1) {
+      state.yaw -= (e.clientX - prev.x) * 0.006;
+      state.pitch = Math.min(l.maxPitch, Math.max(l.minPitch, state.pitch + (e.clientY - prev.y) * 0.006));
+    } else if (pointers.size === 2 && pinchDist > 0) {
+      prev.x = e.clientX;
+      prev.y = e.clientY;
+      const d = distance();
+      if (d > 0) state.distance = Math.min(l.maxDistance, Math.max(l.minDistance, state.distance * (pinchDist / d)));
+      pinchDist = d;
+      return;
+    }
+    prev.x = e.clientX;
+    prev.y = e.clientY;
+  }
+
+  function onWheel(e: WheelEvent) {
+    e.preventDefault();
+    state.distance = Math.min(l.maxDistance, Math.max(l.minDistance, state.distance * Math.exp(e.deltaY * 0.001)));
+  }
+
+  function reset() {
+    Object.assign(state, home);
+  }
+
+  function onDouble() {
+    reset();
+  }
+
+  el.addEventListener('pointerdown', onDown);
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('lostpointercapture', release);
+  el.addEventListener('pointermove', onMove);
+  el.addEventListener('wheel', onWheel, { passive: false });
+  el.addEventListener('dblclick', onDouble);
+
+  return {
+    state,
+    reset,
+    dispose() {
+      el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('pointerup', release);
+      el.removeEventListener('pointercancel', release);
+      el.removeEventListener('lostpointercapture', release);
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('dblclick', onDouble);
+    },
+  };
+}

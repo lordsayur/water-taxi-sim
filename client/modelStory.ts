@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import boatUrl from './assets/boat.glb?url';
-import { buildOceanScene } from './ocean';
+import { attachOrbit, buildOceanScene, orbitCamera, type OrbitState } from './ocean';
 
 // One story per custom model, each rendering that model on the game's water so
 // its height relative to the waterline is visible. The ocean, sky and lights come
 // from client/ocean.ts, the same module the game uses, so a story and the game
-// can never disagree about where the water is.
+// can never disagree about where the water is. Every story has the game's orbit
+// control: drag to orbit, wheel or pinch to zoom, double-click to reset.
 
 // Every exported model, keyed by basename, discovered the same way the game does.
 const modelUrls = import.meta.glob('./assets/models/*.glb', {
@@ -21,36 +22,26 @@ function modelName(path: string): string {
 
 export const MODEL_NAMES = Object.keys(modelUrls).map(modelName).sort();
 
-export interface ModelStoryOptions {
-  /** Show the 8 m boat alongside, for scale. */
-  boat?: boolean;
-  /** Yaw of the camera, radians. */
-  yaw?: number;
-  /** Extra margin around the model's height when framing. */
-  margin?: number;
+const BOAT_X = 12;
+
+/** A canvas + host filling the story frame, with touch gestures enabled. */
+function stage(): { host: HTMLDivElement; canvas: HTMLCanvasElement } {
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText =
+    'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none';
+  const host = document.createElement('div');
+  host.style.cssText = 'position:relative;width:100%;height:100%;min-height:100vh;overflow:hidden';
+  host.appendChild(canvas);
+  return { host, canvas };
 }
 
-/**
- * Render `name` on the water as a story. The model keeps its authored scale and
- * its keel at y=0 (waterline), exactly as the game places it, so the visible
- * stilt height is the real one.
- */
-export function modelStory(name: string, opts: ModelStoryOptions = {}): HTMLElement {
-  const canvas = document.createElement('canvas');
-  canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
-  const host = document.createElement('div');
-  host.style.cssText = 'position:absolute;inset:0;overflow:hidden';
-  host.appendChild(canvas);
-
-  const { renderer, scene, camera, update, resize } = buildOceanScene(canvas);
-  const loader = new GLTFLoader();
-  const url = modelUrls[`./assets/models/${name}.glb`];
-
-  const box = new THREE.Box3();
-  const target = new THREE.Vector3();
-  let ready = false;
-
-  loader.load(url, (gltf) => {
+/** Load a model at authored scale, with the material tweaks the game applies. */
+function loadModel(
+  loader: GLTFLoader,
+  name: string,
+  onLoaded: (model: THREE.Object3D, box: THREE.Box3) => void,
+): void {
+  loader.load(modelUrls[`./assets/models/${name}.glb`], (gltf) => {
     const model = gltf.scene;
     model.traverse((o) => {
       if (o instanceof THREE.Mesh) {
@@ -62,81 +53,134 @@ export function modelStory(name: string, opts: ModelStoryOptions = {}): HTMLElem
         }
       }
     });
-    scene.add(model);
     model.updateMatrixWorld(true);
-    box.setFromObject(model);
-    box.getCenter(target);
-    // Look at mid-height, not the keel, so the waterline stays on screen.
-    target.y = Math.max(1.0, (box.max.y - box.min.y) * 0.5);
-    ready = true;
+    onLoaded(model, new THREE.Box3().setFromObject(model));
   });
+}
 
-  if (opts.boat) {
-    loader.load(boatUrl, (gltf) => {
-      const boat = gltf.scene;
-      boat.scale.setScalar(8 / new THREE.Box3().setFromObject(boat).getSize(new THREE.Vector3()).x);
-      boat.rotation.y = -Math.PI / 2;
-      boat.updateMatrixWorld(true);
-      const hull = new THREE.Box3();
-      boat.traverse((o) => {
-        if (o.name === 'BoatHull') hull.setFromObject(o);
-      });
-      const b = hull.isEmpty() ? new THREE.Box3().setFromObject(boat) : hull;
-      const c = b.getCenter(new THREE.Vector3());
-      boat.position.set(12 - c.x, -0.55 - b.min.y, -c.z);
-      boat.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.renderOrder = 0;
-      });
-      scene.add(boat);
+/** The 8 m boat, keel on the waterline, offset to +x for scale. */
+function loadBoat(loader: GLTFLoader, x: number, onLoaded: (boat: THREE.Object3D) => void): void {
+  loader.load(boatUrl, (gltf) => {
+    const boat = gltf.scene;
+    boat.scale.setScalar(8 / new THREE.Box3().setFromObject(boat).getSize(new THREE.Vector3()).x);
+    boat.rotation.y = -Math.PI / 2;
+    boat.updateMatrixWorld(true);
+    const hull = new THREE.Box3();
+    boat.traverse((o) => {
+      if (o.name === 'BoatHull') hull.setFromObject(o);
     });
-  }
+    const b = hull.isEmpty() ? new THREE.Box3().setFromObject(boat) : hull;
+    const c = b.getCenter(new THREE.Vector3());
+    boat.position.set(x - c.x, -0.55 - b.min.y, -c.z);
+    boat.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.renderOrder = 0;
+    });
+    onLoaded(boat);
+  });
+}
 
-  const yaw = opts.yaw ?? 0.6;
-  const margin = opts.margin ?? 1.25;
-  let last = 0;
+/** Distance that fits a sphere of `radius` centred on the pivot into view. */
+function fitDistance(camera: THREE.PerspectiveCamera, radius: number): number {
+  const half = Math.tan((camera.fov * Math.PI) / 360);
+  const aspect = camera.aspect || 1;
+  const hFov = Math.atan(Math.tan(half) * aspect);
+  return Math.min(160, Math.max(10, (radius / Math.sin(Math.min(half, hFov))) * 1.15));
+}
+
+/** Radius of the smallest sphere around `pivot` that contains `box`. */
+function sphereRadius(box: THREE.Box3, pivot: THREE.Vector3): number {
+  const center = box.getCenter(new THREE.Vector3());
+  const half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+  const modelRadius = Math.hypot(half.x, half.y, half.z);
+  return center.distanceTo(pivot) + modelRadius;
+}
+
+function runFrame(
+  build: ReturnType<typeof buildOceanScene>,
+  pivot: THREE.Vector3,
+  orbit: { state: OrbitState },
+  onFrame?: () => void,
+): void {
   const start = performance.now() / 1000;
-
   function frame(now: number) {
     const t = now / 1000 - start;
-    const dt = Math.min(t - last, 0.1) || 0;
-    last = t;
-    if (ready) {
-      const height = Math.max(box.max.y - box.min.y, 4);
-      const distance = (height * margin) / Math.tan((camera.fov * Math.PI) / 360);
-      camera.position.set(
-        target.x - Math.sin(yaw) * distance,
-        target.y + distance * 0.35,
-        target.z - Math.cos(yaw) * distance,
-      );
-      camera.lookAt(target.x, target.y, target.z);
-    }
-    update(t, target.x, target.z);
-    renderer.render(scene, camera);
-    void dt;
+    onFrame?.();
+    orbitCamera(build.camera, pivot, orbit.state.yaw, orbit.state.pitch, orbit.state.distance);
+    build.update(t, pivot.x, pivot.z);
+    build.renderer.render(build.scene, build.camera);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+}
 
-  const obs = new ResizeObserver(() => {
+function observeSize(host: HTMLElement, resize: (w: number, h: number) => void): void {
+  const apply = () => {
     const r = host.getBoundingClientRect();
     resize(r.width || innerWidth, r.height || innerHeight);
-  });
-  obs.observe(host);
-  resize(innerWidth, innerHeight);
+  };
+  new ResizeObserver(apply).observe(host);
+  requestAnimationFrame(apply);
+}
 
+export interface ModelStoryOptions {
+  /** Show the 8 m boat alongside, for scale. */
+  boat?: boolean;
+  /** Initial orbit state. */
+  orbit?: Partial<OrbitState>;
+}
+
+/**
+ * Render `name` on the water as a story. The model keeps its authored scale and
+ * its keel at y=0 (waterline), exactly as the game places it, so the visible
+ * stilt height is the real one. Drag to orbit, wheel or pinch to zoom.
+ */
+export function modelStory(name: string, opts: ModelStoryOptions = {}): HTMLElement {
+  const { host, canvas } = stage();
+  const build = buildOceanScene(canvas);
+  const loader = new GLTFLoader();
+
+  // The camera pivots on the waterline, midway between the model and the boat,
+  // so both stay framed as the view orbits.
+  const pivot = new THREE.Vector3(opts.boat ? BOAT_X / 2 : 0, 2.5, 0);
+  const orbit = attachOrbit(host, { yaw: 0.6, pitch: 0.42, distance: 20, ...opts.orbit });
+
+  let framed = false;
+  let box: THREE.Box3 | null = null;
+
+  loadModel(loader, name, (model, b) => {
+    build.scene.add(model);
+    box = b;
+    framed = false; // refit once the real bounds are known
+  });
+  if (opts.boat) loadBoat(loader, BOAT_X, (boat) => build.scene.add(boat));
+
+  runFrame(build, pivot, orbit, () => {
+    if (box && !framed) {
+      // Include the boat's extent when fitting, so both stay framed.
+      const bounds = box.clone();
+      if (opts.boat) bounds.expandByPoint(new THREE.Vector3(BOAT_X + 4, 2, 4));
+      orbit.state.distance = fitDistance(build.camera, sphereRadius(bounds, pivot));
+      framed = true;
+    }
+  });
+  observeSize(host, build.resize);
   return host;
 }
 
 /** A story that lays out several models in a row over one water surface. */
-export function modelLineup(names: string[], spacing = 26): HTMLElement {
-  const canvas = document.createElement('canvas');
-  canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
-  const host = document.createElement('div');
-  host.style.cssText = 'position:absolute;inset:0;overflow:hidden';
-  host.appendChild(canvas);
-
-  const { renderer, scene, camera, update, resize } = buildOceanScene(canvas);
+export function modelLineup(names: string[], spacing = 20): HTMLElement {
+  const { host, canvas } = stage();
+  const build = buildOceanScene(canvas);
   const loader = new GLTFLoader();
+
+  const orbit = attachOrbit(
+    host,
+    { yaw: 0, pitch: 0.3, distance: 90 },
+    { minDistance: 20, maxDistance: 400 },
+  );
+  const span = names.length * spacing;
+  const pivot = new THREE.Vector3(0, 4, 0);
+
   const label = document.createElement('div');
   label.style.cssText =
     'position:absolute;left:0;right:0;bottom:0;padding:8px;background:rgba(0,0,0,.55);color:#eef;' +
@@ -144,40 +188,26 @@ export function modelLineup(names: string[], spacing = 26): HTMLElement {
   label.textContent = names.map((n, i) => `${i + 1}. ${n}`).join('   ');
   host.appendChild(label);
 
-  let remaining = names.length;
+  let loaded = 0;
+  let framed = false;
+  const bounds = new THREE.Box3();
   names.forEach((name, i) => {
-    loader.load(modelUrls[`./assets/models/${name}.glb`], (gltf) => {
-      const model = gltf.scene;
+    loadModel(loader, name, (model, box) => {
       model.position.x = (i - (names.length - 1) / 2) * spacing;
-      model.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.renderOrder = 0;
-      });
-      scene.add(model);
-      remaining--;
+      box.translate(model.position);
+      bounds.union(box);
+      build.scene.add(model);
+      loaded++;
     });
   });
 
-  const span = names.length * spacing;
-  const start = performance.now() / 1000;
-  function frame(now: number) {
-    const t = now / 1000 - start;
-    // Frame the whole row: back off by half the span over the tangent of half
-    // the horizontal FOV, plus a little headroom.
-    const halfFov = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
-    const distance = (span * 0.5) / Math.tan(halfFov) + 12;
-    camera.position.set(0, distance * 0.28, -distance);
-    camera.lookAt(0, 5, 0);
-    update(t, 0, 0);
-    renderer.render(scene, camera);
-    void remaining;
-    requestAnimationFrame(frame);
-  }
-  requestAnimationFrame(frame);
-
-  new ResizeObserver(() => {
-    const r = host.getBoundingClientRect();
-    resize(r.width || innerWidth, r.height || innerHeight);
-  }).observe(host);
-  resize(innerWidth, innerHeight);
+  runFrame(build, pivot, orbit, () => {
+    // Fit once every model has reported its bounds (they arrive in any order).
+    if (loaded === names.length && !framed) {
+      orbit.state.distance = fitDistance(build.camera, sphereRadius(bounds, pivot));
+      framed = true;
+    }
+  });
+  observeSize(host, build.resize);
   return host;
 }

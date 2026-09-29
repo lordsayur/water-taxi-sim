@@ -16,7 +16,7 @@ import {
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
 import { createGame, stepGame, type Customer, type GameEvent, type GameState } from '../shared/game';
-import { buildOceanScene } from './ocean';
+import { attachOrbit, buildOceanScene, orbitCamera } from './ocean';
 
 const STEP = 1 / 120;
 
@@ -431,59 +431,11 @@ function applyEvents(events: GameEvent[]) {
   }, 1500);
 }
 
-const orbit = { yaw: 0, pitch: 0.33, distance: 15 };
+// Drag to orbit, wheel or pinch to zoom, double-click to reset. Shared with the
+// Storybook stories via client/ocean.ts.
+const orbitControl = attachOrbit(canvas, { yaw: 0, pitch: 0.33, distance: 15 });
+const orbit = orbitControl.state;
 let camHeading = 0;
-// Track active pointers so one finger orbits and two pinch to zoom. A single
-// `dragging` flag is not enough: on touch the second finger arrives on the same
-// canvas and must not be read as an orbit drag.
-const pointers = new Map<number, { x: number; y: number }>();
-let pinchDist = 0;
-
-canvas.addEventListener('pointerdown', (e) => {
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  canvas.setPointerCapture(e.pointerId);
-  if (pointers.size === 2) pinchDist = pointerDistance();
-});
-function pointerDistance(): number {
-  const [a, b] = [...pointers.values()];
-  return Math.hypot(a.x - b.x, a.y - b.y);
-}
-function endPointer(e: PointerEvent) {
-  pointers.delete(e.pointerId);
-  if (pointers.size < 2) pinchDist = 0;
-}
-canvas.addEventListener('pointerup', endPointer);
-canvas.addEventListener('pointercancel', endPointer);
-canvas.addEventListener('pointermove', (e) => {
-  const prev = pointers.get(e.pointerId);
-  if (!prev) return;
-  if (pointers.size === 1) {
-    orbit.yaw -= (e.clientX - prev.x) * 0.006;
-    orbit.pitch = Math.min(1.45, Math.max(0.05, orbit.pitch + (e.clientY - prev.y) * 0.006));
-  } else if (pointers.size === 2 && pinchDist > 0) {
-    prev.x = e.clientX;
-    prev.y = e.clientY;
-    const d = pointerDistance();
-    if (d > 0) orbit.distance = Math.min(80, Math.max(5, orbit.distance * (pinchDist / d)));
-    pinchDist = d;
-    return;
-  }
-  prev.x = e.clientX;
-  prev.y = e.clientY;
-});
-canvas.addEventListener(
-  'wheel',
-  (e) => {
-    e.preventDefault();
-    orbit.distance = Math.min(80, Math.max(5, orbit.distance * Math.exp(e.deltaY * 0.001)));
-  },
-  { passive: false },
-);
-canvas.addEventListener('dblclick', () => {
-  orbit.yaw = 0;
-  orbit.pitch = 0.33;
-  orbit.distance = 15;
-});
 
 function resize() { resizeOcean(innerWidth, innerHeight); }
 addEventListener('resize', resize);
@@ -542,14 +494,8 @@ function frame() {
   const wrap = Math.atan2(Math.sin(heading - camHeading), Math.cos(heading - camHeading));
   camHeading += wrap * (1 - Math.exp(-dt * 2.5));
 
-  const a = camHeading + orbit.yaw;
   const target = new THREE.Vector3(boat.pos[0], boat.pos[1] + 1, boat.pos[2]);
-  camera.position.set(
-    target.x - Math.sin(a) * Math.cos(orbit.pitch) * orbit.distance,
-    target.y + Math.sin(orbit.pitch) * orbit.distance,
-    target.z - Math.cos(a) * Math.cos(orbit.pitch) * orbit.distance,
-  );
-  camera.lookAt(target);
+  orbitCamera(camera, target, camHeading + orbit.yaw, orbit.pitch, orbit.distance);
 
   renderer.render(scene, camera);
 }
