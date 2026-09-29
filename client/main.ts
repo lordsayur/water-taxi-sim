@@ -16,7 +16,17 @@ import {
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
 import { createGame, stepGame, type Customer, type GameEvent, type GameState } from '../shared/game';
-import { attachOrbit, buildOceanScene, orbitCamera } from './ocean';
+import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
+import manifestJson from './models.manifest.json';
+
+interface ModelMeasure {
+  foot: number;
+  top: number;
+  deck: number | null;
+  min: number[];
+  max: number[];
+}
+const manifest = manifestJson as Record<string, ModelMeasure>;
 
 const STEP = 1 / 120;
 
@@ -137,9 +147,21 @@ function instance(name: string): THREE.Object3D | null {
   return src ? src.clone(true) : null;
 }
 
-// The custom pack's buildings, scaled to sit beside an 8 m boat. Each entry is
-// [model, x, z, yawDegrees]. Y is left at the model keel so stilts meet water.
+// Every platform and building floor is levelled to this height above the water,
+// so a pier ramp laid flat bridges any two of them. The buildings' stilts all run
+// from a common foot (manifest `foot`), so raising each by DECK_Y - deck*SCALE
+// puts every floor on this reference.
+const DECK_Y = 1.6;
 const VILLAGE_SCALE = 0.45;
+
+function deckOffset(name: string): number {
+  const deck = manifest[name]?.deck;
+  if (deck == null) return 0;
+  return DECK_Y - deck * VILLAGE_SCALE;
+}
+
+// Buildings, as [model, x, z, yawDegrees]. Y is set from the measured deck so
+// floors line up with the jetty and each other; a pier ramp bridges the gaps.
 const VILLAGE: [string, number, number, number][] = [
   ['house_a', 26, 30, -20],
   ['house_b', 48, 10, 35],
@@ -154,59 +176,81 @@ const VILLAGE: [string, number, number, number][] = [
   ['billboard', 42, -48, 180],
 ];
 
+function placeBuilding(name: string, x: number, z: number, yawDeg: number): THREE.Object3D | null {
+  const obj = instance(name);
+  if (!obj) return null;
+  obj.position.set(x, deckOffset(name), z);
+  obj.rotation.y = THREE.MathUtils.degToRad(yawDeg);
+  obj.scale.setScalar(VILLAGE_SCALE);
+  obj.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.renderOrder = 0;
+  });
+  scene.add(obj);
+  return obj;
+}
+
 function buildVillage(): void {
-  for (const [name, x, z, yaw] of VILLAGE) {
-    const obj = instance(name);
-    if (!obj) continue;
-    obj.position.set(x, 0, z);
-    obj.rotation.y = THREE.MathUtils.degToRad(yaw);
-    obj.scale.setScalar(VILLAGE_SCALE);
-    scene.add(obj);
-  }
-}
-
-// The pier kit, assembled: the split Pier.blend parts, positioned as authored
-// (source Blender world -> three.js is (x, y, z) -> (x, z, -y)). The pillars are
-// ~9.75 m tall, so the deck is dropped to ~1.2 m above the waterline and the
-// rest of each stilt sits below the surface, which reads as a jetty.
-const PIER_DECK_TOP = 10.05;
-const PIER_DECK_Y = 1.2;
-const PIER_PARTS: [string, [number, number, number]][] = [
-  ['pier_pillar_a', [0, 0, -1.5]],
-  ['pier_pillar_b', [0, 0, 1.5]],
-  ['pier_ramp', [0, 9.75, 0]],
-  ['pier_rail', [-1.37, 10.05, 0]],
-  ['pier_shield', [-1.265, 10.37, 0.495]],
-];
-
-function pierAssembly(): THREE.Group {
-  const g = new THREE.Group();
-  for (const [name, [px, py, pz]] of PIER_PARTS) {
-    const part = instance(name);
-    if (!part) continue;
-    part.position.set(px, py, pz);
-    g.add(part);
-  }
-  return g;
-}
-
-function buildDocks(): void {
+  for (const [name, x, z, yaw] of VILLAGE) placeBuilding(name, x, z, yaw);
+  // Bridge each dock to the nearest building so the platforms read as connected
+  // walkways, all on the same DECK_Y reference.
   for (const dock of DOCKS) {
-    const group = new THREE.Group();
-    // Tile the 6 m pier along the dock's length so it spans dock.size[2].
-    const span = Math.ceil(dock.size[2] / 6);
-    const spacing = dock.size[2] / span;
-    for (let i = 0; i < span; i++) {
-      const seg = pierAssembly();
-      seg.position.z = (i - (span - 1) / 2) * spacing;
-      group.add(seg);
+    let best: [string, number, number, number] | null = null;
+    let bestDist = Infinity;
+    for (const b of VILLAGE) {
+      const d = Math.hypot(b[1] - dock.pos[0], b[2] - dock.pos[2]);
+      if (d < bestDist) {
+        bestDist = d;
+        best = b;
+      }
     }
-    group.position.set(dock.pos[0], PIER_DECK_Y - PIER_DECK_TOP, dock.pos[2]);
-    group.rotation.y = dock.yaw;
-    group.traverse((o) => {
+    if (best) bridge(dock.pos[0], dock.pos[2], best[1], best[2]);
+  }
+}
+
+// Pier ramps laid flat at deck height, tiled end to end, form a bridge from one
+// platform to another. The ramp is 6 m long before scale.
+const RAMP_NATIVE = 6.0;
+function bridge(ax: number, az: number, bx: number, bz: number): void {
+  const span = RAMP_NATIVE * VILLAGE_SCALE;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-3) return;
+  const yaw = Math.atan2(dx, dz);
+  const count = Math.max(1, Math.round(dist / span));
+  for (let i = 0; i < count; i++) {
+    const t = (i + 0.5) / count;
+    const ramp = instance('pier_ramp');
+    if (!ramp) return;
+    ramp.position.set(ax + dx * t, DECK_Y, az + dz * t);
+    ramp.rotation.y = yaw;
+    ramp.scale.setScalar(VILLAGE_SCALE);
+    ramp.traverse((o) => {
       if (o instanceof THREE.Mesh) o.renderOrder = 0;
     });
-    scene.add(group);
+    scene.add(ramp);
+  }
+}
+
+// The pier kit's ramp is reused as a bridge deck between platforms; see
+// bridge() above. The pillars/rail/shield are not placed by the game.
+
+// Tambing is the boarding platform at each dock: a stilt deck with a staircase
+// down toward the water. It is lowered so its lowest stair treads sit below the
+// waterline (deck at DECK_Y, the stair foot well under it), which is the same
+// reference the village buildings are levelled to. Customers wait on its deck.
+const TAMBING_DECK_NATIVE = manifest.tambing?.deck ?? 10.5;
+function buildDocks(): void {
+  for (const dock of DOCKS) {
+    const platform = instance('tambing');
+    if (!platform) continue;
+    platform.position.set(dock.pos[0], DECK_Y - TAMBING_DECK_NATIVE * VILLAGE_SCALE, dock.pos[2]);
+    platform.rotation.y = dock.yaw;
+    platform.scale.setScalar(VILLAGE_SCALE);
+    platform.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.renderOrder = 0;
+    });
+    scene.add(platform);
   }
 }
 
@@ -272,9 +316,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 const waitingLocal = new THREE.Vector3();
 function placeWaiting(obj: THREE.Object3D, customer: Customer) {
   const dock = DOCKS[customer.from];
-  waitingLocal.set(1.2, 0.6, ((customer.id % 5) - 2) * 1.5).applyAxisAngle(UP, dock.yaw);
-  obj.position.set(dock.pos[0] + waitingLocal.x, dock.pos[1] + 0.6, dock.pos[2] + waitingLocal.z);
-  // Look toward the berth the boat arrives at, so they face the water.
+  // Stand on the Tambing platform's deck, spread along it, facing the berth.
+  waitingLocal.set(((customer.id % 5) - 2) * 1.2, 0, 0).applyAxisAngle(UP, dock.yaw);
+  obj.position.set(dock.pos[0] + waitingLocal.x, DECK_Y, dock.pos[2] + waitingLocal.z);
   obj.rotation.y = dock.yaw;
 }
 

@@ -283,6 +283,12 @@ JOBS = [
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    # Drop Blender's default startup objects (Cube, Camera, Light). Under
+    # --factory-startup the Cube is still in bpy.data, and the exporter would
+    # write it into every GLB as an orphan node: invisible, but it bloats the
+    # files and corrupts any bounds/floor measurement.
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob, do_unlink=True)
     texmap = build_texmap()
     for job in JOBS:
         try:
