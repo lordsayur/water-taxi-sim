@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import boatUrl from './assets/boat.glb?url';
-import houseUrl from './assets/house_a.glb?url';
 import {
   WAVES,
   WAKE,
@@ -297,18 +296,122 @@ new GLTFLoader().load(boatUrl, (gltf) => {
 water.renderOrder = 2;
 scene.add(boatGroup);
 
-// A stilt house from the Ravenfield Mod Tools pack, ~11 m long with its keel at
-// y=0 and already running along +z. Placed off the boat's bow at spawn (the boat
-// faces +z), clear of the forward path, as the first of a water village. Static
-// scenery: added straight to the scene, not the boat.
-new GLTFLoader().load(houseUrl, (gltf) => {
-  const house = gltf.scene;
-  house.position.set(14, -0.4, 24);
-  house.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.renderOrder = 0;
-  });
-  scene.add(house);
-});
+// Every custom model exported from the Ravenfield pack, keyed by basename
+// ("house_a", "pier_ramp", ...). import.meta.glob keeps this in sync with
+// tools/export_models.py without a hand-maintained list.
+const modelUrls = import.meta.glob('./assets/models/*.glb', {
+  eager: true,
+  query: '?url',
+  import: 'default',
+}) as Record<string, string>;
+
+const models = new Map<string, THREE.Object3D>();
+const gltfLoader = new GLTFLoader();
+
+function modelName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1, -'.glb'.length);
+}
+
+async function loadModels(): Promise<void> {
+  await Promise.all(
+    Object.entries(modelUrls).map(async ([path, url]) => {
+      const gltf = await gltfLoader.loadAsync(url);
+      gltf.scene.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.renderOrder = 0;
+          // The pack ships unlit-ish Diffuse materials; a touch of roughness
+          // keeps them from blowing out under the game sun.
+          const m = o.material as THREE.MeshStandardMaterial;
+          if (m.isMeshStandardMaterial) {
+            m.roughness = Math.max(m.roughness, 0.8);
+            m.metalness = 0;
+          }
+        }
+      });
+      models.set(modelName(path), gltf.scene);
+    }),
+  );
+  buildVillage();
+  buildDocks();
+}
+
+function instance(name: string): THREE.Object3D | null {
+  const src = models.get(name);
+  return src ? src.clone(true) : null;
+}
+
+// The custom pack's buildings, scaled to sit beside an 8 m boat. Each entry is
+// [model, x, z, yawDegrees]. Y is left at the model keel so stilts meet water.
+const VILLAGE_SCALE = 0.45;
+const VILLAGE: [string, number, number, number][] = [
+  ['house_a', 26, 30, -20],
+  ['house_b', 48, 10, 35],
+  ['house_c', -32, 44, 15],
+  ['house_f', -50, 18, -40],
+  ['house_g', 64, 44, 80],
+  ['pondok', 36, 52, 10],
+  ['restaurant', -24, -36, 160],
+  ['school', 78, -20, -120],
+  ['tambing', 12, 66, 25],
+  ['tower', -62, -44, 200],
+  ['billboard', 42, -48, 180],
+];
+
+function buildVillage(): void {
+  for (const [name, x, z, yaw] of VILLAGE) {
+    const obj = instance(name);
+    if (!obj) continue;
+    obj.position.set(x, 0, z);
+    obj.rotation.y = THREE.MathUtils.degToRad(yaw);
+    obj.scale.setScalar(VILLAGE_SCALE);
+    scene.add(obj);
+  }
+}
+
+// The pier kit, assembled: the split Pier.blend parts, positioned as authored
+// (source Blender world -> three.js is (x, y, z) -> (x, z, -y)). The pillars are
+// ~9.75 m tall, so the deck is dropped to ~1.2 m above the waterline and the
+// rest of each stilt sits below the surface, which reads as a jetty.
+const PIER_DECK_TOP = 10.05;
+const PIER_DECK_Y = 1.2;
+const PIER_PARTS: [string, [number, number, number]][] = [
+  ['pier_pillar_a', [0, 0, -1.5]],
+  ['pier_pillar_b', [0, 0, 1.5]],
+  ['pier_ramp', [0, 9.75, 0]],
+  ['pier_rail', [-1.37, 10.05, 0]],
+  ['pier_shield', [-1.265, 10.37, 0.495]],
+];
+
+function pierAssembly(): THREE.Group {
+  const g = new THREE.Group();
+  for (const [name, [px, py, pz]] of PIER_PARTS) {
+    const part = instance(name);
+    if (!part) continue;
+    part.position.set(px, py, pz);
+    g.add(part);
+  }
+  return g;
+}
+
+function buildDocks(): void {
+  for (const dock of DOCKS) {
+    const group = new THREE.Group();
+    // Tile the 6 m pier along the dock's length so it spans dock.size[2].
+    const span = Math.ceil(dock.size[2] / 6);
+    const spacing = dock.size[2] / span;
+    for (let i = 0; i < span; i++) {
+      const seg = pierAssembly();
+      seg.position.z = (i - (span - 1) / 2) * spacing;
+      group.add(seg);
+    }
+    group.position.set(dock.pos[0], PIER_DECK_Y - PIER_DECK_TOP, dock.pos[2]);
+    group.rotation.y = dock.yaw;
+    group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.renderOrder = 0;
+    });
+    scene.add(group);
+  }
+}
 
 interface Debris {
   type: DebrisType;
@@ -336,35 +439,9 @@ for (let i = 0; i < DEBRIS_COUNT; i++) {
   });
 }
 
-const dockMat = new THREE.MeshStandardMaterial({ color: 0x8a6b45, roughness: 0.9 });
-const pilingMat = new THREE.MeshStandardMaterial({ color: 0x4d3b28, roughness: 0.95 });
-const pilingGeo = new THREE.CylinderGeometry(0.18, 0.18, 3, 6);
-
-for (const dock of DOCKS) {
-  const group = new THREE.Group();
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(...dock.size), dockMat);
-  slab.position.y = 0.35;
-  group.add(slab);
-  const half = dock.size[2] / 2;
-  const pilings: [number, number][] = [
-    [dock.berthOffset, -half],
-    [dock.berthOffset, half],
-  ];
-  for (const [px, pz] of pilings) {
-    const pile = new THREE.Mesh(pilingGeo, pilingMat);
-    pile.position.set(px, -1.1, pz);
-    group.add(pile);
-  }
-  group.position.set(dock.pos[0], dock.pos[1], dock.pos[2]);
-  group.rotation.y = dock.yaw;
-  group.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.renderOrder = 0;
-  });
-  scene.add(group);
-}
-
 // Passengers: a capsule per customer. Waiting ones stand on their dock pier;
 // aboard ones are parented to the boat so they heave with the hull for free.
+void loadModels();
 const SEATED: [number, number, number][] = [
   [0.35, 0.95, 0.6],
   [-0.35, 0.95, 0.6],
