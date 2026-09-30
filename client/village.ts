@@ -6,7 +6,7 @@ import type { Dock } from '../shared/docks';
 //
 // The Tambing sits at the grid origin with its stairs on the +z side (measured on
 // the model), so a bridge spine runs -z from it -- the opposite side -- and each
-// house is reached by a single perpendicular bridge off the spine:
+// building hangs off the spine by one bridge:
 //
 // ```
 //   z=-4                special
@@ -16,8 +16,9 @@ import type { Dock } from '../shared/docks';
 //   z=0                 tambing            (stairs on +z)
 // ```
 //
-// Houses are packed against the spine with their near edge one bridge-length out,
-// on both sides, and rows are spaced by the deepest footprint so nothing overlaps.
+// Every building is turned so its bridge receiver (client/receivers.ts) faces the
+// spine, and sits so that receiver lands one bridge-length from the spine, so the
+// single bridge meets the building exactly where the model expects.
 
 export interface Placement {
   name: string;
@@ -47,6 +48,12 @@ export interface VillageOptions {
   footprint?: (name: string) => [number, number];
   /** One bridge unit's world length, in metres. */
   span?: number;
+  /**
+   * A building's bridge receiver in its own local frame, world metres
+   * (client/receivers.ts). Turning the building so it faces the spine and sitting
+   * the receiver at one bridge-length out is what makes the bridge connect.
+   */
+  receiver?: (name: string) => [number, number];
 }
 
 const HOUSES = [
@@ -74,23 +81,39 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** Rotate a local (x, z) by a yaw, matching placePrefab's convention. */
+function rotate(x: number, z: number, yaw: number): [number, number] {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [x * c + z * s, -x * s + z * c];
+}
+
+/** Extent along z of a w-by-d footprint turned by `yaw`. */
+function zExtent(w: number, d: number, yaw: number): number {
+  return w * Math.abs(Math.sin(yaw)) + d * Math.abs(Math.cos(yaw));
+}
+
 export function buildVillages(docks: Dock[], options: VillageOptions = {}): Village[] {
-  const { seed = 1, footprint = () => DEFAULT_FOOTPRINT, span = 2.7 } = options;
+  const {
+    seed = 1,
+    footprint = () => DEFAULT_FOOTPRINT,
+    span = 2.7,
+    receiver = () => [0, 0] as [number, number],
+  } = options;
   const rng = mulberry32(seed);
   const pick = <T>(list: T[]): T => list[Math.floor(rng() * list.length)];
 
   return docks.map((dock, vi) => {
     const cos = Math.cos(dock.yaw);
     const sin = Math.sin(dock.yaw);
-    const yaw = (dock.yaw * 180) / Math.PI;
     // Local village coords (x = lateral, z = along the spine) -> world.
     const at = (x: number, z: number): [number, number] => [
       dock.pos[0] + (x * cos + z * sin),
       dock.pos[2] + (-x * sin + z * cos),
     ];
-    const place = (name: string, x: number, z: number): Placement => {
+    const place = (name: string, x: number, z: number, localYaw: number): Placement => {
       const [wx, wz] = at(x, z);
-      return { name, x: wx, z: wz, yaw };
+      return { name, x: wx, z: wz, yaw: (dock.yaw + localYaw) * (180 / Math.PI) };
     };
 
     const special = SPECIALS[vi % SPECIALS.length];
@@ -100,36 +123,62 @@ export function buildVillages(docks: Dock[], options: VillageOptions = {}): Vill
     const drawn = Array.from({ length: houseCount }, () => pick(HOUSES));
     if (rng() < 0.6) drawn[Math.floor(rng() * houseCount)] = 'restaurant';
 
-    // Row spacing: the deepest building plus a margin, so consecutive rows can
-    // never overlap. Lateral edge gap is one bridge, so opposite houses are two
-    // bridge-lengths apart and never meet.
-    const maxDepth = Math.max(footprint(special)[1], ...drawn.map((n) => footprint(n)[1]));
-    const pitch = maxDepth + 2;
-    // The Tambing's deck already runs -z; start the spine clear of it.
-    const origin = footprint('tambing')[1] / 2;
+    // Turn `name` so its receiver faces `side` (-1 = -x, +1 = +x toward the
+    // spine). The exact angle would twist every building differently, so snap it
+    // to the nearest 90deg: buildings stay axis-aligned (tidy rows) and the tiny
+    // residual just keeps the bridge landing on the receiver.
+    const face = (name: string, side: -1 | 0 | 1): { yaw: number; rx: number; rz: number } => {
+      const [lx, lz] = receiver(name);
+      const want = side === 0 ? 0 : Math.atan2(-side, 0); // receiver faces the spine
+      const ideal = want - Math.atan2(lx, lz);
+      const local = Math.round(ideal / (Math.PI / 2)) * (Math.PI / 2);
+      const [rx, rz] = rotate(lx, lz, local);
+      return { yaw: local, rx, rz };
+    };
+
+    const origin = -footprint('tambing')[1] / 2;
+
+    // Every building's placement, with the row pitch from the deepest rotated
+    // footprint so rows cannot overlap. Houses alternate sides down the spine.
+    type Row = { side: -1 | 1; name: string; yaw: number; rx: number; rz: number };
+    const rows: Row[] = [];
+    const first: -1 | 1 = rng() < 0.5 ? -1 : 1;
+    for (let n = 0; n < houseCount; n++) {
+      const name = drawn[n];
+      const side = (n % 2 === 0 ? first : -first) as -1 | 1;
+      const f = face(name, side);
+      rows.push({ side, name, ...f });
+    }
+    const specialFace = face(special, 0);
+
+    const pitch =
+      Math.max(
+        ...rows.map((r) => {
+          const [w, d] = footprint(r.name);
+          return zExtent(w, d, r.yaw);
+        }),
+        zExtent(footprint(special)[0], footprint(special)[1], specialFace.yaw),
+      ) + 2;
 
     const buildings: Placement[] = [];
     const segments: BridgeSegment[] = [];
 
+    // Houses: one bridge runs from the spine to the building's receiver, one unit
+    // long. The building sits so its receiver lands at the branch's far end and
+    // its body extends outward from there.
     const rowCount = Math.ceil(houseCount / 2);
-    let placed = 0;
     for (let row = 0; row < rowCount; row++) {
       const z = origin - (row + 1) * pitch;
-      for (const side of [-1, 1]) {
-        if (placed >= houseCount) break;
-        const name = drawn[placed++];
-        const halfWidth = footprint(name)[0] / 2;
-        // The house's near edge sits one bridge-length off the spine, so the
-        // branch is a single bridge unit; the house is centred beyond it.
-        buildings.push(place(name, side * (span + halfWidth), z));
-        segments.push({ from: at(0, z), to: at(side * span, z) });
+      for (let k = 0; k < 2 && row * 2 + k < houseCount; k++) {
+        const r = rows[row * 2 + k];
+        buildings.push(place(r.name, r.side * span - r.rx, z - r.rz, r.yaw));
+        segments.push({ from: at(0, z), to: at(r.side * span, z) });
       }
     }
 
-    // The signature building heads the spine, a full pitch past the last row.
+    // The special heads the spine, its receiver meeting the spine's far end.
     const specialZ = origin - (rowCount + 1) * pitch;
-    buildings.push(place(special, 0, specialZ));
-    // Spine: one tiled run from the Tambing out past the special.
+    buildings.push(place(special, -specialFace.rx, specialZ - specialFace.rz, specialFace.yaw));
     segments.push({ from: at(0, origin), to: at(0, specialZ) });
 
     return { dock, special, buildings, segments };

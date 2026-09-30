@@ -20,24 +20,24 @@ export const All: Story = {
   render: () => modelLineup(MODEL_NAMES.filter((n) => !n.startsWith('pier_')), 20),
 };
 
-const make = (name: string): Story => ({
+const make = (name: string, bridge = false): Story => ({
   name: `${name} (with boat)`,
-  render: () => modelStory(name, { boat: true }),
+  render: () => modelStory(name, { boat: true, bridge }),
 });
 
-export const house_a: Story = make('house_a');
-export const house_b: Story = make('house_b');
-export const house_c: Story = make('house_c');
-export const house_d: Story = make('house_d');
-export const house_e: Story = make('house_e');
-export const house_f: Story = make('house_f');
-export const house_g: Story = make('house_g');
-export const house_h: Story = make('house_h');
+export const house_a: Story = make('house_a', true);
+export const house_b: Story = make('house_b', true);
+export const house_c: Story = make('house_c', true);
+export const house_d: Story = make('house_d', true);
+export const house_e: Story = make('house_e', true);
+export const house_f: Story = make('house_f', true);
+export const house_g: Story = make('house_g', true);
+export const house_h: Story = make('house_h', true);
 export const pondok: Story = make('pondok');
-export const restaurant: Story = make('restaurant');
-export const school: Story = make('school');
+export const restaurant: Story = make('restaurant', true);
+export const school: Story = make('school', true);
 export const tambing: Story = make('tambing');
-export const tower: Story = make('tower');
+export const tower: Story = make('tower', true);
 export const billboard: Story = make('billboard');
 export const awang_b: Story = make('awang_b');
 export const awang_bro: Story = make('awang_bro');

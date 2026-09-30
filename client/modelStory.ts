@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import boatUrl from './assets/boat.glb?url';
 import { attachOrbit, buildOceanScene, orbitCamera, type OrbitState } from './ocean';
-import { COMPOSITES, assemble, placePrefab, type PrefabPlacement } from './prefabs';
+import { COMPOSITES, PREFAB_SCALE, assemble, measure, placePrefab, type PrefabPlacement } from './prefabs';
+import { receiverFor } from './receivers';
+
 // One story per custom model, each rendering that model on the game's water so
 // its height relative to the waterline is visible. Every model is placed through
 // client/prefabs.ts, the same contract the game uses, at the game's DECK_Y, so a
@@ -161,12 +163,18 @@ export interface ModelStoryOptions {
    * use the game's PREFAB_SCALE, which shows the model's true relative height.
    */
   targetSize?: number;
+  /**
+   * Place one bridge at this model's receiver (client/receivers.ts), so the
+   * story shows whether the bridge meets the building where it should.
+   */
+  bridge?: boolean;
 }
 
 /**
  * Render `name` on the water as a story. The model is placed through the game's
  * prefab layer at the game's DECK_Y, so its height relative to the waterline is
- * exactly the game's. Drag to orbit, wheel or pinch to zoom.
+ * exactly the game's. With `bridge`, one bridge unit sits at the model's
+ * receiver to confirm the connection. Drag to orbit, wheel or pinch to zoom.
  */
 export function modelStory(name: string, opts: ModelStoryOptions = {}): HTMLElement {
   const { host, canvas } = stage();
@@ -181,15 +189,45 @@ export function modelStory(name: string, opts: ModelStoryOptions = {}): HTMLElem
   let framed = false;
   let box: THREE.Box3 | null = null;
   let placement: PrefabPlacement | null = null;
+  let pending = 1 + (opts.bridge ? 1 : 0);
+  const placed: THREE.Object3D[] = [];
+  const done = () => {
+    if (--pending === 0) {
+      // Fit the placed prefabs only -- never the ocean plane, which is huge.
+      box = new THREE.Box3();
+      for (const o of placed) box.union(new THREE.Box3().setFromObject(o));
+      framed = false;
+    }
+  };
 
   loadPrefabSource(loader, name, (source) => {
     // The game's DECK_Y (the prefab default), so the waterline in the story is
     // the waterline in the game.
     placement = placePrefab(source, name, 0, 0, 0, { targetSize: opts.targetSize });
     build.scene.add(placement.object);
-    box = prefabBox(placement);
-    framed = false; // refit once the real bounds are known
+    placed.push(placement.object);
+    done();
   });
+  if (opts.bridge) {
+    // One bridge at the receiver, aligned to the building's own yaw (0 here, as
+    // placePrefab leaves the model unrotated). Both use the game scale, so the
+    // join is shown at true relative size.
+    const r = receiverFor(name);
+    loadPrefabSource(loader, 'bridge', (bridge) => {
+      // The receiver is the connector's centre in model space; placePrefab
+      // recentres a model on its bounds, so shift the receiver by the building's
+      // bounds centre, then to world metres.
+      const m = measure(name);
+      const cx = (m.min[0] + m.max[0]) / 2;
+      const cz = (m.min[2] + m.max[2]) / 2;
+      const x = ((r?.x ?? 0) - cx) * PREFAB_SCALE;
+      const z = ((r?.z ?? 0) - cz) * PREFAB_SCALE;
+      const { object } = placePrefab(bridge, 'bridge', x, z, 0);
+      build.scene.add(object);
+      placed.push(object);
+      done();
+    });
+  }
   if (opts.boat) loadBoat(loader, BOAT_X, (boat) => build.scene.add(boat));
 
   runFrame(build, pivot, orbit, () => {

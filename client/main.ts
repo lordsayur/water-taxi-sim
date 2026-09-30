@@ -17,8 +17,8 @@ import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
 import { createGame, stepGame, type Customer, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
-import { DECK_Y, PREFAB_SCALE, assemble, measure, placePrefab } from './prefabs';
-import { buildVillages as layoutVillages } from './village';
+import { DECK_Y, placePrefab } from './prefabs';
+import { addVillages, layoutVillages } from './villageScene';
 
 const STEP = 1 / 120;
 
@@ -130,86 +130,21 @@ function buildDriver(): void {
   if (driver) boatGroup.add(driver);
 }
 
-function source(name: string): THREE.Object3D | null {
-  return models.get(name) ?? null;
-}
-
-// Build a prefab from the loaded sources: one model, or a composite unit (the
-// bridge is the pier kit's ramp + two pillars, assembled in client/prefabs.ts).
-function prefab(name: string): THREE.Object3D | null {
-  return assemble(name, models);
-}
-
 // A character placed through the prefab layer: life-sized, feet on `deckHeight`.
 function character(name: string, x: number, z: number, yawRad: number, deckHeight: number): THREE.Object3D | null {
-  const src = source(name);
+  const src = models.get(name);
   if (!src) return null;
   const { object } = placePrefab(src, name, x, z, THREE.MathUtils.radToDeg(yawRad), { deckHeight });
   return object;
 }
 
 // Buildings, bridges and the Tambing come from the village layout
-// (client/village.ts): a grid of 10-15 houses around each dock's Tambing, one
-// village per dock. Placement goes through placePrefab (client/prefabs.ts),
-// which levels every floor to DECK_Y from the measured manifest and centres each
-// model on its bounds, so houses, bridges and the Tambing deck all meet at the
-// same height. The layout packs houses by their measured footprint and hangs
-// each off the spine by a single bridge.
-const BRIDGE_SPAN = (measure('bridge').max[2] - measure('bridge').min[2]) * PREFAB_SCALE;
-const villages = layoutVillages(DOCKS, {
-  seed: 1,
-  span: BRIDGE_SPAN,
-  footprint: (name) => {
-    const m = measure(name);
-    return [(m.max[0] - m.min[0]) * PREFAB_SCALE, (m.max[2] - m.min[2]) * PREFAB_SCALE];
-  },
-});
+// (client/village.ts), instantiated by client/villageScene.ts -- the same code
+// the Storybook village story uses, so the two can never disagree.
+const villages = layoutVillages();
 
-function placeBuilding(name: string, x: number, z: number, yawDeg: number): THREE.Object3D | null {
-  const src = prefab(name);
-  if (!src) return null;
-  const { object } = placePrefab(src, name, x, z, yawDeg, { deckHeight: DECK_Y });
-  scene.add(object);
-  return object;
-}
-
-// Tile the `bridge` composite (pier kit ramp on two pillars) from one point to
-// another, end to end and yawed to the span. Its deck is a measured floor, so
-// placePrefab levels it to DECK_Y like any structure.
-function bridgeSpans(ax: number, az: number, bx: number, bz: number): void {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const dist = Math.hypot(dx, dz);
-  if (dist < 1e-3) return;
-  const yawDeg = THREE.MathUtils.radToDeg(Math.atan2(dx, dz));
-  const count = Math.max(1, Math.round(dist / BRIDGE_SPAN));
-  for (let i = 0; i < count; i++) {
-    const t = (i + 0.5) / count;
-    const src = prefab('bridge');
-    if (!src) return;
-    const { object } = placePrefab(src, 'bridge', ax + dx * t, az + dz * t, yawDeg, {
-      deckHeight: DECK_Y,
-    });
-    scene.add(object);
-  }
-}
-
-// Tambing is the boarding platform at each dock; customers wait on its deck.
-// The game keeps it static on DECK_Y rather than bobbing: a moving boarding deck
-// would make docking and waiting deterministic-hostile.
 function buildVillages(): void {
-  for (const v of villages) {
-    const yawDeg = THREE.MathUtils.radToDeg(v.dock.yaw);
-    const src = prefab('tambing');
-    if (src) {
-      const { object } = placePrefab(src, 'tambing', v.dock.pos[0], v.dock.pos[2], yawDeg, {
-        deckHeight: DECK_Y,
-      });
-      scene.add(object);
-    }
-    for (const b of v.buildings) placeBuilding(b.name, b.x, b.z, b.yaw);
-    for (const s of v.segments) bridgeSpans(s.from[0], s.from[1], s.to[0], s.to[1]);
-  }
+  addVillages(scene, models, villages);
 }
 
 interface Debris {
