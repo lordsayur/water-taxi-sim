@@ -175,3 +175,90 @@ body.touch #steer .knob {
   pointer-events: none;
   user-select: none;
 }
+
+/* Settings: a button top-right that opens a small menu to change the name. */
+#settings-btn {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 15;
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  background: rgba(10, 25, 40, 0.5);
+  color: #eef4f8;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+#settings-btn:hover {
+  background: rgba(20, 40, 60, 0.7);
+}
+
+#settings-menu {
+  position: fixed;
+  top: 3.8rem;
+  right: 1rem;
+  z-index: 15;
+  display: none;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(16rem, 80vw);
+  padding: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.75rem;
+  background: rgba(10, 25, 40, 0.92);
+  color: #eef4f8;
+  font: 14px/1.5 system-ui, sans-serif;
+  backdrop-filter: blur(6px);
+}
+
+#settings-menu.visible {
+  display: flex;
+}
+
+.settings-title {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+}
+
+#settings-menu label {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+#settings-menu input {
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 0.5rem;
+  background: rgba(5, 15, 25, 0.9);
+  color: inherit;
+  font: inherit;
+}
+
+.settings-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.2rem;
+}
+
+#settings-menu button {
+  flex: 1;
+  padding: 0.5rem 0.9rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: #ffd24a;
+  color: #10202f;
+  font: 600 14px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+#settings-menu button.ghost {
+  background: rgba(255, 255, 255, 0.12);
+  color: #eef4f8;
+}

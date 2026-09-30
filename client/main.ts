@@ -682,25 +682,66 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 const namePrompt = document.getElementById('name-prompt');
 const nameInput = document.getElementById('name-input') as HTMLInputElement | null;
 const nameGo = document.getElementById('name-go');
+const settingsBtn = document.getElementById('settings-btn');
+const settingsMenu = document.getElementById('settings-menu');
+const settingsName = document.getElementById('settings-name') as HTMLInputElement | null;
+const settingsSave = document.getElementById('settings-save');
+const settingsClose = document.getElementById('settings-close');
 
-function submitName() {
-  const value = (nameInput?.value ?? '').trim().slice(0, 16);
-  if (value) {
-    myName = value;
-    localStorage.setItem(NAME_KEY, value);
-    net.sendName(value);
-  }
+/** Set the player's name everywhere: memory, storage, the server and the tag. */
+function applyName(raw: string): void {
+  const value = raw.trim().slice(0, 16);
+  if (!value) return;
+  myName = value;
+  localStorage.setItem(NAME_KEY, value);
+  net.sendName(value);
+}
+
+function closePrompt(): void {
   promptOpen = false;
   namePrompt?.classList.remove('visible');
   canvas.focus();
 }
 
+function submitPrompt(): void {
+  applyName(nameInput?.value ?? '');
+  closePrompt();
+}
+
+// A remembered name skips the prompt entirely.
 if (nameInput && myName) nameInput.value = myName;
-nameGo?.addEventListener('click', submitName);
+if (myName) {
+  promptOpen = false;
+  namePrompt?.classList.remove('visible');
+} else if (!nameInput || !('ontouchstart' in window)) {
+  nameInput?.focus();
+}
+nameGo?.addEventListener('click', submitPrompt);
 nameInput?.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') submitName();
+  if (e.key === 'Enter') submitPrompt();
 });
-if (!nameInput || !('ontouchstart' in window)) nameInput?.focus();
+
+// Settings: open a small menu to change the display name at any time.
+function toggleSettings(open: boolean): void {
+  if (open && settingsName) settingsName.value = myName;
+  settingsMenu?.classList.toggle('visible', open);
+  if (open) settingsName?.focus();
+}
+settingsBtn?.addEventListener('click', () => toggleSettings(!settingsMenu?.classList.contains('visible')));
+settingsClose?.addEventListener('click', () => toggleSettings(false));
+settingsSave?.addEventListener('click', () => {
+  applyName(settingsName?.value ?? '');
+  toggleSettings(false);
+});
+settingsName?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    applyName(settingsName.value);
+    toggleSettings(false);
+  }
+});
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') toggleSettings(false);
+});
 
 // Input is only pushed when it changes; the server holds the last value between
 // packets, so a steady throttle is one message, not one per tick.

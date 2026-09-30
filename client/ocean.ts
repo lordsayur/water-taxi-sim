@@ -92,7 +92,11 @@ vec3 wakeAt(vec2 p, float t, out float foam) {
     float dhdr = A * e * (K * cos(ph) - (2.0 * u / ${WAKE.width.toFixed(4)}) * sin(ph));
     grad += dhdr * d / r;
     float power = min(speed / ${WAKE.fullSpeed.toFixed(4)}, 1.0);
-    foam += power * exp(-tau / 1.8) * exp(-(r * r) / pow(0.5 + 0.35 * tau, 2.0)) * step(0.25, tau);
+    // Foam rides the wave crest (the trailing V, e is the ring gaussian) and
+    // also pools behind the propeller, and both fade over the wake's decay so
+    // the foam trail is as long as the wake itself.
+    float prop = exp(-(r * r) / pow(0.5 + 0.35 * tau, 2.0));
+    foam += power * exp(-tau / ${WAKE.decay.toFixed(4)}) * (0.7 * e + 0.4 * prop) * step(0.25, tau);
   }
   foam += 0.45 * smoothstep(0.05, 0.12, h);
   return vec3(h, grad.x, grad.y);
