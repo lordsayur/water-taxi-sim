@@ -21,6 +21,10 @@ export interface BoatState {
   qy: number;
   qz: number;
   qw: number;
+  /** Linear velocity, so a client can emit wake and gate docking. */
+  vx: number;
+  vy: number;
+  vz: number;
   /** Bow direction, radians in x/z, for a cheap hull heading. */
   yaw: number;
   /** Horizontal speed, for wake/engine cues. */
@@ -168,6 +172,9 @@ export function boatState(body: Body): BoatState {
     qy,
     qz,
     qw,
+    vx: body.vel[0],
+    vy: body.vel[1],
+    vz: body.vel[2],
     yaw,
     speed: horizontalSpeed(body),
   };

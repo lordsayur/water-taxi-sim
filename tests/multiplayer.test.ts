@@ -88,6 +88,17 @@ test('snapshot rate is a sane broadcast cadence', () => {
   assert.ok(SNAPSHOT_HZ >= 10 && SNAPSHOT_HZ <= 60, `${SNAPSHOT_HZ} Hz`);
 });
 
+test('boatState carries velocity, so clients can emit wake and dock', () => {
+  const world = new World();
+  const p = world.addPlayer();
+  for (let i = 0; i < 240; i++) world.step(1 / 120, new Map([[p.id, { throttle: 0.7, steer: 0 }]]));
+  const b = world.snapshot().players[0].boat;
+  assert.ok(Number.isFinite(b.vx) && Number.isFinite(b.vz));
+  const speed = Math.hypot(b.vx, b.vz);
+  assert.ok(speed > 0.3, `snapshot speed is above the wake threshold (${speed.toFixed(2)})`);
+  assert.ok(Math.abs(speed - b.speed) < 1e-6, 'speed matches the velocity magnitude');
+});
+
 test('removing a player drops it from the next snapshot', () => {
   const world = new World();
   const a = world.addPlayer();

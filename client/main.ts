@@ -479,6 +479,9 @@ interface SnapshotBoat {
   y: number;
   z: number;
   q: THREE.Quaternion;
+  vx: number;
+  vy: number;
+  vz: number;
 }
 
 interface RemoteBoat {
@@ -496,15 +499,15 @@ let selfPrev: SnapshotBoat | null = null;
 let selfNext: SnapshotBoat | null = null;
 let selfAt = 0;
 
-function toSnapshot(b: { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number }): SnapshotBoat {
-  return { x: b.x, y: b.y, z: b.z, q: new THREE.Quaternion(b.qx, b.qy, b.qz, b.qw) };
+function toSnapshot(b: { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; vx: number; vy: number; vz: number }): SnapshotBoat {
+  return { x: b.x, y: b.y, z: b.z, q: new THREE.Quaternion(b.qx, b.qy, b.qz, b.qw), vx: b.vx, vy: b.vy, vz: b.vz };
 }
 
 function makeRemoteBoat(id: number): RemoteBoat {
   const group = new THREE.Group();
   if (boatTemplate) group.add(boatTemplate.clone(true));
   scene.add(group);
-  const start: SnapshotBoat = { x: 0, y: 0, z: 0, q: new THREE.Quaternion() };
+  const start: SnapshotBoat = { x: 0, y: 0, z: 0, q: new THREE.Quaternion(), vx: 0, vy: 0, vz: 0 };
   return { group, prev: start, next: start, at: 0 };
 }
 
@@ -569,6 +572,9 @@ function applySelfSnapshot(nowMs: number): boolean {
   interp(pose, selfPrev ?? selfNext, selfNext, alpha);
   boat.pos = [pose.pos[0], pose.pos[1], pose.pos[2]];
   boat.q = [pose.q[0], pose.q[1], pose.q[2], pose.q[3]];
+  // Carry the server's velocity onto the local body so the wake emits and the
+  // docking speed gate reads the real speed, not zero.
+  boat.vel = [selfNext.vx, selfNext.vy, selfNext.vz];
   return true;
 }
 
