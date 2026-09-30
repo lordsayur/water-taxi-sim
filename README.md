@@ -26,6 +26,22 @@ devcontainer exec --workspace-folder . ~/.local/bin/routeup setup --no-bind --po
 devcontainer exec --workspace-folder . ~/.local/bin/routeup serve water-taxi --port 3000 --expose
 ```
 
+Both user-facing surfaces get a public route. The game is the core (all
+gameplay, physics and layout logic); Storybook is the model/bridge verification
+view:
+
+| Surface | Port | Public URL |
+| --- | --- | --- |
+| Game (core) | 3000 | https://water-taxi.try.routeup.dev |
+| Storybook | 6100 | https://water-taxi-storybook.try.routeup.dev |
+
+To serve the Storybook too: `npm run build-storybook`, then serve
+`storybook-static/` (`python3 -m http.server 6100`) and
+
+```bash
+devcontainer exec --workspace-folder . ~/.local/bin/routeup serve water-taxi-storybook --port 6100 --expose
+```
+
 Token-less public URLs are under `try.routeup.dev` and are session-only.
 
 ## Commands

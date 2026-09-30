@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { COMPOSITES, DECK_Y, MANIFEST, PREFAB_SCALE, assemble, measure, placePrefab, scaleFor } from '../client/prefabs';
+import { COMPOSITES, DECK_Y, MANIFEST, PREFAB_SCALE, assemble, measure, pillarColliders, placePrefab, scaleFor } from '../client/prefabs';
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -75,4 +75,26 @@ test('a composite assembles every part, or none', () => {
   // A missing part yields no composite, never a half-built bridge.
   sources.delete('pier_pillar_a');
   assert.equal(assemble('bridge', sources), null);
+});
+
+test('every stilted building measures its pillars; the boat slips between them', () => {
+  // A house's stilts are far enough apart (the model's grid) that the 1.5 m-wide
+  // boat passes between two neighbours.
+  const pillars = pillarColliders('house_a', 0, 0, 0);
+  assert.ok(pillars.length >= 4, `house_a has stilts (${pillars.length})`);
+  const radii = pillars.map((p) => p.r);
+  assert.ok(Math.max(...radii) < 1, 'stilts are slim, not a solid base');
+});
+
+test('pillarColliders turns and scales the measured stilts with the instance', () => {
+  const base = pillarColliders('house_a', 0, 0, 0);
+  const moved = pillarColliders('house_a', 10, 20, 0);
+  near(moved[0].x, base[0].x + 10);
+  near(moved[0].z, base[0].z + 20);
+  // A 90-degree yaw swaps each pillar's local x/z.
+  const turned = pillarColliders('house_a', 0, 0, 90);
+  near(turned[0].x, base[0].z, 1e-6);
+  near(turned[0].z, -base[0].x, 1e-6);
+  // Radii scale with the model.
+  near(turned[0].r, base[0].r);
 });

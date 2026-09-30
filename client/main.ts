@@ -5,6 +5,7 @@ import { emitWake, waterAt } from '../shared/waves';
 import {
   BOAT,
   createBoat,
+  collidePillars,
   floaterSpec,
   horizontalSpeed,
   pushAside,
@@ -17,7 +18,7 @@ import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
 import { createGame, stepGame, type Customer, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
-import { DECK_Y, placePrefab } from './prefabs';
+import { DECK_Y, placePrefab, type Collider } from './prefabs';
 import { addVillages, layoutVillages } from './villageScene';
 
 const STEP = 1 / 120;
@@ -140,11 +141,13 @@ function character(name: string, x: number, z: number, yawRad: number, deckHeigh
 
 // Buildings, bridges and the Tambing come from the village layout
 // (client/village.ts), instantiated by client/villageScene.ts -- the same code
-// the Storybook village story uses, so the two can never disagree.
+// the Storybook village story uses, so the two can never disagree. Its pillar
+// colliders are what the boat bumps; the boat slips between them.
 const villages = layoutVillages();
+const pillarColliders: Collider[] = [];
 
 function buildVillages(): void {
-  addVillages(scene, models, villages);
+  pillarColliders.push(...addVillages(scene, models, villages));
 }
 
 interface Debris {
@@ -420,6 +423,7 @@ function frame() {
 
   while (acc >= STEP) {
     stepBoat(boat, STEP, t, { throttle, steer }, boatWater);
+    collidePillars(boat, pillarColliders);
     emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
     for (const d of debris) {
       stepBody(d.spec, d.body, STEP, t, debrisWater);

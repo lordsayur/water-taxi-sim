@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMPOSITES, DECK_Y, PREFAB_SCALE, assemble, measure, placePrefab } from './prefabs';
+import { COMPOSITES, DECK_Y, PREFAB_SCALE, assemble, measure, pillarColliders, placePrefab, type Collider } from './prefabs';
 import { receiverFor } from './receivers';
 import { buildVillages, type Village } from './village';
 import { DOCKS } from '../shared/docks';
@@ -44,16 +44,25 @@ export function villageModelNames(villages: Village[]): Set<string> {
 // The bridge composite's parts, so a caller can load them flat.
 const BRIDGE_PARTS = COMPOSITES.bridge.map((p) => p.name);
 
-/** Add one village's Tambing, buildings and bridges to `scene`. */
-function addVillage(scene: THREE.Scene, sources: Map<string, THREE.Object3D>, v: Village): void {
+/** Add one village's Tambing, buildings and bridges to `scene`, appending the
+ * world-space pillar colliders of everything placed to `colliders`. */
+function addVillage(
+  scene: THREE.Scene,
+  sources: Map<string, THREE.Object3D>,
+  v: Village,
+  colliders: Collider[],
+): void {
   const yawDeg = THREE.MathUtils.radToDeg(v.dock.yaw);
   const dock = assemble('tambing', sources);
   if (dock) {
     scene.add(placePrefab(dock, 'tambing', v.dock.pos[0], v.dock.pos[2], yawDeg, { deckHeight: DECK_Y }).object);
+    colliders.push(...pillarColliders('tambing', v.dock.pos[0], v.dock.pos[2], yawDeg));
   }
   for (const b of v.buildings) {
     const src = assemble(b.name, sources);
-    if (src) scene.add(placePrefab(src, b.name, b.x, b.z, b.yaw, { deckHeight: DECK_Y }).object);
+    if (!src) continue;
+    scene.add(placePrefab(src, b.name, b.x, b.z, b.yaw, { deckHeight: DECK_Y }).object);
+    colliders.push(...pillarColliders(b.name, b.x, b.z, b.yaw));
   }
   for (const s of v.segments) {
     const dx = s.to[0] - s.from[0];
@@ -66,20 +75,23 @@ function addVillage(scene: THREE.Scene, sources: Map<string, THREE.Object3D>, v:
       const t = (i + 0.5) / count;
       const bridge = assemble('bridge', sources);
       if (!bridge) return;
-      scene.add(
-        placePrefab(bridge, 'bridge', s.from[0] + dx * t, s.from[1] + dz * t, yaw, {
-          deckHeight: DECK_Y,
-        }).object,
-      );
+      const bx = s.from[0] + dx * t;
+      const bz = s.from[1] + dz * t;
+      scene.add(placePrefab(bridge, 'bridge', bx, bz, yaw, { deckHeight: DECK_Y }).object);
+      // Only the pillars collide; the ramp deck is overhead, so the boat passes
+      // under the span and hits the pier legs.
+      colliders.push(...pillarColliders('bridge', bx, bz, yaw));
     }
   }
 }
 
-/** Add every village to `scene`. */
+/** Add every village to `scene`, returning the pillar colliders for physics. */
 export function addVillages(
   scene: THREE.Scene,
   sources: Map<string, THREE.Object3D>,
   villages: Village[],
-): void {
-  for (const v of villages) addVillage(scene, sources, v);
+): Collider[] {
+  const colliders: Collider[] = [];
+  for (const v of villages) addVillage(scene, sources, v, colliders);
+  return colliders;
 }

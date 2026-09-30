@@ -249,3 +249,66 @@ export function floaterSpec([w, h, l]: V3, density: number): FloaterSpec {
     angularDamping: 1,
   };
 }
+
+export interface Pillar {
+  x: number;
+  z: number;
+  r: number;
+}
+
+/**
+ * Push the boat out of any static pillar it overlaps and reflect its velocity
+ * off the pillar, once per hit. The boat is a capsule (HULL_A..HULL_B at
+ * HULL_RADIUS) so it can nose between stilts and still bump one; the push is
+ * resolved against the closest point on that capsule. Returns the number of
+ * pillars touched, so a caller can react (sound, splash) without re-testing.
+ */
+export function collidePillars(boat: Body, pillars: Pillar[]): number {
+  let hits = 0;
+
+  for (const p of pillars) {
+    // The hull is a capsule in the boat's own frame, so its endpoints must be
+    // rotated by the hull's heading, and recomputed each pillar since a hit
+    // moves the boat under us.
+    const ra = rotate(boat.q, HULL_A);
+    const rb = rotate(boat.q, HULL_B);
+    const a: V3 = [boat.pos[0] + ra[0], 0, boat.pos[2] + ra[2]];
+    const b: V3 = [boat.pos[0] + rb[0], 0, boat.pos[2] + rb[2]];
+    const ab: V3 = [b[0] - a[0], 0, b[2] - a[2]];
+    const len2 = ab[0] * ab[0] + ab[2] * ab[2] || 1;
+
+    const ac: V3 = [p.x - a[0], 0, p.z - a[2]];
+    let u = (ac[0] * ab[0] + ac[2] * ab[2]) / len2;
+    u = Math.max(0, Math.min(1, u));
+    const cxp = a[0] + ab[0] * u;
+    const czp = a[2] + ab[2] * u;
+
+    let nx = cxp - p.x;
+    let nz = czp - p.z;
+    let d = Math.hypot(nx, nz);
+    const min = HULL_RADIUS + p.r;
+    if (d >= min) continue;
+    hits++;
+    if (d < 1e-6) {
+      nx = 1;
+      nz = 0;
+      d = 0;
+    } else {
+      nx /= d;
+      nz /= d;
+    }
+    // Move the hull line so its closest point sits on the pillar surface.
+    boat.pos[0] += nx * (min - d);
+    boat.pos[2] += nz * (min - d);
+
+    // Kill the inward velocity component and bounce a little.
+    const vn = boat.vel[0] * nx + boat.vel[2] * nz;
+    if (vn < 0) {
+      boat.vel[0] -= nx * 1.3 * vn;
+      boat.vel[2] -= nz * 1.3 * vn;
+      // A glancing hit also spins the hull a touch.
+      boat.omega[1] += (ab[0] * nz - ab[2] * nx) * vn * 0.02;
+    }
+  }
+  return hits;
+}

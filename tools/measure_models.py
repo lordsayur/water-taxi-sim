@@ -1,9 +1,10 @@
 """Measure each exported GLB in glTF space (what three.js loads).
 
 Writes client/models.manifest.json: for each model, its lowest point (`foot`),
-highest point (`top`) and the height of its walkable floor (`deck`), all in
-model units on the glTF +Y axis. The game levels buildings with it, so a pier
-ramp laid flat bridges any two.
+highest point (`top`), the height of its walkable floor (`deck`) and the ground
+footprint of every stilt/pillar (`pillars`), all in model units on the glTF +Y
+axis. The game levels buildings with `deck` and collides the boat with
+`pillars`, so a boat slips between stilts but bumps a pillar.
 
 Run: python3 tools/measure_models.py
 """
@@ -146,7 +147,59 @@ def measure(path):
         "deck": deck,
         "min": [round(min(xs), 3), round(foot, 3), round(min(zs), 3)],
         "max": [round(max(xs), 3), round(top, 3), round(max(zs), 3)],
+        "pillars": pillars(tris, foot, deck if deck is not None else top),
     }
+
+
+def cluster_xz(points, cell=1.0):
+    """Union-find grid clustering of points in the x/z plane."""
+    grid = collections.defaultdict(list)
+    for p in points:
+        grid[(round(p[0] / cell), round(p[2] / cell))].append(p)
+    parent = {k: k for k in grid}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for (gx, gz) in grid:
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                other = (gx + dx, gz + dz)
+                if other in parent:
+                    ra, rb = find((gx, gz)), find(other)
+                    if ra != rb:
+                        parent[ra] = rb
+    groups = collections.defaultdict(list)
+    for k, v in grid.items():
+        groups[find(k)] += v
+    return list(groups.values())
+
+
+def pillars(tris, foot, deck):
+    """Ground footprints of the stilts: narrow columns of geometry that run from
+    the model's foot up toward the deck, with deck geometry directly above.
+
+    The boat collides with these, so it slips between them but bumps a pillar.
+    Stairs (which rise over a long run) and open water are not pillars.
+    """
+    verts = [p for t in tris for p in t]
+    tops = [p for p in verts if p[1] > deck - 1.0]
+    bottom = [p for p in verts if abs(p[1] - foot) < 1.0]
+    out = []
+    for ps in cluster_xz(bottom, 1.0):
+        xs = [p[0] for p in ps]
+        zs = [p[2] for p in ps]
+        radius = max(max(xs) - min(xs), max(zs) - min(zs)) / 2
+        if radius > 0.9:  # a solid base or merged clump, not a single stilt
+            continue
+        cx = (min(xs) + max(xs)) / 2
+        cz = (min(zs) + max(zs)) / 2
+        if any(abs(p[0] - cx) < 1.2 and abs(p[2] - cz) < 1.2 for p in tops):
+            out.append({"x": round(cx, 2), "z": round(cz, 2), "r": round(min(radius + 0.25, 0.6), 2)})
+    return out
 
 
 def main():

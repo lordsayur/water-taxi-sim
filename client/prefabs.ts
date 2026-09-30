@@ -16,9 +16,18 @@ export interface ModelMeasure {
   deck: number | null;
   min: [number, number, number];
   max: [number, number, number];
+  /** Ground footprints of the stilts, in model units (see tools/measure_models.py). */
+  pillars: { x: number; z: number; r: number }[];
 }
 
 export const MANIFEST = manifestJson as unknown as Record<string, ModelMeasure>;
+
+/** A static collision circle in world space: a pillar the boat bounces off. */
+export interface Collider {
+  x: number;
+  z: number;
+  r: number;
+}
 
 /**
  * A composite prefab part: a source GLB and where it sits in the unit, in the
@@ -59,6 +68,7 @@ function compositeMeasure(name: string): ModelMeasure {
   let minZ = Infinity;
   let maxX = -Infinity;
   let maxZ = -Infinity;
+  const pillars: ModelMeasure['pillars'] = [];
   for (const part of COMPOSITES[name]) {
     const m = MANIFEST[part.name];
     if (!m) continue;
@@ -69,6 +79,7 @@ function compositeMeasure(name: string): ModelMeasure {
     maxX = Math.max(maxX, ox + m.max[0]);
     minZ = Math.min(minZ, oz + m.min[2]);
     maxZ = Math.max(maxZ, oz + m.max[2]);
+    for (const p of m.pillars ?? []) pillars.push({ x: ox + p.x, z: oz + p.z, r: p.r });
   }
   const measure: ModelMeasure = {
     foot: Number.isFinite(foot) ? foot : 0,
@@ -76,6 +87,7 @@ function compositeMeasure(name: string): ModelMeasure {
     deck: Number.isFinite(top) ? top : null,
     min: [Number.isFinite(minX) ? minX : 0, Number.isFinite(foot) ? foot : 0, Number.isFinite(minZ) ? minZ : 0],
     max: [Number.isFinite(maxX) ? maxX : 0, Number.isFinite(top) ? top : 0, Number.isFinite(maxZ) ? maxZ : 0],
+    pillars,
   };
   compositeCache.set(name, measure);
   return measure;
@@ -83,11 +95,17 @@ function compositeMeasure(name: string): ModelMeasure {
 
 /** Every glb prefab name, though this only lists the measured models. */
 
-/** The scale buildings, docks and props are authored at. */
-export const PREFAB_SCALE = 0.45;
+/**
+ * The scale buildings, docks and props are authored at. Sized so the boat (8 m,
+ * 1.5 m beam) reads small beside a house and can steer through the stilt gaps:
+ * the narrowest house gap is ~2.4 m and a bridge span ~1.7 m, both clear of the
+ * hull, so the boat slips between stilts but still bumps a pillar.
+ */
+export const PREFAB_SCALE = 0.85;
 
-/** Height above the water that every walkable floor is levelled to. */
-export const DECK_Y = 1.6;
+/** Height above the water that every walkable floor is levelled to. High enough
+ * that the boat and its standing driver pass under a bridge deck. */
+export const DECK_Y = 2.5;
 
 /** Characters are authored taller than life, so they are scaled to this. */
 const PERSON_HEIGHT = 1.75;
@@ -101,7 +119,34 @@ function isPerson(name: string): boolean {
 /** Measured bounds of a prefab, including composites; a zero fallback if unknown. */
 export function measure(name: string): ModelMeasure {
   if (isComposite(name)) return compositeMeasure(name);
-  return MANIFEST[name] ?? { foot: 0, top: 0, deck: null, min: [0, 0, 0], max: [0, 0, 0] };
+  return MANIFEST[name] ?? { foot: 0, top: 0, deck: null, min: [0, 0, 0], max: [0, 0, 0], pillars: [] };
+}
+
+/**
+ * World-space pillar colliders for a placed prefab: each measured pillar, scaled
+ * and turned by the instance's yaw, offset from the instance's centre. The boat
+ * collides with these only, so it slips between stilts but bumps a pillar.
+ */
+export function pillarColliders(
+  name: string,
+  x: number,
+  z: number,
+  yawDeg: number,
+  scale = scaleFor(name),
+): Collider[] {
+  const m = measure(name);
+  const yaw = (yawDeg * Math.PI) / 180;
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  // placePrefab recentres the model on its bounds, so pillars shift by the same
+  // centre before the yaw and scale.
+  const cx = (m.min[0] + m.max[0]) / 2;
+  const cz = (m.min[2] + m.max[2]) / 2;
+  return (m.pillars ?? []).map((p) => {
+    const lx = (p.x - cx) * scale;
+    const lz = (p.z - cz) * scale;
+    return { x: x + lx * cos + lz * sin, z: z - lx * sin + lz * cos, r: p.r * scale };
+  });
 }
 
 /** The placement scale for a prefab: a person to life size, else PREFAB_SCALE. */
