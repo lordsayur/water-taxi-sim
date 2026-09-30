@@ -116,3 +116,62 @@ body.touch #steer .knob {
   width: 3rem;
   height: 3rem;
 }
+
+/* Name prompt: shown on load, hidden once the player sets a name (or skips). */
+#name-prompt {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: none;
+  place-content: center;
+  justify-items: center;
+  gap: 0.6rem;
+  background: rgba(5, 15, 25, 0.55);
+  color: #eef4f8;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+
+#name-prompt.visible {
+  display: grid;
+}
+
+#name-prompt label {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+}
+
+#name-prompt input {
+  width: min(16rem, 70vw);
+  padding: 0.6rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 0.5rem;
+  background: rgba(10, 25, 40, 0.9);
+  color: inherit;
+  font: inherit;
+  text-align: center;
+}
+
+#name-prompt button {
+  padding: 0.55rem 1.4rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: #ffd24a;
+  color: #10202f;
+  font: 600 14px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+/* A player's name, drawn above their boat. */
+.name-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(8, 20, 32, 0.55);
+  color: #eef4f8;
+  font: 600 12px/1.4 system-ui, sans-serif;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+  user-select: none;
+}

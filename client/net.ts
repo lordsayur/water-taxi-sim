@@ -16,6 +16,8 @@ export interface NetHandlers {
 
 export interface Net {
   sendInput: (input: BoatInput) => void;
+  /** Set the player's display name; shown above their boat for everyone. */
+  sendName: (name: string) => void;
   dispose: () => void;
 }
 
@@ -29,6 +31,7 @@ export function connect(handlers: NetHandlers): Net {
 
   return {
     sendInput: (input: BoatInput) => socket.emit('input' satisfies keyof ClientMessages, input),
+    sendName: (name: string) => socket.emit('name' satisfies keyof ClientMessages, name),
     dispose: () => socket.disconnect(),
   };
 }

@@ -34,6 +34,8 @@ export interface BoatState {
 /** One player in a world snapshot. */
 export interface PlayerSnapshot {
   id: number;
+  /** The player's chosen display name, shown above their boat. */
+  name: string;
   boat: BoatState;
 }
 
@@ -46,6 +48,7 @@ export interface WorldSnapshot {
 /** Everything a player owns: their boat, their boat wake, their passenger state. */
 export interface Player {
   id: number;
+  name: string;
   boat: Body;
   wake: Wake;
   game: GameState;
@@ -112,7 +115,7 @@ export class World {
     this.spawnRadius = options.spawnRadius ?? 6;
   }
 
-  addPlayer(): Player {
+  addPlayer(name = ''): Player {
     const id = this.nextId++;
     // Spawn players on a spread-out ring so they do not start on top of each
     // other; the first sits at the origin, the rest fan out around the docks.
@@ -121,6 +124,7 @@ export class World {
     const pos: [number, number, number] = [Math.cos(angle) * r, 0, Math.sin(angle) * r];
     const player: Player = {
       id,
+      name: name || `Captain ${id}`,
       boat: createBoat(pos),
       wake: createWake(),
       game: createGame(DOCKS, 0),
@@ -128,6 +132,14 @@ export class World {
     };
     this.players.set(id, player);
     return player;
+  }
+
+  /** Set a player's display name; trimmed and capped so a snapshot stays small. */
+  setName(id: number, name: string): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    const clean = name.trim().slice(0, 16);
+    if (clean) p.name = clean;
   }
 
   removePlayer(id: number): void {
@@ -154,7 +166,7 @@ export class World {
   snapshot(): WorldSnapshot {
     return {
       t: this.t,
-      players: [...this.players.values()].map((p) => ({ id: p.id, boat: boatState(p.boat) })),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, boat: boatState(p.boat) })),
     };
   }
 }

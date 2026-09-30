@@ -291,8 +291,11 @@ function recycleFar() {
   }
 }
 
+// Input stays off while the name prompt is up, so typing a name does not drive
+// the boat.
+let promptOpen = true;
 const held = new Set<string>();
-addEventListener('keydown', (e) => held.add(e.code));
+addEventListener('keydown', (e) => { if (!promptOpen) held.add(e.code); });
 addEventListener('keyup', (e) => held.delete(e.code));
 
 // Touch devices get two sliders instead of a keyboard: a vertical throttle on
@@ -486,6 +489,8 @@ interface SnapshotBoat {
 
 interface RemoteBoat {
   group: THREE.Group;
+  tag: THREE.Sprite;
+  name: string;
   prev: SnapshotBoat;
   next: SnapshotBoat;
   at: number;
@@ -507,8 +512,10 @@ function makeRemoteBoat(id: number): RemoteBoat {
   const group = new THREE.Group();
   if (boatTemplate) group.add(boatTemplate.clone(true));
   scene.add(group);
+  const tag = makeNameTag();
+  tag.position.y = 2.2; // above the driver's head
   const start: SnapshotBoat = { x: 0, y: 0, z: 0, q: new THREE.Quaternion(), vx: 0, vy: 0, vz: 0 };
-  return { group, prev: start, next: start, at: 0 };
+  return { group, tag, name: '', prev: start, next: start, at: 0 };
 }
 
 function onSnapshot(snap: WorldSnapshot) {
@@ -525,6 +532,7 @@ function onSnapshot(snap: WorldSnapshot) {
       remote = makeRemoteBoat(p.id);
       remoteBoats.set(p.id, remote);
     }
+    remote.name = p.name;
     remote.prev = remote.next;
     remote.next = toSnapshot(p.boat);
     remote.at = nowMs;
@@ -534,6 +542,7 @@ function onSnapshot(snap: WorldSnapshot) {
   for (const [id, remote] of remoteBoats) {
     if (!live.has(id)) {
       remote.group.removeFromParent();
+      remote.tag.removeFromParent();
       remoteBoats.delete(id);
     }
   }
@@ -561,7 +570,21 @@ function updateRemoteBoats(nowMs: number) {
     interp(pose, remote.prev, remote.next, alpha);
     remote.group.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
     remote.group.quaternion.set(pose.q[0], pose.q[1], pose.q[2], pose.q[3]);
+    // Name tag: billboarded above the boat, facing the camera. Hide while the
+    // player has not set a name yet, so an empty tag never shows.
+    remote.tag.visible = connected && remote.name !== '';
+    remote.tag.position.set(pose.pos[0], pose.pos[1] + 2.2, pose.pos[2]);
+    setNameTag(remote.tag, remote.name);
   }
+}
+
+// This player's own name tag, drawn above their boat.
+function updateSelfTag() {
+  const show = myName !== '';
+  myTag.visible = show;
+  if (!show) return;
+  myTag.position.set(boat.pos[0], boat.pos[1] + 2.2, boat.pos[2]);
+  setNameTag(myTag, myName);
 }
 
 // When online, this player's boat is wherever the server says it is, blended
@@ -590,7 +613,11 @@ function setConnected(next: boolean) {
 }
 
 const net = connect({
-  onWelcome: (id) => { myId = id; },
+  onWelcome: (id) => {
+    myId = id;
+    // Re-send a remembered name on every (re)connect.
+    if (myName) net.sendName(myName);
+  },
   onSnapshot,
   onLeft: (id) => {
     const remote = remoteBoats.get(id);
@@ -601,6 +628,79 @@ const net = connect({
   },
   onStatus: setConnected,
 });
+
+// --- Player name -----------------------------------------------------------
+// The name is shown above every boat. It is sent to the server, which echoes it
+// in snapshots, so the tag above a remote boat is the name that player chose.
+const NAME_KEY = 'water-taxi:name';
+let myName = localStorage.getItem(NAME_KEY) ?? '';
+const myTag = makeNameTag();
+
+function makeNameTag(): THREE.Sprite {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true }));
+  sprite.scale.set(3.2, 0.8, 1);
+  sprite.renderOrder = 2;
+  sprite.visible = false;
+  scene.add(sprite);
+  return sprite;
+}
+
+function setNameTag(sprite: THREE.Sprite, name: string) {
+  if (sprite.userData.name === name) return;
+  sprite.userData.name = name;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.font = '600 34px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const w = Math.min(248, ctx.measureText(name).width + 24);
+  ctx.fillStyle = 'rgba(8, 20, 32, 0.6)';
+  roundRect(ctx, (256 - w) / 2, 12, w, 40, 8);
+  ctx.fill();
+  ctx.fillStyle = '#eef4f8';
+  ctx.fillText(name, 128, 33);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = sprite.material as THREE.SpriteMaterial;
+  material.map?.dispose();
+  material.map = texture;
+  material.needsUpdate = true;
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+const namePrompt = document.getElementById('name-prompt');
+const nameInput = document.getElementById('name-input') as HTMLInputElement | null;
+const nameGo = document.getElementById('name-go');
+
+function submitName() {
+  const value = (nameInput?.value ?? '').trim().slice(0, 16);
+  if (value) {
+    myName = value;
+    localStorage.setItem(NAME_KEY, value);
+    net.sendName(value);
+  }
+  promptOpen = false;
+  namePrompt?.classList.remove('visible');
+  canvas.focus();
+}
+
+if (nameInput && myName) nameInput.value = myName;
+nameGo?.addEventListener('click', submitName);
+nameInput?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') submitName();
+});
+if (!nameInput || !('ontouchstart' in window)) nameInput?.focus();
 
 // Input is only pushed when it changes; the server holds the last value between
 // packets, so a steady throttle is one message, not one per tick.
@@ -683,6 +783,7 @@ function frame() {
   recycleFar();
   syncPassengers();
   updateRemoteBoats(nowMs);
+  updateSelfTag();
   updateHud(prompt);
 
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(boatGroup.quaternion);

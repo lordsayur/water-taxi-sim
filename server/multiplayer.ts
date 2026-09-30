@@ -36,6 +36,10 @@ export function attachMultiplayer(http: HttpServer): Server {
       });
     });
 
+    socket.on('name', (name: string) => {
+      if (typeof name === 'string') world.setName(player.id, name);
+    });
+
     socket.on('disconnect', () => {
       world.removePlayer(player.id);
       inputs.delete(player.id);

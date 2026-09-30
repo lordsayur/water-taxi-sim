@@ -99,6 +99,23 @@ test('boatState carries velocity, so clients can emit wake and dock', () => {
   assert.ok(Math.abs(speed - b.speed) < 1e-6, 'speed matches the velocity magnitude');
 });
 
+test('players carry a display name in the snapshot', () => {
+  const world = new World();
+  const a = world.addPlayer();
+  const b = world.addPlayer();
+  // A default name exists before one is chosen, so a tag is never empty.
+  assert.ok(a.name.length > 0);
+  world.setName(a.id, '  Captain Zaid  ');
+  assert.equal(a.name, 'Captain Zaid', 'trimmed');
+  world.setName(a.id, '');
+  assert.equal(a.name, 'Captain Zaid', 'an empty set is ignored');
+  world.setName(a.id, 'x'.repeat(40));
+  assert.equal(a.name.length, 16, 'capped at 16 chars');
+  const snap = world.snapshot();
+  assert.equal(snap.players.find((p) => p.id === a.id)!.name, a.name);
+  assert.notEqual(a.name, b.name);
+});
+
 test('removing a player drops it from the next snapshot', () => {
   const world = new World();
   const a = world.addPlayer();

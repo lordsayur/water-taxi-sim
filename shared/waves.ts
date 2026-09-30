@@ -104,11 +104,14 @@ export interface Wake {
 }
 
 export const WAKE = {
-  count: 64,
+  // A long trail: sources are kept for count * interval seconds (12.8 s) and
+  // `decay` is the e-folding time of the wake amplitude, so a boat's trail
+  // stays visible for roughly five seconds behind it.
+  count: 128,
   interval: 0.1,
   wavelength: 2.2,
   width: 0.9,
-  decay: 2.5,
+  decay: 5,
   amplitude: 0.12,
   fullSpeed: 8,
 };

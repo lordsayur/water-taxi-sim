@@ -15,6 +15,8 @@ export const SNAPSHOT_HZ = 30;
 export interface ClientMessages {
   /** The client's latest control input, applied on every server tick until replaced. */
   input: BoatInput;
+  /** The player's chosen display name, shown above their boat. */
+  name: string;
 }
 
 /** Server -> client message names and payloads. */

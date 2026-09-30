@@ -90,6 +90,18 @@ test('wake emission is rate-limited and wraps', () => {
   assert.ok(wake.index >= 0 && wake.index < wake.count);
 });
 
+test('a wake still shows about five seconds behind the boat', () => {
+  const wake = createWake();
+  emitWake(wake, 0, 0, 8, 0);
+  // A point behind the source, sampled 5 s later, still ripples: the trail is
+  // long. With the old 2.5 s decay this amplitude would be ~0.37x smaller.
+  // Sample a quarter wavelength off the ring centre (the ring itself is a zero
+  // crossing) at 5 s, where the trail has drifted far from the source.
+  const behind = 0.7 + (8 / 3) * 5 + wake.wavelength / 4;
+  const s5 = wakeAt(wake, behind, 0, 5);
+  assert.ok(Math.abs(s5.h) > 1e-4, `still rippling at 5 s (${s5.h})`);
+});
+
 test('wake gradient matches finite differences', () => {
   const wake = createWake();
   emitWake(wake, 0, 0, 8, 0);
