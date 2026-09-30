@@ -63,6 +63,9 @@ dependencies on the host machine — add them to the devcontainer instead.
   ```
 - The dev server listens on `0.0.0.0:3000` and is forwarded to the host.
   Public exposure is via routeup inside the container (see the routeup skill).
+  Two game routes: `water-taxi` (production build on 3200, refreshed only by the
+  `pre-push` hook on a `main` push) and `water-taxi-dev` (live dev server on
+  3000). See README for the hook and commands.
 
 ## Conventions
 

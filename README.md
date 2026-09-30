@@ -36,8 +36,16 @@ view:
 
 | Surface | Port | Public URL |
 | --- | --- | --- |
-| Game (core) | 3000 | https://water-taxi.try.routeup.dev |
+| Production build | 3200 | https://water-taxi.try.routeup.dev |
+| Dev server (live source) | 3000 | https://water-taxi-dev.try.routeup.dev |
 | Storybook | 6100 | https://water-taxi-storybook.try.routeup.dev |
+
+The production route serves a **built** bundle and only refreshes on a push to
+`main`: `scripts/git-hooks/pre-push` (enabled via `git config core.hooksPath
+scripts/git-hooks`) runs `npm run build` when `main` advances, and the prod
+server serves `dist/` statically so the new build is live without a restart.
+The `-dev` route serves the Vite dev server from source, so it picks up edits
+immediately.
 
 To serve the Storybook too: `npm run build-storybook`, then serve
 `storybook-static/` (`python3 -m http.server 6100`) and
