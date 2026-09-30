@@ -1,4 +1,4 @@
-import type { Dock } from '../shared/docks';
+import type { Dock } from './docks';
 
 // Village layout: a grid of houses off each dock's Tambing, generated from the
 // dock contract (shared/docks.ts). Pure geometry -- names and coordinates only --

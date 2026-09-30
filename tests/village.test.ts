@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildVillages } from '../client/village';
+import { buildVillages } from '../shared/village';
 import { DOCKS } from '../shared/docks';
 
 const isHouse = (name: string) => name.startsWith('house_') || name === 'restaurant';

@@ -21,6 +21,9 @@ import { createGame, stepGame, transferProgress, type Customer, type GameEvent, 
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
 import { DECK_Y, placePrefab, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
 import { addVillages, layoutVillages } from './villageScene';
+import { connect } from './net';
+import type { WorldSnapshot } from '../shared/world';
+import { SNAPSHOT_HZ } from '../shared/net';
 
 const STEP = 1 / 120;
 
@@ -39,6 +42,9 @@ const {
 
 const boat = createBoat([0, 0, 0]);
 const boatGroup = new THREE.Group();
+// The loaded boat model is kept as a template so every remote player's boat can
+// be a clone of it. The local boat's copy is `boatGroup`'s child.
+let boatTemplate: THREE.Object3D | null = null;
 
 // Depth-only material for the hull's WaterMask: writes depth, no colour, so water
 // fragments behind the opening fail the depth test (plan 6.5 A).
@@ -80,6 +86,7 @@ new GLTFLoader().load(boatUrl, (gltf) => {
     }
   });
   boatGroup.add(model);
+  boatTemplate = model;
   if (!engine) console.warn('boat.glb has no Engine node; re-run scripts/split-engine.mjs to restore steering');
 });
 
@@ -431,13 +438,14 @@ function updateHud(prompt: string) {
     : game.waiting.length
       ? `Pick up at ${DOCKS[game.waiting[0].from].name}`
       : 'Cruise';
-  const key = `${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}`;
+  const net = ` · ${connected ? 'online' : 'offline'}${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}`;
+  const key = `${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${net}`;
   if (key === lastHud) return;
   lastHud = key;
   hud.score!.textContent = String(game.score);
   hud.delivered!.textContent = String(game.delivered);
   hud.time!.textContent = `${Math.floor(game.elapsed)}s`;
-  hud.objective!.textContent = objective;
+  hud.objective!.textContent = objective + net;
   hud.prompt!.textContent = prompt;
 }
 
@@ -460,6 +468,144 @@ const orbitControl = attachOrbit(canvas, { yaw: 0, pitch: 0.33, distance: 15 });
 const orbit = orbitControl.state;
 let camHeading = 0;
 
+// --- Multiplayer -----------------------------------------------------------
+// The server owns the world. This client sends only its input; every boat,
+// including this player's, is drawn from the snapshots the server broadcasts,
+// interpolated between the 30 Hz updates so motion reads smoothly. Passengers
+// and score stay local (players just share the water). If the server cannot be
+// reached the game falls back to the original single-player local simulation.
+interface SnapshotBoat {
+  x: number;
+  y: number;
+  z: number;
+  q: THREE.Quaternion;
+}
+
+interface RemoteBoat {
+  group: THREE.Group;
+  prev: SnapshotBoat;
+  next: SnapshotBoat;
+  at: number;
+}
+
+const SNAPSHOT_MS = 1000 / SNAPSHOT_HZ;
+const remoteBoats = new Map<number, RemoteBoat>();
+let myId = 0;
+let connected = false;
+let selfPrev: SnapshotBoat | null = null;
+let selfNext: SnapshotBoat | null = null;
+let selfAt = 0;
+
+function toSnapshot(b: { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number }): SnapshotBoat {
+  return { x: b.x, y: b.y, z: b.z, q: new THREE.Quaternion(b.qx, b.qy, b.qz, b.qw) };
+}
+
+function makeRemoteBoat(id: number): RemoteBoat {
+  const group = new THREE.Group();
+  if (boatTemplate) group.add(boatTemplate.clone(true));
+  scene.add(group);
+  const start: SnapshotBoat = { x: 0, y: 0, z: 0, q: new THREE.Quaternion() };
+  return { group, prev: start, next: start, at: 0 };
+}
+
+function onSnapshot(snap: WorldSnapshot) {
+  const nowMs = performance.now();
+  for (const p of snap.players) {
+    if (p.id === myId) {
+      selfPrev = selfNext ?? toSnapshot(p.boat);
+      selfNext = toSnapshot(p.boat);
+      selfAt = nowMs;
+      continue;
+    }
+    let remote = remoteBoats.get(p.id);
+    if (!remote) {
+      remote = makeRemoteBoat(p.id);
+      remoteBoats.set(p.id, remote);
+    }
+    remote.prev = remote.next;
+    remote.next = toSnapshot(p.boat);
+    remote.at = nowMs;
+  }
+  // Drop boats for players no longer in the snapshot.
+  const live = new Set(snap.players.map((p) => p.id));
+  for (const [id, remote] of remoteBoats) {
+    if (!live.has(id)) {
+      remote.group.removeFromParent();
+      remoteBoats.delete(id);
+    }
+  }
+}
+
+// Blend a boat between its two latest snapshots. The quaternion is slerped and
+// the position lerped, so a stuttering network still reads as smooth motion.
+function interp(out: { pos: [number, number, number]; q: [number, number, number, number] }, prev: SnapshotBoat, next: SnapshotBoat, alpha: number) {
+  out.pos[0] = prev.x + (next.x - prev.x) * alpha;
+  out.pos[1] = prev.y + (next.y - prev.y) * alpha;
+  out.pos[2] = prev.z + (next.z - prev.z) * alpha;
+  const q = tmpQuat.copy(prev.q).slerp(next.q, alpha);
+  out.q[0] = q.x;
+  out.q[1] = q.y;
+  out.q[2] = q.z;
+  out.q[3] = q.w;
+}
+
+const tmpQuat = new THREE.Quaternion();
+const pose = { pos: [0, 0, 0] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number] };
+
+function updateRemoteBoats(nowMs: number) {
+  for (const remote of remoteBoats.values()) {
+    const alpha = Math.min(1, (nowMs - remote.at) / SNAPSHOT_MS);
+    interp(pose, remote.prev, remote.next, alpha);
+    remote.group.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    remote.group.quaternion.set(pose.q[0], pose.q[1], pose.q[2], pose.q[3]);
+  }
+}
+
+// When online, this player's boat is wherever the server says it is, blended
+// between snapshots. Returns true when it took over from the local simulation.
+function applySelfSnapshot(nowMs: number): boolean {
+  if (!connected || !selfNext) return false;
+  const alpha = Math.min(1, (nowMs - selfAt) / SNAPSHOT_MS);
+  interp(pose, selfPrev ?? selfNext, selfNext, alpha);
+  boat.pos = [pose.pos[0], pose.pos[1], pose.pos[2]];
+  boat.q = [pose.q[0], pose.q[1], pose.q[2], pose.q[3]];
+  return true;
+}
+
+function setConnected(next: boolean) {
+  connected = next;
+  if (!next) {
+    // A disconnect drops all remote boats and returns this player's boat to
+    // local simulation until the server comes back.
+    for (const remote of remoteBoats.values()) remote.group.removeFromParent();
+    remoteBoats.clear();
+    selfPrev = selfNext = null;
+  }
+}
+
+const net = connect({
+  onWelcome: (id) => { myId = id; },
+  onSnapshot,
+  onLeft: (id) => {
+    const remote = remoteBoats.get(id);
+    if (remote) {
+      remote.group.removeFromParent();
+      remoteBoats.delete(id);
+    }
+  },
+  onStatus: setConnected,
+});
+
+// Input is only pushed when it changes; the server holds the last value between
+// packets, so a steady throttle is one message, not one per tick.
+let lastInput = '';
+function pumpInput(input: { throttle: number; steer: number }) {
+  const key = `${input.throttle.toFixed(2)}|${input.steer.toFixed(2)}`;
+  if (key === lastInput) return;
+  lastInput = key;
+  net.sendInput(input);
+}
+
 function resize() { resizeOcean(innerWidth, innerHeight); }
 addEventListener('resize', resize);
 resize();
@@ -473,6 +619,7 @@ const debrisWater = (x: number, z: number, time: number) => waterAt(x, z, time, 
 
 function frame() {
   const now = performance.now() / 1000;
+  const nowMs = performance.now();
   const dt = Math.min(now - last, 0.1);
   acc = Math.min(acc + dt, 0.5);
   last = now;
@@ -483,19 +630,36 @@ function frame() {
   // capped at BOAT.reverse, matching the keyboard's S key.
   const throttle = keyThrottle !== 0 ? keyThrottle : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
   const steer = keySteer !== 0 ? keySteer : touchInput.steer;
+  pumpInput({ throttle, steer });
 
-  while (acc >= STEP) {
-    stepBoat(boat, STEP, t, { throttle, steer }, boatWater);
-    collidePillars(boat, pillarColliders);
-    collideWalls(boat, stairWalls);
-    emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
-    for (const d of debris) {
-      stepBody(d.spec, d.body, STEP, t, debrisWater);
-      pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2);
+  if (connected) {
+    // Server-authoritative: the boat poses come from snapshots, so the hull is
+    // not simulated here. Everything else the game needs locally still ticks:
+    // debris drifts, the wake is emitted for the water shader, and the passenger
+    // game runs on the snapshot boat position so fares stay local and per-player.
+    applySelfSnapshot(nowMs);
+    while (acc >= STEP) {
+      emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
+      for (const d of debris) stepBody(d.spec, d.body, STEP, t, debrisWater);
+      applyEvents(stepGame(game, dockedAt(boat), DOCKS, t, STEP));
+      t += STEP;
+      acc -= STEP;
     }
-    applyEvents(stepGame(game, dockedAt(boat), DOCKS, t, STEP));
-    t += STEP;
-    acc -= STEP;
+  } else {
+    // Offline fallback: the original single-player local simulation.
+    while (acc >= STEP) {
+      stepBoat(boat, STEP, t, { throttle, steer }, boatWater);
+      collidePillars(boat, pillarColliders);
+      collideWalls(boat, stairWalls);
+      emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
+      for (const d of debris) {
+        stepBody(d.spec, d.body, STEP, t, debrisWater);
+        pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2);
+      }
+      applyEvents(stepGame(game, dockedAt(boat), DOCKS, t, STEP));
+      t += STEP;
+      acc -= STEP;
+    }
   }
 
   updateOcean(t, boat.pos[0], boat.pos[2]);
@@ -512,6 +676,7 @@ function frame() {
   }
   recycleFar();
   syncPassengers();
+  updateRemoteBoats(nowMs);
   updateHud(prompt);
 
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(boatGroup.quaternion);

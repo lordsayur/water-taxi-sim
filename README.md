@@ -1,8 +1,12 @@
 # water-taxi
 
-Browser-based online water taxi game. This repository is currently a scaffold:
-the devcontainer, toolchain, and a minimal three.js page exist so development
-can start. Gameplay is not implemented yet.
+Browser-based online water taxi game. Pick up customers at a *Tambing* and
+ferry them to another village; fares score by how quickly you deliver. The
+water and boat physics follow `water-physics-recreation-plan.md`, the gameplay
+loop follows `water-taxi-gameplay-plan.md`. **Multiplayer is online**: one
+authoritative server owns the shared world and broadcasts boat snapshots, so
+players share the water and see each other's boats (passengers and score stay
+per-player).
 
 ## Quick start
 
@@ -55,10 +59,16 @@ Token-less public URLs are under `try.routeup.dev` and are session-only.
 ## Repository layout
 
 ```
-shared/     shared types (the network contract)
-server/     Express host + Vite middleware (one port)
-client/     Vite app root (three.js entry: main.ts)
+shared/     pure sim + wire contract (world, physics, gameplay, prefabs, net)
+server/     Express host, Vite middleware, socket.io multiplayer (one port)
+client/     Vite app root (three.js entry: main.ts, remote boats in net.ts)
 ```
+
+Multiplayer is server-authoritative: `shared/world.ts` holds the `World` (every
+player's boat + passenger game) and `server/multiplayer.ts` steps it at 120 Hz
+and emits snapshots at 30 Hz. `client/net.ts` sends input and receives
+snapshots; the client renders its own and every other boat from those snapshots,
+interpolated, and falls back to local simulation when offline.
 
 See `AGENTS.md` for stack conventions and agent build rules (ponytail,
 Graphify).

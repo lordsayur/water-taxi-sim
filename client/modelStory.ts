@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import boatUrl from './assets/boat.glb?url';
 import { attachOrbit, buildOceanScene, orbitCamera, type OrbitState } from './ocean';
 import { COMPOSITES, PREFAB_SCALE, assemble, measure, placePrefab, type PrefabPlacement } from './prefabs';
-import { receiverFor } from './receivers';
+import { receiverFor } from '../shared/receivers';
 
 // One story per custom model, each rendering that model on the game's water so
 // its height relative to the waterline is visible. Every model is placed through

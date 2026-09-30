@@ -1,0 +1,34 @@
+import { io, type Socket } from 'socket.io-client';
+import type { ClientMessages, ServerMessages } from '../shared/net';
+import type { WorldSnapshot } from '../shared/world';
+import type { BoatInput } from '../shared/boat';
+
+// The client end of the multiplayer wire. It sends this player's input and
+// hands every snapshot, and join/leave, to a listener so the renderer can keep
+// its remote boats in sync. No game state is owned here.
+
+export interface NetHandlers {
+  onWelcome: (id: number) => void;
+  onSnapshot: (snap: WorldSnapshot) => void;
+  onLeft: (id: number) => void;
+  onStatus: (connected: boolean) => void;
+}
+
+export interface Net {
+  sendInput: (input: BoatInput) => void;
+  dispose: () => void;
+}
+
+export function connect(handlers: NetHandlers): Net {
+  const socket: Socket = io();
+  socket.on('connect', () => handlers.onStatus(true));
+  socket.on('disconnect', () => handlers.onStatus(false));
+  socket.on('welcome' satisfies keyof ServerMessages, (msg) => handlers.onWelcome(msg.id));
+  socket.on('snapshot' satisfies keyof ServerMessages, (snap) => handlers.onSnapshot(snap));
+  socket.on('left' satisfies keyof ServerMessages, (msg) => handlers.onLeft(msg.id));
+
+  return {
+    sendInput: (input: BoatInput) => socket.emit('input' satisfies keyof ClientMessages, input),
+    dispose: () => socket.disconnect(),
+  };
+}

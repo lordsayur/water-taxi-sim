@@ -1,0 +1,178 @@
+import { DOCKS, berthPoint, dockedAt, type Dock } from './docks';
+import { createGame, stepGame, transferProgress, type GameEvent, type GameState } from './game';
+import { collidePillars, collideWalls, createBoat, horizontalSpeed, stepBoat, type Body, type BoatInput } from './boat';
+import { DECK_Y, pillarColliders, stairWall, type Collider, type Wall } from './prefabs';
+import { buildVillages, type Village } from './village';
+import { BRIDGE_SPAN, modelFootprint, modelReceiver } from './villageLayout';
+import { createWake, emitWake, waterAt, type Wake } from './waves';
+
+// The shared water world: the boat simulation, the village collision geometry
+// and the passenger game loop, all pure and deterministic. The server runs the
+// authoritative copy; a client may run the same code locally for prediction. A
+// snapshot is a small serialisable view that a client renders other players
+// from, so nothing here imports a renderer.
+
+/** A boat snapshot: enough to draw another player's boat. */
+export interface BoatState {
+  x: number;
+  y: number;
+  z: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  qw: number;
+  /** Bow direction, radians in x/z, for a cheap hull heading. */
+  yaw: number;
+  /** Horizontal speed, for wake/engine cues. */
+  speed: number;
+}
+
+/** One player in a world snapshot. */
+export interface PlayerSnapshot {
+  id: number;
+  boat: BoatState;
+}
+
+/** A serialisable view of the world at an instant. */
+export interface WorldSnapshot {
+  t: number;
+  players: PlayerSnapshot[];
+}
+
+/** Everything a player owns: their boat, their boat wake, their passenger state. */
+export interface Player {
+  id: number;
+  boat: Body;
+  wake: Wake;
+  game: GameState;
+  events: GameEvent[];
+}
+
+/** The static collision of the village, built once and shared by every player. */
+export interface WorldGeometry {
+  villages: Village[];
+  pillars: Collider[];
+  walls: Wall[];
+}
+
+export interface WorldOptions {
+  seed?: number;
+  spawnRadius?: number;
+}
+
+/**
+ * Build the world's static geometry: the villages and their collider lists, all
+ * pure because shared/village.ts and shared/prefabs.ts are renderer-free.
+ */
+export function buildWorldGeometry(seed = 1): WorldGeometry {
+  const villages = buildVillages(DOCKS, {
+    seed,
+    span: BRIDGE_SPAN,
+    footprint: modelFootprint,
+    receiver: modelReceiver,
+  });
+  const pillars: Collider[] = [];
+  const walls: Wall[] = [];
+  for (const v of villages) {
+    const yaw = (v.dock.yaw * 180) / Math.PI;
+    pillars.push(...pillarColliders('tambing', v.dock.pos[0], v.dock.pos[2], yaw));
+    const wall = stairWall('tambing', v.dock.pos[0], v.dock.pos[2], yaw);
+    if (wall) walls.push(wall);
+    for (const b of v.buildings) pillars.push(...pillarColliders(b.name, b.x, b.z, b.yaw));
+    for (const s of v.segments) {
+      const dx = s.to[0] - s.from[0];
+      const dz = s.to[1] - s.from[1];
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1e-3) continue;
+      const byaw = (Math.atan2(dx, dz) * 180) / Math.PI;
+      const count = Math.max(1, Math.round(dist / BRIDGE_SPAN));
+      for (let i = 0; i < count; i++) {
+        const f = (i + 0.5) / count;
+        pillars.push(...pillarColliders('bridge', s.from[0] + dx * f, s.from[1] + dz * f, byaw));
+      }
+    }
+  }
+  return { villages, pillars, walls };
+}
+
+/** The world: every player's boat and game, stepped on the fixed timestep. */
+export class World {
+  readonly geometry: WorldGeometry;
+  readonly players = new Map<number, Player>();
+  t = 0;
+  private nextId = 1;
+  private readonly spawnRadius: number;
+
+  constructor(options: WorldOptions = {}) {
+    this.geometry = buildWorldGeometry(options.seed ?? 1);
+    this.spawnRadius = options.spawnRadius ?? 6;
+  }
+
+  addPlayer(): Player {
+    const id = this.nextId++;
+    // Spawn players on a spread-out ring so they do not start on top of each
+    // other; the first sits at the origin, the rest fan out around the docks.
+    const angle = (id - 1) * 2.399963; // golden angle, even spread
+    const r = id === 1 ? 0 : this.spawnRadius + (id % 3) * 4;
+    const pos: [number, number, number] = [Math.cos(angle) * r, 0, Math.sin(angle) * r];
+    const player: Player = {
+      id,
+      boat: createBoat(pos),
+      wake: createWake(),
+      game: createGame(DOCKS, 0),
+      events: [],
+    };
+    this.players.set(id, player);
+    return player;
+  }
+
+  removePlayer(id: number): void {
+    this.players.delete(id);
+  }
+
+  /** Advance the whole world by one fixed step and return everyone's events. */
+  step(dt: number, inputs: Map<number, BoatInput>): Map<number, GameEvent[]> {
+    const events = new Map<number, GameEvent[]>();
+    for (const p of this.players.values()) {
+      const input = inputs.get(p.id) ?? { throttle: 0, steer: 0 };
+      const water = (x: number, z: number, time: number) => waterAt(x, z, time, p.wake, 1);
+      stepBoat(p.boat, dt, this.t, input, water);
+      collidePillars(p.boat, this.geometry.pillars);
+      collideWalls(p.boat, this.geometry.walls);
+      emitWake(p.wake, p.boat.pos[0], p.boat.pos[2], horizontalSpeed(p.boat), this.t);
+      p.events = stepGame(p.game, dockedAt(p.boat, DOCKS), DOCKS, this.t, dt);
+      events.set(p.id, p.events);
+    }
+    this.t += dt;
+    return events;
+  }
+
+  snapshot(): WorldSnapshot {
+    return {
+      t: this.t,
+      players: [...this.players.values()].map((p) => ({ id: p.id, boat: boatState(p.boat) })),
+    };
+  }
+}
+
+/** A boat's snapshot view. */
+export function boatState(body: Body): BoatState {
+  const [qx, qy, qz, qw] = body.q;
+  // Yaw about +y from the quaternion, so a client can orient a hull cheaply.
+  const yaw = Math.atan2(2 * (qw * qy + qx * qz), 1 - 2 * (qy * qy + qx * qx));
+  return {
+    x: body.pos[0],
+    y: body.pos[1],
+    z: body.pos[2],
+    qx,
+    qy,
+    qz,
+    qw,
+    yaw,
+    speed: horizontalSpeed(body),
+  };
+}
+
+/** A player's transfer animation progress for a customer, for the client. */
+export { transferProgress, berthPoint, dockedAt, DECK_Y, DOCKS };
+export type { Dock, GameEvent, GameState, Body, BoatInput };

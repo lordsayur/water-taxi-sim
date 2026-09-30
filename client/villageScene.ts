@@ -1,27 +1,13 @@
 import * as THREE from 'three';
-import { COMPOSITES, DECK_Y, PREFAB_SCALE, assemble, measure, pillarColliders, placePrefab, stairFor, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
-import { receiverFor } from './receivers';
-import { buildVillages, type Village } from './village';
+import { COMPOSITES, DECK_Y, assemble, placePrefab, pillarColliders, stairFor, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
+import { buildVillages, type Village } from '../shared/village';
+import { BRIDGE_SPAN, modelFootprint, modelReceiver } from '../shared/villageLayout';
 import { DOCKS } from '../shared/docks';
 
-// Instantiate the village layout (client/village.ts) into a three.js scene, the
+// Instantiate the village layout (shared/village.ts) into a three.js scene, the
 // one place both the game and the Storybook village story build from, so they
 // can never disagree about placement. Every prefab is levelled to DECK_Y by
 // placePrefab and every bridge runs along its segment.
-
-export const BRIDGE_SPAN = (measure('bridge').max[2] - measure('bridge').min[2]) * PREFAB_SCALE;
-
-/** World-metre footprint (x, z) of a model, for the layout's packing. */
-export function modelFootprint(name: string): [number, number] {
-  const m = measure(name);
-  return [(m.max[0] - m.min[0]) * PREFAB_SCALE, (m.max[2] - m.min[2]) * PREFAB_SCALE];
-}
-
-/** A model's bridge receiver in world metres (client/receivers.ts). */
-export function modelReceiver(name: string): [number, number] {
-  const r = receiverFor(name);
-  return [(r?.x ?? 0) * PREFAB_SCALE, (r?.z ?? 0) * PREFAB_SCALE];
-}
 
 /** The village layout for the game's docks, packed and bridged by measurement. */
 export function layoutVillages(seed = 1): Village[] {
@@ -36,13 +22,10 @@ export function layoutVillages(seed = 1): Village[] {
 /** Every model name a village needs, composites expanded to their parts. */
 export function villageModelNames(villages: Village[]): Set<string> {
   const names = new Set<string>(['tambing']);
-  for (const p of BRIDGE_PARTS) names.add(p);
+  for (const p of COMPOSITES.bridge) names.add(p.name);
   for (const v of villages) for (const b of v.buildings) names.add(b.name);
   return names;
 }
-
-// The bridge composite's parts, so a caller can load them flat.
-const BRIDGE_PARTS = COMPOSITES.bridge.map((p) => p.name);
 
 /** Add one village's Tambing, buildings and bridges to `scene`, appending the
  * world-space pillar colliders and stair walls of everything placed. */

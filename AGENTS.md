@@ -9,7 +9,10 @@ physics**, built from `water-physics-recreation-plan.md`.
 Phases 1–7 of the plan are implemented: Gerstner waves, point-sampled
 buoyancy, the outboard boat with thrust, a Kelvin-style wake felt by the
 physics and drawn on the GPU, floating debris, and an orbit chase camera.
-Gameplay (customers, docking, scoring) is **not** built yet.
+Gameplay is built too: customers wait at the Tambing stairs, load and unload
+by docking, and score by fare. **Online multiplayer** is implemented: the
+server owns the world and broadcasts boat snapshots; players share the water
+and see each other's boats (passengers and score stay per-player).
 
 ## Plan
 
@@ -24,10 +27,14 @@ comments.
 - Node 22 + TypeScript (strict, ESM only)
 - Express 5 — one process, one port, static host in production and Vite
   middleware in development
+- socket.io — the multiplayer server broadcasts world snapshots over the same
+  HTTP server and port
 - Vite 6 client — source root `client/`, builds to `dist/`
 - three.js for rendering
-- Physics modules in `shared/` are **pure code with no renderer imports**;
-  they run under `node --test`.
+- Physics and world modules in `shared/` are **pure code with no renderer
+  imports**; they run under `node --test`. The `World` (sim + snapshots) lives
+  in `shared/world.ts` so the server runs it authoritatively and the client can
+  run the same code offline.
 
 ## Commands
 
@@ -61,8 +68,11 @@ dependencies on the host machine — add them to the devcontainer instead.
 
 - ESM only (`"type": "module"`); no CommonJS.
 - `strict` TypeScript. `npm run typecheck` must stay clean.
-- `shared/types.ts` is the network contract. Define it before the files that
-  consume it and keep both sides in sync with it.
+- `shared/net.ts` is the network contract (socket.io message names/payloads).
+  Define it before the files that consume it and keep both sides in sync.
+- Multiplayer rule: the server is authoritative and owns `shared/world.ts`;
+  the client sends only input and renders snapshots. Never let the client be
+  the authority for another player's boat.
 - Default branch is `main`.
 
 ## Ponytail — build rules

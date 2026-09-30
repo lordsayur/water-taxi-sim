@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import express from 'express';
+import { attachMultiplayer } from './multiplayer';
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
@@ -8,6 +9,8 @@ const rootDir = resolve(import.meta.dirname, '..');
 
 const app = express();
 const httpServer = createServer(app);
+
+attachMultiplayer(httpServer);
 
 if (isProd) {
   app.use(express.static(resolve(rootDir, 'dist')));
