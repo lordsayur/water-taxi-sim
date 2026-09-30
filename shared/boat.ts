@@ -256,59 +256,135 @@ export interface Pillar {
   r: number;
 }
 
+/** A static wall in plan view: a segment the boat's hull stays off by its
+ * radius plus the wall's own half-thickness `r`. */
+export interface Wall {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  /** Half-thickness of the wall, metres (e.g. a stair's half-width). */
+  r: number;
+}
+
+/** The hull capsule's world endpoints, from the boat's current pose. */
+function hullEnds(boat: Body): { ax: number; az: number; bx: number; bz: number; abx: number; abz: number; len2: number } {
+  // The hull is a capsule in the boat's own frame, so its endpoints must be
+  // rotated by the hull's heading.
+  const ra = rotate(boat.q, HULL_A);
+  const rb = rotate(boat.q, HULL_B);
+  const ax = boat.pos[0] + ra[0];
+  const az = boat.pos[2] + ra[2];
+  const bx = boat.pos[0] + rb[0];
+  const bz = boat.pos[2] + rb[2];
+  const abx = bx - ax;
+  const abz = bz - az;
+  return { ax, az, bx, bz, abx, abz, len2: abx * abx + abz * abz || 1 };
+}
+
+/**
+ * Push the boat's hull capsule out of a static circle and reflect its velocity,
+ * once. `min` is the sum of the hull radius and the obstacle's. Returns true on
+ * a hit. Shared by pillar and wall collision so the push behaves identically.
+ */
+function pushHull(boat: Body, hx: number, hz: number, px: number, pz: number, min: number): boolean {
+  const { abx, abz } = hullEnds(boat);
+  let nx = hx - px;
+  let nz = hz - pz;
+  let d = Math.hypot(nx, nz);
+  if (d >= min) return false;
+  if (d < 1e-6) {
+    nx = 1;
+    nz = 0;
+    d = 0;
+  } else {
+    nx /= d;
+    nz /= d;
+  }
+  // Move the hull so its closest point sits on the obstacle surface.
+  boat.pos[0] += nx * (min - d);
+  boat.pos[2] += nz * (min - d);
+
+  // Kill the inward velocity component and bounce a little.
+  const vn = boat.vel[0] * nx + boat.vel[2] * nz;
+  if (vn < 0) {
+    boat.vel[0] -= nx * 1.3 * vn;
+    boat.vel[2] -= nz * 1.3 * vn;
+    // A glancing hit also spins the hull a touch.
+    boat.omega[1] += (abx * nz - abz * nx) * vn * 0.02;
+  }
+  return true;
+}
+
 /**
  * Push the boat out of any static pillar it overlaps and reflect its velocity
  * off the pillar, once per hit. The boat is a capsule (HULL_A..HULL_B at
- * HULL_RADIUS) so it can nose between stilts and still bump one; the push is
- * resolved against the closest point on that capsule. Returns the number of
- * pillars touched, so a caller can react (sound, splash) without re-testing.
+ * HULL_RADIUS) so it can nose between stilts and still bump one. Returns the
+ * number of pillars touched, so a caller can react (sound, splash) without
+ * re-testing.
  */
 export function collidePillars(boat: Body, pillars: Pillar[]): number {
   let hits = 0;
-
   for (const p of pillars) {
-    // The hull is a capsule in the boat's own frame, so its endpoints must be
-    // rotated by the hull's heading, and recomputed each pillar since a hit
-    // moves the boat under us.
-    const ra = rotate(boat.q, HULL_A);
-    const rb = rotate(boat.q, HULL_B);
-    const a: V3 = [boat.pos[0] + ra[0], 0, boat.pos[2] + ra[2]];
-    const b: V3 = [boat.pos[0] + rb[0], 0, boat.pos[2] + rb[2]];
-    const ab: V3 = [b[0] - a[0], 0, b[2] - a[2]];
-    const len2 = ab[0] * ab[0] + ab[2] * ab[2] || 1;
-
-    const ac: V3 = [p.x - a[0], 0, p.z - a[2]];
-    let u = (ac[0] * ab[0] + ac[2] * ab[2]) / len2;
+    // Recompute the hull each pillar since a hit moves the boat under us.
+    const { ax, az, abx, abz, len2 } = hullEnds(boat);
+    const acx = p.x - ax;
+    const acz = p.z - az;
+    let u = (acx * abx + acz * abz) / len2;
     u = Math.max(0, Math.min(1, u));
-    const cxp = a[0] + ab[0] * u;
-    const czp = a[2] + ab[2] * u;
+    const hx = ax + abx * u;
+    const hz = az + abz * u;
+    if (pushHull(boat, hx, hz, p.x, p.z, HULL_RADIUS + p.r)) hits++;
+  }
+  return hits;
+}
 
-    let nx = cxp - p.x;
-    let nz = czp - p.z;
-    let d = Math.hypot(nx, nz);
-    const min = HULL_RADIUS + p.r;
-    if (d >= min) continue;
-    hits++;
-    if (d < 1e-6) {
-      nx = 1;
-      nz = 0;
-      d = 0;
-    } else {
-      nx /= d;
-      nz /= d;
-    }
-    // Move the hull line so its closest point sits on the pillar surface.
-    boat.pos[0] += nx * (min - d);
-    boat.pos[2] += nz * (min - d);
+/** Closest points between segments (ax,az)-(bx,bz) and (cx,cz)-(dx,dz). */
+function closestBetweenSegments(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  dx: number,
+  dz: number,
+): { hx: number; hz: number; wx: number; wz: number } {
+  const ux = bx - ax;
+  const uz = bz - az;
+  const vx = dx - cx;
+  const vz = dz - cz;
+  const wx0 = ax - cx;
+  const wz0 = az - cz;
+  const a = ux * ux + uz * uz || 1;
+  const b = ux * vx + uz * vz;
+  const c = vx * vx + vz * vz || 1;
+  const d = ux * wx0 + uz * wz0;
+  const e = vx * wx0 + vz * wz0;
+  const denom = a * c - b * b;
+  let s = denom !== 0 ? Math.max(0, Math.min(1, (b * e - c * d) / denom)) : 0;
+  let t = (b * s + e) / c;
+  if (t < 0) {
+    t = 0;
+    s = Math.max(0, Math.min(1, -d / a));
+  } else if (t > 1) {
+    t = 1;
+    s = Math.max(0, Math.min(1, (b - d) / a));
+  }
+  return { hx: ax + ux * s, hz: az + uz * s, wx: cx + vx * t, wz: cz + vz * t };
+}
 
-    // Kill the inward velocity component and bounce a little.
-    const vn = boat.vel[0] * nx + boat.vel[2] * nz;
-    if (vn < 0) {
-      boat.vel[0] -= nx * 1.3 * vn;
-      boat.vel[2] -= nz * 1.3 * vn;
-      // A glancing hit also spins the hull a touch.
-      boat.omega[1] += (ab[0] * nz - ab[2] * nx) * vn * 0.02;
-    }
+/**
+ * Push the boat off any static wall (a stair's inclined rectangle in plan) it
+ * overlaps, reflecting velocity once per wall. Returns the number of walls hit.
+ */
+export function collideWalls(boat: Body, walls: Wall[]): number {
+  let hits = 0;
+  for (const w of walls) {
+    // Recompute the hull each wall since a hit moves the boat under us.
+    const { ax, az, bx, bz } = hullEnds(boat);
+    const { hx, hz, wx, wz } = closestBetweenSegments(ax, az, bx, bz, w.x1, w.z1, w.x2, w.z2);
+    if (pushHull(boat, hx, hz, wx, wz, HULL_RADIUS + w.r)) hits++;
   }
   return hits;
 }

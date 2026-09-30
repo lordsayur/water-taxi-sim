@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { COMPOSITES, DECK_Y, MANIFEST, PREFAB_SCALE, assemble, measure, pillarColliders, placePrefab, scaleFor } from '../client/prefabs';
+import { COMPOSITES, DECK_Y, MANIFEST, PREFAB_SCALE, assemble, measure, pillarColliders, placePrefab, scaleFor, stairFor, stairWall } from '../client/prefabs';
+import { STAIR_FOOT, STAIR_SIDE } from '../shared/docks';
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -97,4 +98,43 @@ test('pillarColliders turns and scales the measured stilts with the instance', (
   near(turned[0].z, -base[0].x, 1e-6);
   // Radii scale with the model.
   near(turned[0].r, base[0].r);
+});
+
+test('the Tambing measures one stair run with a waterline low end', () => {
+  const st = MANIFEST.tambing.stair;
+  assert.ok(st, 'tambing has a measured stair');
+  // The run climbs from the model foot up to the deck.
+  assert.ok(st.loY < st.hiY);
+  assert.ok(st.width > 0.5 && st.width < 4, `stair width ${st.width} is boat-sized`);
+});
+
+test('the stair low end sits at the dock berth distance', () => {
+  // The boat ties up broadside at the stair's waterline foot: berthPoint must
+  // land STAIR_SIDE out on local +x and STAIR_FOOT out on local +z.
+  const s = stairFor('tambing', 0, 0, 0, DECK_Y)!;
+  near(Math.abs(s.lo[1]), STAIR_FOOT, 0.75);
+  near(STAIR_SIDE, 2.6);
+});
+
+test('stairWall turns with the instance and carries the stair half-width', () => {
+  const wall = stairWall('tambing', 0, 0, 0)!;
+  assert.ok(wall, 'tambing has a stair wall');
+  near(wall.r, (MANIFEST.tambing.stair!.width / 2) * PREFAB_SCALE);
+  // A yaw of 90 puts the run along -x.
+  const turned = stairWall('tambing', 0, 0, 90)!;
+  near(turned.x1, wall.z1, 1e-6);
+});
+
+test('every stilted composite model without a stair reports none', () => {
+  assert.equal(stairWall('house_a', 0, 0, 0), null);
+  assert.equal(stairFor('house_a', 0, 0, 0, DECK_Y), null);
+});
+
+test('stairFor returns world ends at the waterline and near the deck', () => {
+  const s = stairFor('tambing', 5, 7, 0, DECK_Y)!;
+  assert.ok(s);
+  // The low end is the waterline crossing; the high end is the top tread, at
+  // the deck or a step below it.
+  near(s.loY, 0);
+  assert.ok(s.hiY > 0 && s.hiY <= DECK_Y + 1e-6, `hiY=${s.hiY}`);
 });

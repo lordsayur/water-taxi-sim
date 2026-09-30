@@ -5,20 +5,34 @@ export interface Dock {
   pos: V3;
   yaw: number;
   size: [number, number, number];
-  berthOffset: number;
+  /**
+   * The berth's local offset from the dock centre, [x, z] metres. The boat ties
+   * up here, which is the waterline foot of the Tambing's stair (its stairs are
+   * on the dock's local +z side).
+   */
+  berth: [number, number];
 }
 
 export const DOCK_RADIUS = 4.5;
 export const DOCK_MAX_SPEED = 1.5;
 
+// The Tambing stair's waterline foot, in the dock's local frame. The stair run
+// climbs from model z ≈ 8.0 (below water once levelled) to the deck, crossing
+// y=0 at model z ≈ 4.8, times PREFAB_SCALE (0.85) = ~4.09 m out on local +z.
+// A boat is 8 m long, far longer than the exposed run, so it ties up broadside:
+// the berth is offset out to local +x by STAIR_SIDE, clear of the stair's
+// collision wall. tests/prefabs.test.ts asserts both against the measured stair.
+export const STAIR_FOOT = 4.09;
+export const STAIR_SIDE = 2.6;
+
 export const DOCKS: Dock[] = [
-  { name: 'Ferry Terminal', pos: [0, 0, -45], yaw: 0, size: [4, 0.5, 14], berthOffset: 2.5 },
-  { name: 'Market Pier', pos: [62, 0, 18], yaw: -Math.PI / 2, size: [4, 0.5, 14], berthOffset: 2.5 },
-  { name: 'Marina', pos: [-70, 0, 34], yaw: Math.PI / 2, size: [4, 0.5, 14], berthOffset: 2.5 },
+  { name: 'Ferry Terminal', pos: [0, 0, -45], yaw: 0, size: [4, 0.5, 14], berth: [STAIR_SIDE, STAIR_FOOT] },
+  { name: 'Market Pier', pos: [62, 0, 18], yaw: -Math.PI / 2, size: [4, 0.5, 14], berth: [STAIR_SIDE, STAIR_FOOT] },
+  { name: 'Marina', pos: [-70, 0, 34], yaw: Math.PI / 2, size: [4, 0.5, 14], berth: [STAIR_SIDE, STAIR_FOOT] },
 ];
 
 export function berthPoint(dock: Dock): V3 {
-  const r = rotate([0, Math.sin(dock.yaw / 2), 0, Math.cos(dock.yaw / 2)], [dock.berthOffset, 0, 0]);
+  const r = rotate([0, Math.sin(dock.yaw / 2), 0, Math.cos(dock.yaw / 2)], [dock.berth[0], 0, dock.berth[1]]);
   return [dock.pos[0] + r[0], dock.pos[1] + r[1], dock.pos[2] + r[2]];
 }
 

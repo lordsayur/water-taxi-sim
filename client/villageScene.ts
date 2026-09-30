@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMPOSITES, DECK_Y, PREFAB_SCALE, assemble, measure, pillarColliders, placePrefab, type Collider } from './prefabs';
+import { COMPOSITES, DECK_Y, PREFAB_SCALE, assemble, measure, pillarColliders, placePrefab, stairFor, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
 import { receiverFor } from './receivers';
 import { buildVillages, type Village } from './village';
 import { DOCKS } from '../shared/docks';
@@ -45,18 +45,23 @@ export function villageModelNames(villages: Village[]): Set<string> {
 const BRIDGE_PARTS = COMPOSITES.bridge.map((p) => p.name);
 
 /** Add one village's Tambing, buildings and bridges to `scene`, appending the
- * world-space pillar colliders of everything placed to `colliders`. */
+ * world-space pillar colliders and stair walls of everything placed. */
 function addVillage(
   scene: THREE.Scene,
   sources: Map<string, THREE.Object3D>,
   v: Village,
   colliders: Collider[],
+  walls: Wall[],
 ): void {
   const yawDeg = THREE.MathUtils.radToDeg(v.dock.yaw);
   const dock = assemble('tambing', sources);
   if (dock) {
     scene.add(placePrefab(dock, 'tambing', v.dock.pos[0], v.dock.pos[2], yawDeg, { deckHeight: DECK_Y }).object);
     colliders.push(...pillarColliders('tambing', v.dock.pos[0], v.dock.pos[2], yawDeg));
+    // The Tambing's stair is the loading/unloading area: one inclined-rectangle
+    // wall the boat noses up to.
+    const wall = stairWall('tambing', v.dock.pos[0], v.dock.pos[2], yawDeg);
+    if (wall) walls.push(wall);
   }
   for (const b of v.buildings) {
     const src = assemble(b.name, sources);
@@ -85,13 +90,26 @@ function addVillage(
   }
 }
 
-/** Add every village to `scene`, returning the pillar colliders for physics. */
+/** One village's static collision and its Tambing stair loading area. */
+export interface VillageResult {
+  colliders: Collider[];
+  walls: Wall[];
+  /** The Tambing stair's low (waterline) and high (deck) world points per dock. */
+  stairs: (WorldStair | null)[];
+}
+
+/** Add every village to `scene`, returning the collision and stair geometry. */
 export function addVillages(
   scene: THREE.Scene,
   sources: Map<string, THREE.Object3D>,
   villages: Village[],
-): Collider[] {
+): VillageResult {
   const colliders: Collider[] = [];
-  for (const v of villages) addVillage(scene, sources, v, colliders);
-  return colliders;
+  const walls: Wall[] = [];
+  const stairs: (WorldStair | null)[] = [];
+  for (const v of villages) {
+    addVillage(scene, sources, v, colliders, walls);
+    stairs.push(stairFor('tambing', v.dock.pos[0], v.dock.pos[2], THREE.MathUtils.radToDeg(v.dock.yaw), DECK_Y));
+  }
+  return { colliders, walls, stairs };
 }

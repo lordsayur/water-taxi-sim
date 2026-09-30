@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { collidePillars, createBoat, horizontalSpeed } from '../shared/boat';
+import { collidePillars, collideWalls, createBoat, horizontalSpeed } from '../shared/boat';
 
 test('a boat driving straight at a pillar is stopped and pushed clear', () => {
   const boat = createBoat([0, 0, 0]);
@@ -53,4 +53,23 @@ test('no pillars, no work', () => {
   const before = horizontalSpeed(boat);
   assert.equal(collidePillars(boat, []), 0);
   assert.equal(horizontalSpeed(boat), before);
+});
+
+test('a boat driving into a stair wall is stopped and pushed clear', () => {
+  const boat = createBoat([0, 0, 0]);
+  boat.vel = [0, 0, 4];
+  // A wall across the bow (the stair's inclined rectangle) with 0.65 m half
+  // thickness. The hull must stop a hull radius + half-thickness short of it.
+  const wall = { x1: -2, z1: 4.5, x2: 2, z2: 4.5, r: 0.65 };
+  const hits = collideWalls(boat, [wall]);
+  assert.equal(hits, 1);
+  assert.ok(boat.pos[2] < 4.5, `stopped short of the wall (z=${boat.pos[2].toFixed(2)})`);
+  assert.ok(boat.vel[2] <= 0, 'velocity reflected, not tunnelled');
+});
+
+test('a wall held well off the hull leaves the boat alone', () => {
+  const boat = createBoat([0, 0, 0]);
+  boat.vel = [0, 0, 4];
+  assert.equal(collideWalls(boat, [{ x1: -2, z1: 12, x2: 2, z2: 12, r: 0.65 }]), 0);
+  assert.equal(boat.pos[2], 0);
 });

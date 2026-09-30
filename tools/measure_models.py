@@ -1,16 +1,19 @@
 """Measure each exported GLB in glTF space (what three.js loads).
 
 Writes client/models.manifest.json: for each model, its lowest point (`foot`),
-highest point (`top`), the height of its walkable floor (`deck`) and the ground
-footprint of every stilt/pillar (`pillars`), all in model units on the glTF +Y
-axis. The game levels buildings with `deck` and collides the boat with
-`pillars`, so a boat slips between stilts but bumps a pillar.
+highest point (`top`), the height of its walkable floor (`deck`), the ground
+footprint of every stilt/pillar (`pillars`) and the straight run of its stair
+(`stair`), all in model units on the glTF +Y axis. The game levels buildings
+with `deck`, collides the boat with `pillars` (so it slips between stilts but
+bumps a pillar), and docks the boat at a model's `stair`, whose run is where
+passengers step on and off.
 
 Run: python3 tools/measure_models.py
 """
 
 import collections
 import json
+import math
 import os
 import struct
 
@@ -148,6 +151,7 @@ def measure(path):
         "min": [round(min(xs), 3), round(foot, 3), round(min(zs), 3)],
         "max": [round(max(xs), 3), round(top, 3), round(max(zs), 3)],
         "pillars": pillars(tris, foot, deck if deck is not None else top),
+        "stair": stair(tris, deck if deck is not None else top),
     }
 
 
@@ -200,6 +204,49 @@ def pillars(tris, foot, deck):
         if any(abs(p[0] - cx) < 1.2 and abs(p[2] - cz) < 1.2 for p in tops):
             out.append({"x": round(cx, 2), "z": round(cz, 2), "r": round(min(radius + 0.25, 0.6), 2)})
     return out
+
+
+def stair(tris, deck):
+    """A building's external stair as one simple inclined rectangle: its plan
+    footprint and the model height at each end, or None when it has no run.
+
+    The boat ties up at the low (waterline) end, where passengers load and
+    unload, so the game needs only the run's two ends and its width. The
+    rectangle is not fitted precisely to the steps -- it is the run's bounding
+    incline, which is enough for a collider and a walk path.
+    """
+    foot = min(p[1] for t in tris for p in t)
+    low_y, high_y = foot + 1.0, deck - 0.5
+    treads = []
+    for a, b, c in tris:
+        n = cross(sub(b, a), sub(c, a))
+        if length(n) == 0 or n[1] / length(n) < 0.85:
+            continue
+        cy = (a[1] + b[1] + c[1]) / 3
+        if low_y < cy < high_y:
+            treads.append(((a[0] + b[0] + c[0]) / 3, cy, (a[2] + b[2] + c[2]) / 3))
+    if len(treads) < 4:
+        return None
+    xs = [t[0] for t in treads]
+    zs = [t[2] for t in treads]
+    along_z = (max(zs) - min(zs)) >= (max(xs) - min(xs))
+    axis = 2 if along_z else 0
+    treads.sort(key=lambda t: t[axis])
+    low, high = treads[:2], treads[-2:]
+    # Orient the run by height: the first treads are the deck end when they climb.
+    if sum(t[1] for t in low) > sum(t[1] for t in high):
+        low, high = high, low
+    lx, ly, lz = (sum(t[0] for t in low) / 2, sum(t[1] for t in low) / 2, sum(t[2] for t in low) / 2)
+    hx, hy, hz = (sum(t[0] for t in high) / 2, sum(t[1] for t in high) / 2, sum(t[2] for t in high) / 2)
+    width = (max(xs) - min(xs)) if along_z else (max(zs) - min(zs))
+    return {
+        "yaw": round(math.degrees(math.atan2(hx - lx, hz - lz)), 1),
+        "lo": [round(lx, 2), round(lz, 2)],
+        "hi": [round(hx, 2), round(hz, 2)],
+        "loY": round(ly, 2),
+        "hiY": round(hy, 2),
+        "width": round(width, 2),
+    }
 
 
 def main():

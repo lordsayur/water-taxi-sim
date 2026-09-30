@@ -6,6 +6,7 @@ import {
   BOAT,
   createBoat,
   collidePillars,
+  collideWalls,
   floaterSpec,
   horizontalSpeed,
   pushAside,
@@ -16,9 +17,9 @@ import {
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
-import { createGame, stepGame, type Customer, type GameEvent, type GameState } from '../shared/game';
+import { createGame, stepGame, transferProgress, type Customer, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
-import { DECK_Y, placePrefab, type Collider } from './prefabs';
+import { DECK_Y, placePrefab, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
 import { addVillages, layoutVillages } from './villageScene';
 
 const STEP = 1 / 120;
@@ -142,12 +143,19 @@ function character(name: string, x: number, z: number, yawRad: number, deckHeigh
 // Buildings, bridges and the Tambing come from the village layout
 // (client/village.ts), instantiated by client/villageScene.ts -- the same code
 // the Storybook village story uses, so the two can never disagree. Its pillar
-// colliders are what the boat bumps; the boat slips between them.
+// colliders are what the boat bumps; the boat slips between them. Each
+// Tambing's stair is the loading/unloading area: its inclined rectangle is a
+// wall the boat noses up to, and its low end is the tie-up point.
 const villages = layoutVillages();
 const pillarColliders: Collider[] = [];
+const stairWalls: Wall[] = [];
+const stairs: (WorldStair | null)[] = [];
 
 function buildVillages(): void {
-  pillarColliders.push(...addVillages(scene, models, villages));
+  const built = addVillages(scene, models, villages);
+  pillarColliders.push(...built.colliders);
+  stairWalls.push(...built.walls);
+  stairs.push(...built.stairs);
 }
 
 interface Debris {
@@ -201,22 +209,62 @@ scene.add(marker);
 
 const UP = new THREE.Vector3(0, 1, 0);
 const waitingLocal = new THREE.Vector3();
-// Reposition a waiting character on its dock platform's deck. Its y (feet on
-// DECK_Y) was set by the prefab layer when it was created; only x/z/yaw move.
-function placeWaiting(obj: THREE.Object3D, customer: Customer) {
-  const dock = DOCKS[customer.from];
-  waitingLocal.set(((customer.id % 5) - 2) * 1.2, 0, 0).applyAxisAngle(UP, dock.yaw);
-  obj.position.x = dock.pos[0] + waitingLocal.x;
-  obj.position.z = dock.pos[2] + waitingLocal.z;
-  obj.rotation.y = dock.yaw;
+// Where a customer walks to/from: the Tambing stair's two ends. The low end is
+// the boat tie-up at the waterline, the high end is the deck. Load and unload
+// both walk this same run, in opposite directions.
+function stairEnds(customer: Customer): { lo: THREE.Vector3; hi: THREE.Vector3 } {
+  const s = stairs[customer.phase === 'unloading' ? customer.to : customer.from];
+  const dock = DOCKS[customer.phase === 'unloading' ? customer.to : customer.from];
+  if (!s) {
+    const lo = new THREE.Vector3(dock.pos[0], 0.6, dock.pos[2]);
+    return { lo, hi: lo.clone() };
+  }
+  return {
+    lo: new THREE.Vector3(s.lo[0], 0.6, s.lo[1]),
+    hi: new THREE.Vector3(s.hi[0], s.hiY, s.hi[1]),
+  };
 }
 
-// Create a waiting passenger through the prefab layer, feet on the dock deck.
+const seatWorld = new THREE.Vector3();
+const seatQuat = new THREE.Quaternion();
+// The world position of a boat seat, so a walking passenger meets the deck.
+function seatPosition(seat: number, out: THREE.Vector3): THREE.Vector3 {
+  const [sx, sy, sz] = SEATED[Math.min(seat, SEATED.length - 1)];
+  seatQuat.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
+  return out.set(sx, sy, sz).applyQuaternion(seatQuat).add(new THREE.Vector3(boat.pos[0], boat.pos[1], boat.pos[2]));
+}
+
+// Reposition a waiting character on the Tambing stair's deck, beside the run.
+function placeWaiting(obj: THREE.Object3D, customer: Customer) {
+  const { hi } = stairEnds(customer);
+  waitingLocal.set(((customer.id % 5) - 2) * 1.1, 0, 0).applyAxisAngle(UP, DOCKS[customer.from].yaw);
+  obj.position.set(hi.x + waitingLocal.x, hi.y, hi.z + waitingLocal.z);
+  obj.rotation.y = DOCKS[customer.from].yaw;
+}
+
+// Create a waiting passenger through the prefab layer, feet on the stair deck.
 function makeWaiting(customer: Customer): THREE.Object3D | null {
   const dock = DOCKS[customer.from];
   const obj = character('awang_mamat', dock.pos[0], dock.pos[2], dock.yaw, DECK_Y);
   if (obj) placeWaiting(obj, customer);
   return obj;
+}
+
+// Walk a moving customer: down the stair and across onto the boat (boarding),
+// or the reverse (unloading). The path is the stair's deck end, its waterline
+// foot, then the boat seat, so the walk reads as using the stair.
+function walkCustomer(obj: THREE.Object3D, customer: Customer, now: number, seat: number) {
+  const { lo, hi } = stairEnds(customer);
+  const p = transferProgress(customer, now);
+  const seatW = seatPosition(seat, seatWorld).clone();
+  // board path: deck -> stair foot -> seat; unload is the same reversed.
+  const path = customer.phase === 'boarding' ? [hi, lo, seatW] : [seatW, lo, hi];
+  const leg = p < 0.5 ? 0 : 1;
+  const t = p < 0.5 ? p * 2 : (p - 0.5) * 2;
+  obj.position.lerpVectors(path[leg], path[leg + 1], t);
+  obj.position.y += Math.abs(Math.sin(p * Math.PI * 2)) * 0.05;
+  const toward = path[Math.min(leg + 1, path.length - 1)];
+  obj.rotation.y = Math.atan2(toward.x - obj.position.x, toward.z - obj.position.z);
 }
 
 function recycleFar() {
@@ -307,42 +355,57 @@ const hud = {
 };
 let lastHud = '';
 
-function passengerIdSet(list: Customer[]): Set<number> {
-  return new Set(list.map((c) => c.id));
+// Which seat a customer sits in: settled ones take seats in order, and walkers
+// aim at the seat they will fill so the walk lands on the deck.
+function seatOf(customer: Customer): number {
+  const ordered = [...game.aboard, ...game.moving.filter((c) => c.phase === 'boarding')];
+  const i = ordered.findIndex((c) => c.id === customer.id);
+  return i < 0 ? 0 : i;
 }
 
 function syncPassengers() {
-  const waitingIds = passengerIdSet(game.waiting);
-  const aboardIds = passengerIdSet(game.aboard);
+  const live = new Set<number>([...game.waiting, ...game.moving, ...game.aboard].map((c) => c.id));
   for (const [id, obj] of passengers) {
-    if (!waitingIds.has(id) && !aboardIds.has(id)) {
+    if (!live.has(id)) {
       obj.removeFromParent();
       passengers.delete(id);
     }
   }
-  for (const c of game.waiting) {
+
+  const ensure = (c: Customer): THREE.Object3D | null => {
     let obj = passengers.get(c.id);
     if (!obj) {
       // The character GLBs load asynchronously; if they are not ready yet, skip
       // this customer rather than caching an empty placeholder that would keep
       // them invisible for good.
       const model = makeWaiting(c);
-      if (!model) continue;
+      if (!model) return null;
       obj = model;
       passengers.set(c.id, obj);
     }
+    return obj;
+  };
+
+  for (const c of game.waiting) {
+    const obj = ensure(c);
+    if (!obj) continue;
     if (obj.parent !== scene) scene.add(obj);
     placeWaiting(obj, c);
   }
+
+  // Walkers: on the stair, parented to the world so the path is straight.
+  for (const c of game.moving) {
+    const obj = ensure(c);
+    if (!obj) continue;
+    if (obj.parent !== scene) scene.add(obj);
+    walkCustomer(obj, c, game.elapsed, seatOf(c));
+  }
+
+  // Settled passengers: parented to the boat so they heave with the hull.
   let seat = 0;
   for (const c of game.aboard) {
-    let obj = passengers.get(c.id);
-    if (!obj) {
-      const model = character('awang_mamat', 0, 0, 0, DECK_Y);
-      if (!model) continue;
-      obj = model;
-      passengers.set(c.id, obj);
-    }
+    const obj = ensure(c);
+    if (!obj) continue;
     if (obj.parent !== boatGroup) boatGroup.add(obj);
     const [sx, sy, sz] = SEATED[Math.min(seat, SEATED.length - 1)];
     obj.position.set(sx, sy, sz);
@@ -424,6 +487,7 @@ function frame() {
   while (acc >= STEP) {
     stepBoat(boat, STEP, t, { throttle, steer }, boatWater);
     collidePillars(boat, pillarColliders);
+    collideWalls(boat, stairWalls);
     emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
     for (const d of debris) {
       stepBody(d.spec, d.body, STEP, t, debrisWater);
