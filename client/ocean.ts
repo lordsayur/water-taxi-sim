@@ -92,13 +92,16 @@ vec3 wakeAt(vec2 p, float t, out float foam) {
     float dhdr = A * e * (K * cos(ph) - (2.0 * u / ${WAKE.width.toFixed(4)}) * sin(ph));
     grad += dhdr * d / r;
     float power = min(speed / ${WAKE.fullSpeed.toFixed(4)}, 1.0);
-    // Foam rides the wave crest (the trailing V, e is the ring gaussian) and
-    // also pools behind the propeller, and both fade over the wake's decay so
-    // the foam trail is as long as the wake itself.
+    // Foam must read as thin lines along the wake, not a filled sheet. Summing
+    // a term over all ${WAKE.count} sources fills the water (overlapping rings
+    // add up), so take a per-source MAX instead. The crest term (e, the ring
+    // gaussian) traces the trailing V; the prop term pools a blob right behind
+    // the boat. Both fade over the wake's decay, so the foam lasts as long as
+    // the wake, and step(0.25, tau) keeps foam off the hull itself.
+    float falloff = exp(-tau / ${WAKE.decay.toFixed(4)}) * step(0.25, tau);
     float prop = exp(-(r * r) / pow(0.5 + 0.35 * tau, 2.0));
-    foam += power * exp(-tau / ${WAKE.decay.toFixed(4)}) * (0.7 * e + 0.4 * prop) * step(0.25, tau);
+    foam = max(foam, power * falloff * max(e, 0.6 * prop));
   }
-  foam += 0.45 * smoothstep(0.05, 0.12, h);
   return vec3(h, grad.x, grad.y);
 }
 `;
