@@ -82,6 +82,16 @@ vec3 wakeAt(vec2 p, float t, out float foam) {
     vec2 d = p - src.xy;
     float r = length(d);
     if (r < 1e-5) continue;
+    float power = min(speed / ${WAKE.fullSpeed.toFixed(4)}, 1.0);
+    // Foam is the prop wash: a narrow disc at each source position, summed along
+    // the boat's path so a straight run leaves a straight, constant-width strip
+    // that lasts as long as the wake. It is computed BEFORE the wake-ring guard
+    // below: that guard skips a source once the ring has swept past the point,
+    // and applying it here would cut the foam trail off a couple of seconds
+    // behind the boat.
+    float prop = exp(-(r * r) / ${WAKE.foamWidth.toFixed(4)});
+    foam += ${WAKE.foamStrength.toFixed(4)} * power * exp(-tau / ${WAKE.foamDecay.toFixed(4)}) * prop * step(0.25, tau);
+
     float R = 0.7 + (speed / 3.0) * tau;
     float u = (r - R) / ${WAKE.width.toFixed(4)};
     if (abs(u) > 3.0) continue;
@@ -91,15 +101,6 @@ vec3 wakeAt(vec2 p, float t, out float foam) {
     h += A * e * sin(ph);
     float dhdr = A * e * (K * cos(ph) - (2.0 * u / ${WAKE.width.toFixed(4)}) * sin(ph));
     grad += dhdr * d / r;
-    float power = min(speed / ${WAKE.fullSpeed.toFixed(4)}, 1.0);
-    // Foam is the prop wash: a fixed-width disc at each source position, summed
-    // along the boat's path. The radius does NOT grow with age, so a straight
-    // run leaves a straight, constant-width strip (growing it with tau, as the
-    // wake rings do, spread the foam into a band that hid the wake). Only the
-    // brightness fades, over the wake's decay, so the strip is as long as the
-    // wake and stays straight.
-    float prop = exp(-(r * r) / ${WAKE.foamWidth.toFixed(4)});
-    foam += power * exp(-tau / ${WAKE.decay.toFixed(4)}) * prop * step(0.25, tau);
   }
   return vec3(h, grad.x, grad.y);
 }
@@ -168,7 +169,10 @@ void main() {
   vec3 col = mix(body, sky(r), fres);
   col += vec3(0.3, 0.3, 0.27) * smoothstep(0.74, 0.62, g.jacobian);
   float grain = noise(vGrid * 2.3 + uTime * 0.5) * 0.5 + noise(vGrid * 7.1 - uTime * 0.8) * 0.5;
-  col = mix(col, vec3(0.7, 0.72, 0.66), 0.85 * smoothstep(1.0 - vFoam, 1.2 - vFoam, grain));
+  // Foam coverage tracks the foam amount directly, so a fading tail is a thinner
+  // but still continuous strip rather than breaking up into specks.
+  float foamCover = clamp(vFoam, 0.0, 1.0);
+  col = mix(col, vec3(0.8, 0.82, 0.78), 0.9 * foamCover * smoothstep(0.28, 0.88, grain));
   float dist = length(vWorld.xz - uCamera.xz);
   float fog = 1.0 - exp(-pow(dist * 0.009, 2.0));
   vec3 toCam = normalize(vWorld - uCamera);

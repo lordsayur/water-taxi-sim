@@ -111,9 +111,12 @@ export const WAKE = {
   interval: 0.1,
   wavelength: 2.2,
   width: 0.9,
-  // The prop-wash foam is a fixed-width strip (foamWidth) that only fades with
-  // age; it must not widen like the wake rings or it would hide them.
-  foamWidth: 0.35,
+  // The prop-wash foam is a narrow disc at each source: a straight, constant
+  // width strip that fades on its own clock (foamDecay), so it lasts the whole
+  // wake trail instead of washing out a couple of seconds in.
+  foamWidth: 0.9,
+  foamDecay: 6,
+  foamStrength: 2,
   decay: 5,
   amplitude: 0.12,
   fullSpeed: 8,
