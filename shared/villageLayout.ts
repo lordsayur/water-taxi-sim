@@ -1,7 +1,8 @@
 import { DOCKS } from './docks';
-import { DECK_Y, PREFAB_SCALE, measure, type Collider, type Wall, type WorldStair } from './prefabs';
+import { DECK_Y, PREFAB_SCALE, measure, stairFor, type Collider, type Wall, type WorldStair } from './prefabs';
 import { receiverFor } from './receivers';
 import { buildVillages, type Village } from './village';
+import type { DockLayout } from './game';
 
 // The village layout for the game's docks, plus the pure measurement helpers it
 // needs. Renderer-free, so the server builds the same world the client shows.
@@ -48,4 +49,22 @@ export interface VillageResult {
   walls: Wall[];
   /** The Tambing stair's low (waterline) and high (deck) world points per dock. */
   stairs: (WorldStair | null)[];
+}
+
+/**
+ * The customer-walk layout for each village: where they wait at the Tambing
+ * (the stair's deck end) and the world centre of every building they can walk
+ * to or from. Pure, so the server and client derive the same walk paths.
+ */
+export function dockLayouts(villages: Village[]): DockLayout[] {
+  return villages.map((v) => {
+    const yaw = (v.dock.yaw * 180) / Math.PI;
+    const stair = stairFor('tambing', v.dock.pos[0], v.dock.pos[2], yaw, DECK_Y);
+    const wait: [number, number] = stair ? [stair.hi[0], stair.hi[1]] : [v.dock.pos[0], v.dock.pos[2]];
+    const buildings = v.buildings.map((b) => ({
+      centre: [b.x, b.z] as [number, number],
+      path: b.path,
+    }));
+    return { wait, buildings };
+  });
 }

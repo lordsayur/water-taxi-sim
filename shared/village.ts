@@ -26,6 +26,12 @@ export interface Placement {
   z: number;
   /** Degrees, aligned to the village. */
   yaw: number;
+  /**
+   * World waypoints from the building to the Tambing end of the spine, following
+   * its bridge: building centre -> its bridge receiver -> the spine -> the spine
+   * origin. Customers walk this so they use the bridges, never the water.
+   */
+  path: [number, number][];
 }
 
 /** One run of bridges connecting two points, in world metres. */
@@ -111,9 +117,9 @@ export function buildVillages(docks: Dock[], options: VillageOptions = {}): Vill
       dock.pos[0] + (x * cos + z * sin),
       dock.pos[2] + (-x * sin + z * cos),
     ];
-    const place = (name: string, x: number, z: number, localYaw: number): Placement => {
+    const place = (name: string, x: number, z: number, localYaw: number, path: [number, number][]): Placement => {
       const [wx, wz] = at(x, z);
-      return { name, x: wx, z: wz, yaw: (dock.yaw + localYaw) * (180 / Math.PI) };
+      return { name, x: wx, z: wz, yaw: (dock.yaw + localYaw) * (180 / Math.PI), path };
     };
 
     const special = SPECIALS[vi % SPECIALS.length];
@@ -137,6 +143,8 @@ export function buildVillages(docks: Dock[], options: VillageOptions = {}): Vill
     };
 
     const origin = -footprint('tambing')[1] / 2;
+    // The Tambing end of the spine: where every walk path ends.
+    const spineOrigin = at(0, origin);
 
     // Every building's placement, with the row pitch from the deepest rotated
     // footprint so rows cannot overlap. Houses alternate sides down the spine.
@@ -171,14 +179,23 @@ export function buildVillages(docks: Dock[], options: VillageOptions = {}): Vill
       const z = origin - (row + 1) * pitch;
       for (let k = 0; k < 2 && row * 2 + k < houseCount; k++) {
         const r = rows[row * 2 + k];
-        buildings.push(place(r.name, r.side * span - r.rx, z - r.rz, r.yaw));
+        buildings.push(place(r.name, r.side * span - r.rx, z - r.rz, r.yaw, [
+          at(r.side * span - r.rx, z - r.rz), // building centre
+          at(r.side * span, z), // its bridge receiver (branch far end)
+          at(0, z), // the spine at this row
+          spineOrigin, // the spine's Tambing end
+        ]));
         segments.push({ from: at(0, z), to: at(r.side * span, z) });
       }
     }
 
     // The special heads the spine, its receiver meeting the spine's far end.
     const specialZ = origin - (rowCount + 1) * pitch;
-    buildings.push(place(special, -specialFace.rx, specialZ - specialFace.rz, specialFace.yaw));
+    buildings.push(place(special, -specialFace.rx, specialZ - specialFace.rz, specialFace.yaw, [
+      at(-specialFace.rx, specialZ - specialFace.rz),
+      at(0, specialZ),
+      at(0, origin),
+    ]));
     segments.push({ from: at(0, origin), to: at(0, specialZ) });
 
     return { dock, special, buildings, segments };

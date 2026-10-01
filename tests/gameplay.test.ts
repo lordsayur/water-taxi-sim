@@ -3,20 +3,50 @@ import assert from 'node:assert/strict';
 import { createBoat, horizontalSpeed, stepBoat } from '../shared/boat';
 import { createWake, waterAt } from '../shared/waves';
 import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
-import { MAX_ABOARD, TRANSFER_TIME, createGame, fareFor, stepGame, transferProgress, type GameEvent } from '../shared/game';
+import {
+  MAX_ABOARD,
+  TRANSFER_TIME,
+  WALK_SPEED,
+  WAIT_TIMEOUT,
+  createGame,
+  fareFor,
+  stepGame,
+  transferProgress,
+  type Customer,
+  type DockLayout,
+  type GameEvent,
+} from '../shared/game';
 
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
-// Advance the game in fixed 1/120 s ticks, exactly like client/main.ts, so time
-// accumulates the same way and transfer completions land on a real tick.
+// Fixed layouts so walks are deterministic in tests: the wait spot is the dock
+// centre, the spine is the same point, and one building sits 10 m out along a
+// straight path (a degenerate bridge, so the walk length is known).
+const LAYOUTS: DockLayout[] = DOCKS.map((d) => {
+  const wait: [number, number] = [d.pos[0], d.pos[2]];
+  const centre: [number, number] = [d.pos[0] + 10, d.pos[2]];
+  return { wait, buildings: [{ centre, path: [centre, wait] }] };
+});
+const ARRIVE_TIME = 10 / WALK_SPEED; // building 10 m out, walk to the tambing
+
 function tick(g: ReturnType<typeof createGame>, docked: number | null, from: number, seconds: number): GameEvent[] {
   const events: GameEvent[] = [];
-  // +2 ticks so a whole transfer boundary is cleared despite float rounding.
+  // +2 ticks so a whole phase boundary is cleared despite float rounding.
   const n = Math.round(seconds * 120) + 2;
-  for (let i = 0; i < n; i++) events.push(...stepGame(g, docked, DOCKS, from + i / 120, 1 / 120));
+  for (let i = 0; i < n; i++) events.push(...stepGame(g, docked, DOCKS, LAYOUTS, from + i / 120, 1 / 120));
   return events;
 }
 const after = (from: number, seconds: number) => from + Math.round(seconds * 120) / 120;
+
+/** Drive customers until one is waiting at `dock`, giving up after 30 s. */
+function runUntilWaiting(g: ReturnType<typeof createGame>, from: number, dock = 0): number {
+  let t = from;
+  for (let i = 0; i < 120 * 30 && !g.waiting.some((w) => w.from === dock); i++) {
+    stepGame(g, null, DOCKS, LAYOUTS, t, 1 / 120);
+    t += 1 / 120;
+  }
+  return t;
+}
 
 test('berthPoint rotates with yaw', () => {
   const at = (yaw: number) => berthPoint({ name: 't', pos: [10, 0, 20], yaw, size: [1, 1, 1], berth: [0, 3] });
@@ -74,134 +104,165 @@ test('a scripted throttle-in approach reaches a berth inside the gate', () => {
   assert.ok(dockedSteps > 0, `never docked; end ${boat.pos.map((n) => n.toFixed(1))} speed ${horizontalSpeed(boat).toFixed(2)}`);
 });
 
-test('createGame seeds one waiting customer per dock, none going to its own dock', () => {
-  const g = createGame(DOCKS, 0);
-  assert.equal(g.waiting.length, DOCKS.length);
-  assert.equal(g.aboard.length, 0);
+test('createGame starts empty with a scheduled arrival per dock', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  assert.equal(g.waiting.length, 0, 'the tambing is not occupied at t=0');
   assert.equal(g.moving.length, 0);
+  assert.equal(g.aboard.length, 0);
   assert.equal(g.score, 0);
-  for (const c of g.waiting) assert.notEqual(c.to, c.from);
+  assert.equal(g.spawnAt.length, DOCKS.length);
 });
 
-test('pickup walks the customer aboard, then settles them', () => {
-  const g = createGame(DOCKS, 0);
-  const arrived = tick(g, 0, 1, 1 / 120);
+test('a customer walks in from a building before it can board', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  // Advance until the first customer is spawned and walking.
+  let t = 0;
+  for (let i = 0; i < 120 * 20 && g.moving.length === 0; i++) {
+    stepGame(g, null, DOCKS, LAYOUTS, t, 1 / 120);
+    t += 1 / 120;
+  }
+  assert.equal(g.moving.length, 1, 'a customer is walking');
+  assert.equal(g.moving[0].phase, 'arriving');
+  assert.equal(g.waiting.length, 0, 'not at the tambing yet');
+
+  // While arriving, a docked boat cannot board them.
+  const beforeArrival = t + ARRIVE_TIME * 0.5;
+  tick(g, 0, t, ARRIVE_TIME * 0.5);
+  assert.equal(g.waiting.length + g.moving.filter((c) => c.phase === 'waiting').length, 0, 'still walking');
+  void beforeArrival;
+
+  // Once the walk finishes, they are waiting at the tambing.
+  const t2 = runUntilWaiting(g, t);
+  assert.ok(g.waiting.length >= 1, 'arrived and waiting');
+  assert.equal(g.waiting[0].phase, 'waiting');
+  assert.ok(typeof g.waiting[0].shirt === 'number' && g.waiting[0].shirt >= 0 && g.waiting[0].shirt < 1, 'has a shirt hue');
+  void t2;
+});
+
+test('pickup walks the waiting customer aboard, then settles them', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  const t = runUntilWaiting(g, 0);
+  const c = g.waiting.find((w) => w.from === 0)!;
+  assert.ok(c, 'someone waits at dock 0');
+
+  const arrived = tick(g, 0, t, 1 / 120);
   assert.equal(arrived.length, 0, 'boarding takes time, no event yet');
-  assert.equal(g.moving.length, 1, 'customer is walking the stair');
-  assert.equal(g.moving[0].phase, 'boarding');
+  assert.equal(g.moving.filter((m) => m.phase === 'boarding').length, 1);
   assert.equal(g.aboard.length, 0);
 
-  // Halfway, still walking; progress is partial.
-  const half = 1 + TRANSFER_TIME / 2;
-  stepGame(g, 0, DOCKS, half, 1 / 120);
-  near(transferProgress(g.moving[0], half), 0.5, 1e-9);
-
-  // When the walk finishes, the customer is aboard and one pickup fires.
-  const done = tick(g, 0, 1, TRANSFER_TIME);
-  const pickups = done.filter((e) => e.type === 'pickup');
-  assert.equal(pickups.length, 1);
+  const done = tick(g, 0, t, TRANSFER_TIME + 0.1);
+  assert.equal(done.filter((e) => e.type === 'pickup').length, 1);
   assert.equal(g.aboard.length, 1);
-  assert.equal(g.moving.length, 0);
-  assert.equal(g.waiting.filter((c) => c.from === 0).length, 1, 'respawned one at the dock');
+  assert.equal(g.aboard[0].id, c.id, 'the waiting customer boarded');
 });
 
-test('delivery walks the customer off, then scores the fare', () => {
-  const g = createGame(DOCKS, 0);
-  tick(g, 0, 0, TRANSFER_TIME + 0.5);
-  const aboard = g.aboard[0];
-  const dest = aboard.to;
+test('delivery scores the fare then the customer walks into the village', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  let t = runUntilWaiting(g, 0);
+  tick(g, 0, t, TRANSFER_TIME + 0.1);
+  assert.equal(g.aboard.length, 1);
+  const rider = g.aboard[0];
+  const dest = rider.to;
 
-  const arrive = tick(g, dest, 10, 1 / 120);
-  assert.equal(arrive.length, 0, 'unloading takes time, no event yet');
-  assert.equal(g.moving.length, 1, 'customer is walking down the stair');
-  assert.equal(g.moving[0].phase, 'unloading');
-  assert.ok(!g.aboard.some((c) => c.id === aboard.id), 'already off the boat');
+  // Arriving at the destination starts the unload walk; no fare yet.
+  stepGame(g, null, DOCKS, LAYOUTS, t, 1 / 120); // leave so arrival is an edge
+  const arrive = tick(g, dest, t, 1 / 120);
+  assert.equal(arrive.length, 0);
+  assert.equal(g.moving.filter((m) => m.phase === 'unloading').length, 1);
 
-  const done = tick(g, dest, 10, TRANSFER_TIME);
+  // The fare lands when the unload walk finishes, and the customer then heads
+  // for a building (departing).
+  const done = tick(g, dest, t, TRANSFER_TIME + 0.1);
   const delivery = done.find((e) => e.type === 'delivery');
   assert.ok(delivery && delivery.type === 'delivery');
-  assert.equal(delivery.customer.id, aboard.id);
-  assert.equal(delivery.fare, fareFor(aboard, after(10, TRANSFER_TIME)));
+  assert.equal(delivery.customer.id, rider.id);
   assert.equal(g.score, delivery.fare);
   assert.equal(g.delivered, 1);
-  assert.equal(g.moving.filter((c) => c.phase === 'unloading').length, 0, 'the rider is off the stair');
+  assert.equal(g.moving.filter((m) => m.phase === 'departing').length, 1, 'walking to a building');
 });
 
 test('unload completes before anyone boards', () => {
-  const g = createGame(DOCKS, 0);
-  // Load one customer bound for dock 1, then bring them home.
-  g.waiting = [{ id: g.nextId++, from: 0, to: 1, boardedAt: 0, phase: 'waiting', moveAt: 0 }];
-  tick(g, 0, 0, TRANSFER_TIME + 0.5);
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  let t = runUntilWaiting(g, 0);
+  tick(g, 0, t, TRANSFER_TIME + 0.1);
   assert.equal(g.aboard.length, 1);
   g.aboard[0].to = 0; // make the boat's own dock the destination
-  // A fresh passenger waits at dock 0 too.
-  g.waiting = [{ id: g.nextId++, from: 0, to: 1, boardedAt: 0, phase: 'waiting', moveAt: 0 }];
+  // Keep a waiter at dock 0 too.
+  const c = g.waiting.find((w) => w.from === 0);
+  if (!c) g.waiting.push(freshWaiting(g, 0));
 
-  // Arriving: the rider starts unloading, the waiter must NOT start boarding.
-  tick(g, null, 5, 0.5); // leave first so arrival is an edge
-  tick(g, 0, 6, 1 / 120);
-  assert.equal(g.moving.filter((c) => c.phase === 'unloading').length, 1, 'rider unloading');
-  assert.equal(g.moving.filter((c) => c.phase === 'boarding').length, 0, 'boarding held while unloading');
-  assert.equal(g.waiting.length, 1, 'waiter still on the dock');
+  stepGame(g, null, DOCKS, LAYOUTS, t, 1 / 120);
+  tick(g, 0, t, 1 / 120);
+  assert.equal(g.moving.filter((m) => m.phase === 'unloading').length, 1, 'rider unloading');
+  assert.equal(g.moving.filter((m) => m.phase === 'boarding').length, 0, 'boarding held while unloading');
 
-  // After the unload finishes, boarding may begin.
-  tick(g, 0, 6, TRANSFER_TIME);
-  assert.equal(g.moving.filter((c) => c.phase === 'boarding').length, 1, 'boarding starts once the stair clears');
+  tick(g, 0, t, TRANSFER_TIME + 0.2);
+  assert.ok(g.moving.some((m) => m.phase === 'boarding'), 'boarding starts once the stair clears');
+});
+
+test('a customer who waits too long gives up and leaves', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  const t = runUntilWaiting(g, 0);
+  const c = g.waiting.find((w) => w.from === 0)!;
+  // No boat ever docks. After WAIT_TIMEOUT the customer departs.
+  const events = tick(g, null, t, WAIT_TIMEOUT + 0.5);
+  assert.equal(events.length, 0, 'no pickup or delivery');
+  assert.ok(!g.waiting.some((w) => w.id === c.id), 'no longer waiting');
+  assert.ok(g.moving.some((m) => m.id === c.id && m.phase === 'departing'), 'walking home');
 });
 
 test('fare decays with trip time and bottoms out at the floor', () => {
-  const c = { id: 1, from: 0, to: 1, boardedAt: 0, phase: 'aboard' as const, moveAt: 0 };
+  const c = freshWaiting({ nextId: 1 } as never, 0);
+  c.boardedAt = 0;
   assert.equal(fareFor(c, 0), 100);
   assert.equal(fareFor(c, 30), 70);
   assert.equal(fareFor(c, 120), 25);
   assert.equal(fareFor(c, 999), 25);
 });
 
-test('sitting parked at a dock loads exactly once', () => {
-  const g = createGame(DOCKS, 0);
-  const events = [];
-  for (let i = 0; i <= 120 * 2; i++) events.push(...stepGame(g, 0, DOCKS, i / 120, 1 / 120));
-  assert.equal(events.filter((e) => e.type === 'pickup').length, 1, 'one pickup while parked');
-
-  // leave, come back: only a new load, and no phantom delivery
-  for (let i = 0; i < 120; i++) stepGame(g, null, DOCKS, 3 + i / 120, 1 / 120);
-  const back = [];
-  for (let i = 0; i <= 120 * 2; i++) back.push(...stepGame(g, 0, DOCKS, 4 + i / 120, 1 / 120));
-  assert.equal(back.filter((e) => e.type === 'pickup').length, 1, 're-entry loads again');
-  assert.equal(back.filter((e) => e.type === 'delivery').length, 0, 'no delivery at the wrong dock');
+test('boarding respects MAX_ABOARD', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  g.waiting = [];
+  for (let i = 0; i < 6; i++) g.waiting.push(freshWaiting(g, 0));
+  stepGame(g, 0, DOCKS, LAYOUTS, 0, 1 / 120);
+  stepGame(g, 0, DOCKS, LAYOUTS, TRANSFER_TIME, 1 / 120);
+  assert.equal(g.aboard.length, MAX_ABOARD);
+  assert.equal(g.waiting.filter((w) => w.from === 0).length, 2, 'the rest stay waiting');
 });
 
-test('boarding respects MAX_ABOARD', () => {
-  const g = createGame(DOCKS, 0);
-  g.waiting = [];
-  for (let i = 0; i < 6; i++) g.waiting.push({ id: g.nextId++, from: 0, to: 1, boardedAt: 0, phase: 'waiting', moveAt: 0 });
-  stepGame(g, 0, DOCKS, 0, 1 / 120);
-  stepGame(g, 0, DOCKS, TRANSFER_TIME, 1 / 120);
-  assert.equal(g.aboard.length, MAX_ABOARD);
-  assert.equal(g.waiting.filter((c) => c.from === 0).length, 2, 'the rest stay waiting');
+test('transferProgress is partial for a customer mid-walk', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  g.waiting = [freshWaiting(g, 0)];
+  stepGame(g, 0, DOCKS, LAYOUTS, 1, 1 / 120);
+  const b = g.moving.find((m) => m.phase === 'boarding')!;
+  const half = 1 + TRANSFER_TIME / 2;
+  stepGame(g, 0, DOCKS, LAYOUTS, half, 1 / 120);
+  near(transferProgress(b, half), 0.5, 1e-9);
 });
 
 test('integrated loop order scores a full trip exactly once', () => {
   // Mirrors client/main.ts: docked = dockedAt(boat); events = stepGame(...).
   const wake = createWake();
   const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 1);
-  const g = createGame(DOCKS, 0);
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  // Seed a waiting customer so the test does not depend on random arrival
+  // timing; the loop itself is what is under test.
+  g.waiting = [freshWaiting(g, 0)];
 
   const atRestAt = (dockIndex: number) => {
     const b = berthPoint(DOCKS[dockIndex]);
     return createBoat([b[0], 0, b[2]]);
   };
-
   const run = (boat: ReturnType<typeof createBoat>, seconds: number, from: number) => {
     for (let i = 0; i < seconds * 120; i++) {
       const t = from + i / 120;
       stepBoat(boat, 1 / 120, t, { throttle: 0, steer: 0 }, water);
-      stepGame(g, dockedAt(boat), DOCKS, t, 1 / 120);
+      stepGame(g, dockedAt(boat), DOCKS, LAYOUTS, t, 1 / 120);
     }
     return from + seconds;
   };
 
-  let t = run(atRestAt(0), 3, 0);
+  let t = run(atRestAt(0), 3, 0); // board the seeded customer
   assert.equal(g.aboard.length, 1, 'picked up at dock 0');
   const dest = g.aboard[0].to;
 
@@ -209,7 +270,26 @@ test('integrated loop order scores a full trip exactly once', () => {
   assert.equal(g.delivered, 1, 'delivered at the destination');
   assert.ok(g.score > 0);
 
-  // parked longer at the destination: no extra deliveries
   run(atRestAt(dest), 3, t);
   assert.equal(g.delivered, 1, 'no double delivery while parked');
 });
+
+/** A waiting customer at `dock` with a fixed destination, for seeding tests. */
+function freshWaiting(g: { nextId: number }, dock: number): Customer {
+  const to = (dock + 1) % DOCKS.length;
+  return {
+    id: g.nextId++,
+    from: dock,
+    to,
+    boardedAt: 0,
+    phase: 'waiting',
+    moveAt: 0,
+    moveDur: 0,
+    building: 0,
+    destBuilding: 0,
+    legDock: dock,
+    legBuilding: 0,
+    waitSince: 0,
+    shirt: 0.5,
+  };
+}

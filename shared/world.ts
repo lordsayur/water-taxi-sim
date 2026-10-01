@@ -1,9 +1,9 @@
 import { DOCKS, berthPoint, dockedAt, type Dock } from './docks';
-import { createGame, stepGame, transferProgress, type GameEvent, type GameState } from './game';
+import { createGame, stepGame, transferProgress, type DockLayout, type GameEvent, type GameState } from './game';
 import { collidePillars, collideWalls, createBoat, horizontalSpeed, stepBoat, type Body, type BoatInput } from './boat';
 import { DECK_Y, pillarColliders, stairWall, type Collider, type Wall } from './prefabs';
 import { buildVillages, type Village } from './village';
-import { BRIDGE_SPAN, modelFootprint, modelReceiver } from './villageLayout';
+import { BRIDGE_SPAN, dockLayouts, modelFootprint, modelReceiver } from './villageLayout';
 import { createWake, emitWake, waterAt, type Wake } from './waves';
 
 // The shared water world: the boat simulation, the village collision geometry
@@ -105,6 +105,7 @@ export function buildWorldGeometry(seed = 1): WorldGeometry {
 /** The world: every player's boat and game, stepped on the fixed timestep. */
 export class World {
   readonly geometry: WorldGeometry;
+  readonly layouts: DockLayout[];
   readonly players = new Map<number, Player>();
   t = 0;
   private nextId = 1;
@@ -112,6 +113,7 @@ export class World {
 
   constructor(options: WorldOptions = {}) {
     this.geometry = buildWorldGeometry(options.seed ?? 1);
+    this.layouts = dockLayouts(this.geometry.villages);
     this.spawnRadius = options.spawnRadius ?? 6;
   }
 
@@ -127,7 +129,7 @@ export class World {
       name: name || `Captain ${id}`,
       boat: createBoat(pos),
       wake: createWake(),
-      game: createGame(DOCKS, 0),
+      game: createGame(DOCKS, this.layouts, 0),
       events: [],
     };
     this.players.set(id, player);
@@ -156,7 +158,7 @@ export class World {
       collidePillars(p.boat, this.geometry.pillars);
       collideWalls(p.boat, this.geometry.walls);
       emitWake(p.wake, p.boat.pos[0], p.boat.pos[2], horizontalSpeed(p.boat), this.t);
-      p.events = stepGame(p.game, dockedAt(p.boat, DOCKS), DOCKS, this.t, dt);
+      p.events = stepGame(p.game, dockedAt(p.boat, DOCKS), DOCKS, this.layouts, this.t, dt);
       events.set(p.id, p.events);
     }
     this.t += dt;
@@ -193,5 +195,5 @@ export function boatState(body: Body): BoatState {
 }
 
 /** A player's transfer animation progress for a customer, for the client. */
-export { transferProgress, berthPoint, dockedAt, DECK_Y, DOCKS };
-export type { Dock, GameEvent, GameState, Body, BoatInput };
+export { transferProgress, berthPoint, dockedAt, DECK_Y, DOCKS, dockLayouts };
+export type { Dock, DockLayout, GameEvent, GameState, Body, BoatInput };
