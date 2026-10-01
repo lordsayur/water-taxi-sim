@@ -3,6 +3,7 @@ import type { Server as HttpServer } from 'node:http';
 import { World } from '../shared/world';
 import { SNAPSHOT_HZ } from '../shared/net';
 import type { BoatInput } from '../shared/boat';
+import type { SpawnPose } from '../shared/world';
 
 // The authoritative multiplayer world. One process-wide World runs on a fixed
 // 1/120 s physics step; players send input, the server steps every boat and
@@ -38,6 +39,12 @@ export function attachMultiplayer(http: HttpServer): Server {
 
     socket.on('name', (name: string) => {
       if (typeof name === 'string') world.setName(player.id, name);
+    });
+
+    // A client may place its own boat (restore a saved position on join, or
+    // reset after a flip). Validate before trusting it.
+    socket.on('spawn', (pose: SpawnPose) => {
+      if (pose && typeof pose === 'object') world.setPose(player.id, pose);
     });
 
     socket.on('disconnect', () => {

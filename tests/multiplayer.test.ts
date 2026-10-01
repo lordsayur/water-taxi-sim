@@ -125,3 +125,36 @@ test('removing a player drops it from the next snapshot', () => {
   const ids = world.snapshot().players.map((p) => p.id);
   assert.ok(!ids.includes(a.id));
 });
+test('setPose places a boat and clears its momentum', () => {
+  const world = new World();
+  const p = world.addPlayer();
+  p.boat.vel = [3, 1, -2];
+  p.boat.omega = [1, 2, 3];
+  assert.equal(world.setPose(p.id, { x: 12, z: -8, yaw: Math.PI / 2 }), true);
+  assert.equal(p.boat.pos[0], 12);
+  assert.equal(p.boat.pos[2], -8);
+  assert.deepEqual(p.boat.vel, [0, 0, 0]);
+  assert.deepEqual(p.boat.omega, [0, 0, 0]);
+  // The yaw is applied: forward (+z) rotates to +x at 90 degrees.
+  const [x, y, z, w] = p.boat.q;
+  near(2 * (x * z + w * y), 1, 1e-6);
+});
+
+test('setPose rejects a bad pose and an unknown player', () => {
+  const world = new World();
+  const p = world.addPlayer();
+  const before = [...p.boat.pos];
+  assert.equal(world.setPose(p.id, { x: NaN, z: 0, yaw: 0 }), false);
+  assert.equal(world.setPose(999, { x: 1, z: 2, yaw: 0 }), false);
+  assert.deepEqual(p.boat.pos, before);
+});
+
+test('a restored pose survives into the next snapshot', () => {
+  const world = new World();
+  const p = world.addPlayer();
+  world.setPose(p.id, { x: 30, z: 40, yaw: 0 });
+  const snap = world.snapshot();
+  const me = snap.players.find((q) => q.id === p.id)!;
+  assert.equal(me.boat.x, 30);
+  assert.equal(me.boat.z, 40);
+});

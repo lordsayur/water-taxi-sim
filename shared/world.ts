@@ -6,6 +6,14 @@ import { buildVillages, type Village } from './village';
 import { BRIDGE_SPAN, dockLayouts, modelFootprint, modelReceiver } from './villageLayout';
 import { createWake, emitWake, waterAt, type Wake } from './waves';
 
+/** A boat pose a client asks the server to place its boat at. */
+export interface SpawnPose {
+  x: number;
+  z: number;
+  /** Yaw about +Y, radians. */
+  yaw: number;
+}
+
 // The shared water world: the boat simulation, the village collision geometry
 // and the passenger game loop, all pure and deterministic. The server runs the
 // authoritative copy; a client may run the same code locally for prediction. A
@@ -146,6 +154,22 @@ export class World {
     if (!p) return;
     const clean = name.trim().slice(0, 16);
     if (clean) p.name = clean;
+  }
+
+  /**
+   * Place a player's boat at a pose, zeroing its velocity and spin. Used on join
+   * to restore a saved position, and by a client's reset. Returns true if the
+   * pose was sane and applied.
+   */
+  setPose(id: number, pose: SpawnPose): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    if (![pose.x, pose.z, pose.yaw].every((n) => Number.isFinite(n))) return false;
+    p.boat.pos = [pose.x, p.boat.pos[1], pose.z];
+    p.boat.vel = [0, 0, 0];
+    p.boat.omega = [0, 0, 0];
+    p.boat.q = [0, Math.sin(pose.yaw / 2), 0, Math.cos(pose.yaw / 2)];
+    return true;
   }
 
   removePlayer(id: number): void {

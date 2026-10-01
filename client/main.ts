@@ -23,7 +23,7 @@ import { DECK_Y, placePrefab, stairWall, type Collider, type Wall, type WorldSta
 import { addVillages, layoutVillages } from './villageScene';
 import { dockLayouts } from '../shared/villageLayout';
 import { connect } from './net';
-import type { WorldSnapshot } from '../shared/world';
+import type { WorldSnapshot, SpawnPose } from '../shared/world';
 import { SNAPSHOT_HZ } from '../shared/net';
 
 const STEP = 1 / 120;
@@ -725,6 +725,9 @@ const net = connect({
     myId = id;
     // Re-send a remembered name on every (re)connect.
     if (myName) net.sendName(myName);
+    // Restore the last saved position, or reset to the centre if none. The
+    // server owns the boat, so this asks it to place ours.
+    net.sendSpawn(savedPose() ?? CENTER);
   },
   onSnapshot,
   onLeft: (id) => {
@@ -736,6 +739,37 @@ const net = connect({
   },
   onStatus: setConnected,
 });
+
+// --- Saved position --------------------------------------------------------
+// The boat's last pose is remembered in localStorage and restored on join, so a
+// page reload drops you back where you left off. The server owns the boat, so
+// the client asks it to place the boat there via the `spawn` message.
+const POSE_KEY = 'water-taxi:pose';
+/** Spawn at the world centre, level and facing +z. */
+const CENTER: SpawnPose = { x: 0, z: 0, yaw: 0 };
+
+function savedPose(): SpawnPose | null {
+  try {
+    const raw = localStorage.getItem(POSE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as SpawnPose;
+    return [p.x, p.z, p.yaw].every((n) => typeof n === 'number' && Number.isFinite(n)) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePose() {
+  const [x, y, z, w] = boat.q;
+  const yaw = Math.atan2(2 * (w * y + x * z), 1 - 2 * (y * y + x * x));
+  try {
+    localStorage.setItem(POSE_KEY, JSON.stringify({ x: boat.pos[0], z: boat.pos[2], yaw }));
+  } catch {
+    // Storage full or blocked: remembering the position is best-effort.
+  }
+}
+addEventListener('beforeunload', savePose);
+setInterval(savePose, 3000);
 
 // --- Player name -----------------------------------------------------------
 // The name is shown above every boat. It is sent to the server, which echoes it
@@ -847,6 +881,25 @@ settingsName?.addEventListener('keydown', (e) => {
     toggleSettings(false);
   }
 });
+
+// Reset position: back to the world centre, level and facing +z, and forget the
+// saved pose so a reload starts at the centre too.
+const resetPosBtn = document.getElementById('settings-reset-pos');
+resetPosBtn?.addEventListener('click', () => {
+  try { localStorage.removeItem(POSE_KEY); } catch { /* best-effort */ }
+  net.sendSpawn(CENTER);
+  toggleSettings(false);
+});
+
+// Reset rotation: level the boat in place, keeping its x/z and its heading, for
+// when a collision leaves it flipped or rolled.
+const resetRotBtn = document.getElementById('settings-reset-rot');
+resetRotBtn?.addEventListener('click', () => {
+  const yaw = Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] * boat.q[1] + boat.q[0] * boat.q[0]));
+  net.sendSpawn({ x: boat.pos[0], z: boat.pos[2], yaw });
+  toggleSettings(false);
+});
+
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') toggleSettings(false);
 });

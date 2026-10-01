@@ -1,4 +1,4 @@
-import type { BoatState, WorldSnapshot } from './world';
+import type { BoatState, SpawnPose, WorldSnapshot } from './world';
 import type { BoatInput } from './boat';
 
 // The wire contract between client and server. Kept tiny and JSON-only so both
@@ -17,6 +17,11 @@ export interface ClientMessages {
   input: BoatInput;
   /** The player's chosen display name, shown above their boat. */
   name: string;
+  /**
+   * Place the player's boat at this pose (a spawn, a teleport, or a reset after
+   * a flip). The server zeroes velocity so the boat does not carry old momentum.
+   */
+  spawn: SpawnPose;
 }
 
 /** Server -> client message names and payloads. */
@@ -29,4 +34,4 @@ export interface ServerMessages {
   left: { id: number };
 }
 
-export type { BoatState, WorldSnapshot, BoatInput };
+export type { BoatState, WorldSnapshot, BoatInput, SpawnPose };

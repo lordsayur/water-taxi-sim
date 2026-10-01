@@ -262,3 +262,18 @@ body.touch #steer .knob {
   background: rgba(255, 255, 255, 0.12);
   color: #eef4f8;
 }
+
+.settings-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  opacity: 0.6;
+}
+
+/* A second title row inside the settings menu (e.g. "Boat"). */
+#settings-menu .settings-title + .settings-actions {
+  margin-top: 0;
+}
+
+#settings-menu .settings-title:not(:first-child) {
+  margin-top: 0.6rem;
+}
