@@ -5,6 +5,9 @@ import boatUrl from './assets/boat.glb?url';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
 import { addVillages, layoutVillages, villageModelNames } from './villageScene';
 import { placePrefab } from './prefabs';
+import { buildAuthoredVillage } from '../shared/authoredVillage';
+import { BRIDGE_SPAN, modelFootprint, modelReceiver } from '../shared/villageLayout';
+import { REGION_ORIGIN } from '../shared/worldDocks';
 import { DOCKS, berthPoint } from '../shared/docks';
 
 // A whole generated village, built by the same code the game uses
@@ -48,7 +51,7 @@ function loadBoat(loader: GLTFLoader, onLoaded: (boat: THREE.Object3D) => void):
 function village(seed: number): HTMLElement {
   const { host, canvas } = stage();
   const build = buildOceanScene(canvas);
-  const orbit = attachOrbit(host, { yaw: 0, pitch: 1.5, distance: 90 }, { maxDistance: 600 });
+  const orbit = attachOrbit(host, { yaw: 0, pitch: 1.5, distance: 120 }, { maxDistance: 700 });
   const pivot = new THREE.Vector3(DOCKS[0].pos[0], 0, DOCKS[0].pos[2] - 42);
 
   const villages = layoutVillages(seed);
@@ -82,6 +85,49 @@ function village(seed: number): HTMLElement {
 
 export const seed1: Story = { render: () => village(1) };
 export const seed2: Story = { render: () => village(2) };
+
+/**
+ * The hand-authored region from the design sketch: four Tambings, a central
+ * block of houses on two long level bridges, a school above, two flyover ramps
+ * and a south-west spur. Built from shared/authoredVillage.ts.
+ */
+function authored(): HTMLElement {
+  const { host, canvas } = stage();
+  const build = buildOceanScene(canvas);
+  const [ox, oz] = REGION_ORIGIN;
+  const pivot = new THREE.Vector3(ox + 120, 0, oz + 75);
+  const orbit = attachOrbit(host, { yaw: 0, pitch: 1.25, distance: 330 }, { maxDistance: 600 });
+
+  const villages = [buildAuthoredVillage({ origin: REGION_ORIGIN, footprint: modelFootprint, receiver: modelReceiver, seed: 7 })];
+  const loader = new GLTFLoader();
+  const sources = new Map<string, THREE.Object3D>();
+  const names = [...villageModelNames(villages)].filter((n) => urls[`./assets/models/${n}.glb`]);
+  let pending = names.length;
+  for (const name of names) {
+    loader.load(urls[`./assets/models/${name}.glb`], (g) => {
+      sources.set(name, g.scene);
+      if (--pending === 0) addVillages(build.scene, sources, villages);
+    });
+  }
+
+  const start = performance.now() / 1000;
+  const frame = (now: number) => {
+    orbitCamera(build.camera, pivot, orbit.state.yaw, orbit.state.pitch, orbit.state.distance);
+    build.update(now / 1000 - start, pivot.x, pivot.z);
+    build.renderer.render(build.scene, build.camera);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  const apply = () => {
+    const r = host.getBoundingClientRect();
+    build.resize(r.width || innerWidth, r.height || innerHeight);
+  };
+  new ResizeObserver(apply).observe(host);
+  requestAnimationFrame(apply);
+  return host;
+}
+
+export const authoredRegion: Story = { name: 'Authored region (sketch)', render: () => authored() };
 
 /**
  * The social preview image: a boat at the Ferry Terminal Tambing, village behind

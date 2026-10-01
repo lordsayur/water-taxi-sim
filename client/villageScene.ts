@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { COMPOSITES, DECK_Y, assemble, placePrefab, pillarColliders, stairFor, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
-import { buildVillages, type Village } from '../shared/village';
+import type { Village } from '../shared/village';
 import { BRIDGE_SPAN, modelFootprint, modelReceiver } from '../shared/villageLayout';
+import { worldDocks, worldVillages } from '../shared/worldDocks';
 import { DOCKS } from '../shared/docks';
 
 // Instantiate the village layout (shared/village.ts) into a three.js scene, the
@@ -9,25 +10,21 @@ import { DOCKS } from '../shared/docks';
 // can never disagree about placement. Every prefab is levelled to DECK_Y by
 // placePrefab and every bridge runs along its segment.
 
-/** The village layout for the game's docks, packed and bridged by measurement. */
+/** The world's villages (three generated plus the authored region). */
 export function layoutVillages(seed = 1): Village[] {
-  return buildVillages(DOCKS, {
-    seed,
-    span: BRIDGE_SPAN,
-    footprint: modelFootprint,
-    receiver: modelReceiver,
-  });
+  return worldVillages(seed);
 }
 
 /** Every model name a village needs, composites expanded to their parts. */
 export function villageModelNames(villages: Village[]): Set<string> {
   const names = new Set<string>(['tambing']);
   for (const p of COMPOSITES.bridge) names.add(p.name);
+  for (const p of COMPOSITES.flyover_bridge) names.add(p.name);
   for (const v of villages) for (const b of v.buildings) names.add(b.name);
   return names;
 }
 
-/** Add one village's Tambing, buildings and bridges to `scene`, appending the
+/** Add one village's Tambings, buildings and bridges to `scene`, appending the
  * world-space pillar colliders and stair walls of everything placed. */
 function addVillage(
   scene: THREE.Scene,
@@ -36,14 +33,15 @@ function addVillage(
   colliders: Collider[],
   walls: Wall[],
 ): void {
-  const yawDeg = THREE.MathUtils.radToDeg(v.dock.yaw);
-  const dock = assemble('tambing', sources);
-  if (dock) {
-    scene.add(placePrefab(dock, 'tambing', v.dock.pos[0], v.dock.pos[2], yawDeg, { deckHeight: DECK_Y }).object);
-    colliders.push(...pillarColliders('tambing', v.dock.pos[0], v.dock.pos[2], yawDeg));
+  for (const dock of v.docks) {
+    const yawDeg = THREE.MathUtils.radToDeg(dock.yaw);
+    const model = assemble('tambing', sources);
+    if (!model) continue;
+    scene.add(placePrefab(model, 'tambing', dock.pos[0], dock.pos[2], yawDeg, { deckHeight: DECK_Y }).object);
+    colliders.push(...pillarColliders('tambing', dock.pos[0], dock.pos[2], yawDeg));
     // The Tambing's stair is the loading/unloading area: one inclined-rectangle
     // wall the boat noses up to.
-    const wall = stairWall('tambing', v.dock.pos[0], v.dock.pos[2], yawDeg);
+    const wall = stairWall('tambing', dock.pos[0], dock.pos[2], yawDeg);
     if (wall) walls.push(wall);
   }
   for (const b of v.buildings) {
@@ -71,6 +69,20 @@ function addVillage(
       colliders.push(...pillarColliders('bridge', bx, bz, yaw));
     }
   }
+  // A flyover is one composite spanning its whole run, so place one per segment,
+  // centred on it and turned along it.
+  for (const s of v.flyovers) {
+    const dx = s.to[0] - s.from[0];
+    const dz = s.to[1] - s.from[1];
+    if (Math.hypot(dx, dz) < 1e-3) continue;
+    const yaw = THREE.MathUtils.radToDeg(Math.atan2(dx, dz));
+    const fly = assemble('flyover_bridge', sources);
+    if (!fly) continue;
+    const mx = (s.from[0] + s.to[0]) / 2;
+    const mz = (s.from[1] + s.to[1]) / 2;
+    scene.add(placePrefab(fly, 'flyover_bridge', mx, mz, yaw, { deckHeight: DECK_Y }).object);
+    colliders.push(...pillarColliders('flyover_bridge', mx, mz, yaw));
+  }
 }
 
 /** One village's static collision and its Tambing stair loading area. */
@@ -92,7 +104,10 @@ export function addVillages(
   const stairs: (WorldStair | null)[] = [];
   for (const v of villages) {
     addVillage(scene, sources, v, colliders, walls);
-    stairs.push(stairFor('tambing', v.dock.pos[0], v.dock.pos[2], THREE.MathUtils.radToDeg(v.dock.yaw), DECK_Y));
+    // One stair per Tambing, in dock order, so stairs[i] matches dock i.
+    for (const d of v.docks) {
+      stairs.push(stairFor('tambing', d.pos[0], d.pos[2], THREE.MathUtils.radToDeg(d.yaw), DECK_Y));
+    }
   }
   return { colliders, walls, stairs };
 }

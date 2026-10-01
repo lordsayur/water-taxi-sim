@@ -16,11 +16,12 @@ import {
   type FloaterSpec,
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
-import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
+import { berthPoint, dockedAt } from '../shared/docks';
 import { createGame, stepGame, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
 import { DECK_Y, placePrefab, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
 import { addVillages, layoutVillages } from './villageScene';
+import { worldDocks } from '../shared/worldDocks';
 import { dockLayouts } from '../shared/villageLayout';
 import { connect } from './net';
 import type { WorldSnapshot, SpawnPose } from '../shared/world';
@@ -159,6 +160,9 @@ function character(name: string, x: number, z: number, yawRad: number, deckHeigh
 // Tambing's stair is the loading/unloading area: its inclined rectangle is a
 // wall the boat noses up to, and its low end is the tie-up point.
 const villages = layoutVillages();
+// Every dock in the world, in the same order the layouts and stairs are built,
+// so dock index i names the same Tambing everywhere.
+const docks = worldDocks(villages);
 const pillarColliders: Collider[] = [];
 const stairWalls: Wall[] = [];
 const stairs: (WorldStair | null)[] = [];
@@ -223,7 +227,7 @@ scene.add(marker);
 // to the Tambing wait spot; departing walks the wait spot back to a building.
 // Boarding/unloading walk the stair between the wait spot and a boat seat.
 function layoutOf(dock: number): DockLayout {
-  return layouts[dock] ?? { wait: [DOCKS[dock].pos[0], DOCKS[dock].pos[2]], buildings: [] };
+  return layouts[dock] ?? { wait: [docks[dock].pos[0], docks[dock].pos[2]], buildings: [] };
 }
 
 function toVec([x, z]: [number, number], y: number): THREE.Vector3 {
@@ -256,7 +260,7 @@ function walkNodes(customer: Customer): { nodes: THREE.Vector3[]; attach: 'none'
 // The stair's waterline foot for a dock, where the boat ties up.
 function stairFoot(dock: number): THREE.Vector3 {
   const s = stairs[dock];
-  if (!s) return new THREE.Vector3(DOCKS[dock].pos[0], 0.6, DOCKS[dock].pos[2]);
+  if (!s) return new THREE.Vector3(docks[dock].pos[0], 0.6, docks[dock].pos[2]);
   return new THREE.Vector3(s.lo[0], 0.6, s.lo[1]);
 }
 
@@ -283,7 +287,7 @@ function placeCustomer(obj: THREE.Object3D, customer: Customer, now: number, sea
   if (path.length < 2) {
     const stand = path[0];
     const spread = ((customer.id % 5) - 2) * 1.1;
-    const yaw = DOCKS[customer.from].yaw;
+    const yaw = docks[customer.from].yaw;
     obj.position.set(stand.x + Math.cos(yaw) * spread, stand.y, stand.z - Math.sin(yaw) * spread);
     obj.rotation.y = yaw;
     return;
@@ -315,7 +319,7 @@ function placeCustomer(obj: THREE.Object3D, customer: Customer, now: number, sea
 // crowd reads as distinct people. Cloned per customer, tinted once from the
 // customer's stored hue.
 function makeCustomer(customer: Customer): THREE.Object3D | null {
-  const dock = DOCKS[customer.from];
+  const dock = docks[customer.from];
   const obj = character('awang_mamat', dock.pos[0], dock.pos[2], dock.yaw, DECK_Y);
   if (!obj) return null;
   const colour = new THREE.Color().setHSL(customer.shirt, 0.6, 0.5);
@@ -412,7 +416,7 @@ if (isTouch) {
 }
 
 const layouts = dockLayouts(villages);
-const game: GameState = createGame(DOCKS, layouts, 0);
+const game: GameState = createGame(docks, layouts, 0);
 const hud = {
   score: document.getElementById('hud-score'),
   delivered: document.getElementById('hud-delivered'),
@@ -480,7 +484,7 @@ function syncPassengers() {
 
   const target = game.aboard[0];
   if (target) {
-    const b = berthPoint(DOCKS[target.to]);
+    const b = berthPoint(docks[target.to]);
     marker.position.set(b[0], 4, b[2]);
     marker.visible = true;
   } else {
@@ -491,9 +495,9 @@ function syncPassengers() {
 function updateHud(prompt: string) {
   if (!hud.score) return;
   const objective = game.aboard.length
-    ? `Deliver to ${[...new Set(game.aboard.map((c) => DOCKS[c.to].name))].join(', ')}`
+    ? `Deliver to ${[...new Set(game.aboard.map((c) => docks[c.to].name))].join(', ')}`
     : game.waiting.length
-      ? `Pick up at ${DOCKS[game.waiting[0].from].name}`
+      ? `Pick up at ${docks[game.waiting[0].from].name}`
       : 'Cruise';
   const net = ` · ${connected ? 'online' : 'offline'}${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}`;
   const key = `${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${net}`;
@@ -509,7 +513,7 @@ function updateHud(prompt: string) {
 let prompt = '';
 function applyEvents(events: GameEvent[]) {
   for (const e of events) {
-    if (e.type === 'pickup') prompt = `${DOCKS[e.customer.from].name}: passenger boarded`;
+    if (e.type === 'pickup') prompt = `${docks[e.customer.from].name}: passenger boarded`;
     else prompt = `Delivered +${e.fare}`;
   }
   if (!events.length) return;
@@ -952,7 +956,7 @@ function frame() {
       emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
       emitNearbyWakes();
       for (const d of debris) stepBody(d.spec, d.body, STEP, t, debrisWater);
-      applyEvents(stepGame(game, dockedAt(boat), DOCKS, layouts, t, STEP));
+      applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
       t += STEP;
       acc -= STEP;
     }
@@ -967,7 +971,7 @@ function frame() {
         stepBody(d.spec, d.body, STEP, t, debrisWater);
         pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2);
       }
-      applyEvents(stepGame(game, dockedAt(boat), DOCKS, layouts, t, STEP));
+      applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
       t += STEP;
       acc -= STEP;
     }

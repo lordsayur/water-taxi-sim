@@ -41,11 +41,19 @@ export interface BridgeSegment {
 }
 
 export interface Village {
-  dock: Dock;
+  /**
+   * The Tambings in this village. A generated village has one; an authored
+   * region (shared/authoredVillage.ts) may have several, so a village is a set
+   * of loading points sharing one layout, not one dock.
+   */
+  docks: Dock[];
   /** The signature building for this village (tower, school or billboard). */
   special: string;
   buildings: Placement[];
+  /** Ordinary (black) bridge runs, drawn one bridge unit at a time. */
   segments: BridgeSegment[];
+  /** Flyover (orange) bridge runs: a road rising over its own span. */
+  flyovers: BridgeSegment[];
 }
 
 export interface VillageOptions {
@@ -198,6 +206,6 @@ export function buildVillages(docks: Dock[], options: VillageOptions = {}): Vill
     ]));
     segments.push({ from: at(0, origin), to: at(0, specialZ) });
 
-    return { dock, special, buildings, segments };
+    return { docks: [dock], special, buildings, segments, flyovers: [] };
   });
 }

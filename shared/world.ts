@@ -4,6 +4,7 @@ import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed,
 import { DECK_Y, pillarColliders, stairWall, type Collider, type Wall } from './prefabs';
 import { buildVillages, type Village } from './village';
 import { BRIDGE_SPAN, dockLayouts, modelFootprint, modelReceiver } from './villageLayout';
+import { worldDocks, worldVillages } from './worldDocks';
 import { createWake, emitWake, waterAt, type Wake } from './waves';
 
 /** A boat pose a client asks the server to place its boat at. */
@@ -70,6 +71,8 @@ export interface Player {
 /** The static collision of the village, built once and shared by every player. */
 export interface WorldGeometry {
   villages: Village[];
+  /** Every dock (Tambing) in the world, in the same order as the layouts. */
+  docks: Dock[];
   pillars: Collider[];
   walls: Wall[];
 }
@@ -84,19 +87,17 @@ export interface WorldOptions {
  * pure because shared/village.ts and shared/prefabs.ts are renderer-free.
  */
 export function buildWorldGeometry(seed = 1): WorldGeometry {
-  const villages = buildVillages(DOCKS, {
-    seed,
-    span: BRIDGE_SPAN,
-    footprint: modelFootprint,
-    receiver: modelReceiver,
-  });
+  const villages = worldVillages(seed);
+  const docks = worldDocks(villages);
   const pillars: Collider[] = [];
   const walls: Wall[] = [];
   for (const v of villages) {
-    const yaw = (v.dock.yaw * 180) / Math.PI;
-    pillars.push(...pillarColliders('tambing', v.dock.pos[0], v.dock.pos[2], yaw));
-    const wall = stairWall('tambing', v.dock.pos[0], v.dock.pos[2], yaw);
-    if (wall) walls.push(wall);
+    for (const d of v.docks) {
+      const yaw = (d.yaw * 180) / Math.PI;
+      pillars.push(...pillarColliders('tambing', d.pos[0], d.pos[2], yaw));
+      const wall = stairWall('tambing', d.pos[0], d.pos[2], yaw);
+      if (wall) walls.push(wall);
+    }
     for (const b of v.buildings) pillars.push(...pillarColliders(b.name, b.x, b.z, b.yaw));
     for (const s of v.segments) {
       const dx = s.to[0] - s.from[0];
@@ -110,8 +111,18 @@ export function buildWorldGeometry(seed = 1): WorldGeometry {
         pillars.push(...pillarColliders('bridge', s.from[0] + dx * f, s.from[1] + dz * f, byaw));
       }
     }
+    // Flyovers span their whole run as one composite, so place one per segment.
+    for (const s of v.flyovers) {
+      const dx = s.to[0] - s.from[0];
+      const dz = s.to[1] - s.from[1];
+      if (Math.hypot(dx, dz) < 1e-3) continue;
+      const byaw = (Math.atan2(dx, dz) * 180) / Math.PI;
+      const mx = (s.from[0] + s.to[0]) / 2;
+      const mz = (s.from[1] + s.to[1]) / 2;
+      pillars.push(...pillarColliders('flyover_bridge', mx, mz, byaw));
+    }
   }
-  return { villages, pillars, walls };
+  return { villages, docks, pillars, walls };
 }
 
 /** The world: every player's boat and game, stepped on the fixed timestep. */
@@ -141,7 +152,7 @@ export class World {
       name: name || `Captain ${id}`,
       boat: createBoat(pos),
       wake: createWake(),
-      game: createGame(DOCKS, this.layouts, 0),
+      game: createGame(this.geometry.docks, this.layouts, 0),
       events: [],
     };
     this.players.set(id, player);
@@ -186,7 +197,7 @@ export class World {
       collidePillars(p.boat, this.geometry.pillars);
       collideWalls(p.boat, this.geometry.walls);
       emitWake(p.wake, p.boat.pos[0], p.boat.pos[2], horizontalSpeed(p.boat), this.t);
-      p.events = stepGame(p.game, dockedAt(p.boat, DOCKS), DOCKS, this.layouts, this.t, dt);
+      p.events = stepGame(p.game, dockedAt(p.boat, this.geometry.docks), this.geometry.docks, this.layouts, this.t, dt);
       events.set(p.id, p.events);
     }
 

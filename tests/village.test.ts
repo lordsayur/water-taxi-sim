@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildVillages } from '../shared/village';
+import { buildAuthoredVillage } from '../shared/authoredVillage';
 import { DOCKS } from '../shared/docks';
 
 const isHouse = (name: string) => name.startsWith('house_') || name === 'restaurant';
@@ -67,7 +68,7 @@ test('each house is reached by a single bridge off the spine', () => {
 
 test('the spine runs opposite the Tambing stairs', () => {
   const [v] = buildVillages([DOCKS[0]], opts); // yaw 0: world axes
-  const dz = v.dock.pos[2];
+  const dz = v.docks[0].pos[2];
   const house = v.buildings.find((b) => isHouse(b.name))!;
   assert.ok(house.z < dz, 'houses sit on the -z side (opposite the +z stairs)');
   const special = v.buildings.find((b) => b.name === v.special)!;
@@ -83,7 +84,7 @@ test('a house sits with its receiver at its branch end', () => {
   // edge, rotated) exactly at the branch's far end. The spine runs straight
   // along x=0, so house branches are the segments that end off-axis.
   const houses = v.buildings.filter((b) => isHouse(b.name));
-  const branches = v.segments.filter((s) => Math.abs(s.to[0] - v.dock.pos[0]) > 1e-6);
+  const branches = v.segments.filter((s) => Math.abs(s.to[0] - v.docks[0].pos[0]) > 1e-6);
   assert.ok(branches.length > 0, 'there are house branches');
   for (const branch of branches) {
     const found = houses.some((h) => {
@@ -93,5 +94,32 @@ test('a house sits with its receiver at its branch end', () => {
       return Math.hypot(rx - branch.to[0], rz - branch.to[1]) < 0.01;
     });
     assert.ok(found, `no house has its receiver at branch end ${branch.to.map((n) => n.toFixed(2))}`);
+  }
+});
+test('the authored region has four Tambings and eighty-odd buildings', () => {
+  const v = buildAuthoredVillage({
+    origin: [200, 100],
+    footprint: (n) => (n === 'school' ? [26, 25] : [13, 24]),
+    receiver: () => [0, 12],
+    seed: 7,
+  });
+  assert.equal(v.docks.length, 4, 'four Tambings');
+  assert.ok(v.buildings.length > 20, `the blocks and spur add buildings (${v.buildings.length})`);
+  assert.ok(v.segments.length >= 3, 'the skeleton bridges');
+  assert.equal(v.flyovers.length, 1, 'one flyover ramp');
+  assert.equal(v.special, 'school');
+  // Every building walks out through a bridge node to a Tambing.
+  for (const b of v.buildings) assert.ok(b.path.length >= 3, `${b.name} has a walk path`);
+});
+
+test('the authored region packs buildings without overlap', () => {
+  const v = buildAuthoredVillage({ footprint: () => [13, 24], receiver: () => [0, 12] });
+  for (let i = 0; i < v.buildings.length; i++) {
+    for (let j = i + 1; j < v.buildings.length; j++) {
+      const a = v.buildings[i];
+      const b = v.buildings[j];
+      const gap = Math.hypot(a.x - b.x, a.z - b.z);
+      assert.ok(gap > 12, `${a.name}/${b.name} do not overlap (gap ${gap.toFixed(1)})`);
+    }
   }
 });

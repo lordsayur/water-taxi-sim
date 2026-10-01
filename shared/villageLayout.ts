@@ -57,14 +57,19 @@ export interface VillageResult {
  * to or from. Pure, so the server and client derive the same walk paths.
  */
 export function dockLayouts(villages: Village[]): DockLayout[] {
-  return villages.map((v) => {
-    const yaw = (v.dock.yaw * 180) / Math.PI;
-    const stair = stairFor('tambing', v.dock.pos[0], v.dock.pos[2], yaw, DECK_Y);
-    const wait: [number, number] = stair ? [stair.hi[0], stair.hi[1]] : [v.dock.pos[0], v.dock.pos[2]];
+  const layouts: DockLayout[] = [];
+  for (const v of villages) {
+    // Every dock in the village shares the village's buildings and walk paths.
     const buildings = v.buildings.map((b) => ({
       centre: [b.x, b.z] as [number, number],
       path: b.path,
     }));
-    return { wait, buildings };
-  });
+    for (const d of v.docks) {
+      const yaw = (d.yaw * 180) / Math.PI;
+      const stair = stairFor('tambing', d.pos[0], d.pos[2], yaw, DECK_Y);
+      const wait: [number, number] = stair ? [stair.hi[0], stair.hi[1]] : [d.pos[0], d.pos[2]];
+      layouts.push({ wait, buildings });
+    }
+  }
+  return layouts;
 }
