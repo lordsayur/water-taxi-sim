@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { COMPOSITES, DECK_Y, MANIFEST, PREFAB_SCALE, assemble, measure, pillarColliders, placePrefab, scaleFor, stairFor, stairWall } from '../client/prefabs';
-import { STAIR_FOOT, STAIR_SIDE } from '../shared/docks';
+import { BERTH_Z, STAIR_FOOT } from '../shared/docks';
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -109,11 +109,14 @@ test('the Tambing measures one stair run with a waterline low end', () => {
 });
 
 test('the stair low end sits at the dock berth distance', () => {
-  // The boat ties up broadside at the stair's waterline foot: berthPoint must
-  // land STAIR_SIDE out on local +x and STAIR_FOOT out on local +z.
+  // The berth is on the stair centreline, just out from its waterline foot, so
+  // the boat ties up at the stair. The stair lo lands STAIR_FOOT out on +z.
   const s = stairFor('tambing', 0, 0, 0, DECK_Y)!;
   near(Math.abs(s.lo[1]), STAIR_FOOT, 0.75);
-  near(STAIR_SIDE, 2.6);
+  // The berth must clear the stair's collision wall, hull radius 0.75 plus the
+  // stair half-width, or the docked boat would sit inside the stair.
+  const wallR = (MANIFEST.tambing.stair!.width / 2) * PREFAB_SCALE;
+  assert.ok(BERTH_Z - STAIR_FOOT >= 0.75 + wallR - 0.05, `berth ${BERTH_Z} clears the stair wall`);
 });
 
 test('stairWall turns with the instance and carries the stair half-width', () => {
