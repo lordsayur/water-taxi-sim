@@ -274,6 +274,17 @@ function placeCustomer(obj: THREE.Object3D, customer: Customer, now: number, sea
   const seatW = attach === 'none' ? null : seatPosition(seat, seatWorld).clone();
   const path = attach === 'end' ? [...nodes, seatW!] : attach === 'start' ? [seatW!, ...nodes] : nodes;
 
+  // A standing customer (waiting) has a single-node path: place them there, fanned
+// out along the Tambing deck so a queue reads as distinct people, not a stack.
+  if (path.length < 2) {
+    const stand = path[0];
+    const spread = ((customer.id % 5) - 2) * 1.1;
+    const yaw = DOCKS[customer.from].yaw;
+    obj.position.set(stand.x + Math.cos(yaw) * spread, stand.y, stand.z - Math.sin(yaw) * spread);
+    obj.rotation.y = yaw;
+    return;
+  }
+
   // Cumulative lengths for even pacing across uneven segments.
   const seg: number[] = [];
   let total = 0;
