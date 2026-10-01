@@ -8,8 +8,9 @@ import type { BoatInput } from './boat';
 // snapshots the server returns. Nothing about the world's truth travels the
 // other way.
 
-/** Snapshots per second the server broadcasts. */
-export const SNAPSHOT_HZ = 30;
+/** Snapshots per second the server broadcasts. The client interpolates between
+ * them, so a higher rate means smoother motion at the cost of bandwidth. */
+export const SNAPSHOT_HZ = 60;
 
 /** Client -> server message names and payloads. */
 export interface ClientMessages {
