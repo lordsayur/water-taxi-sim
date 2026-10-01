@@ -9,8 +9,12 @@ import type { Dock } from './docks';
 // design sketch. One ordered source, so the dock list the game steps and the
 // walk layouts it indexes stay in step.
 
-/** World [x, z] the authored region sits at, clear of the generated villages. */
-const REGION_ORIGIN: [number, number] = [120, -40];
+/**
+ * World [x, z] the authored region sits at. The region is ~250 x 360 m and the
+ * generated villages reach out to x ~245 (the school village), so it is placed
+ * east of them with its west edge at x ~312, a clear channel between the two.
+ */
+const REGION_ORIGIN: [number, number] = [320, 0];
 
 export function worldVillages(seed = 1): Village[] {
   return [
