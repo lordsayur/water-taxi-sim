@@ -41,6 +41,14 @@ export function assemble(name: string, sources: Map<string, THREE.Object3D>): TH
     const src = sources.get(part.name);
     if (!src) return null; // a composite is all-or-nothing
     const clone = src.clone(true);
+    if (part.scale) clone.scale.set(part.scale[0], part.scale[1], part.scale[2]);
+    if (part.rot) {
+      clone.rotation.set(
+        THREE.MathUtils.degToRad(part.rot[0]),
+        THREE.MathUtils.degToRad(part.rot[1]),
+        THREE.MathUtils.degToRad(part.rot[2]),
+      );
+    }
     clone.position.set(part.offset[0], part.offset[1], part.offset[2]);
     group.add(clone);
   }

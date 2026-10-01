@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/html';
 import { MODEL_NAMES, modelLineup, modelStory } from './modelStory';
-import { MANIFEST, measure } from './prefabs';
+import { COMPOSITES, MANIFEST, measure } from './prefabs';
 
 // One story per exported custom model, each rendered on the game's water so the
 // height relative to the waterline is visible. Every placement goes through
@@ -50,12 +50,18 @@ export const pier_shield: Story = make('pier_shield');
 // The composite unit: the pier kit's ramp on two pillars, as one walkway span.
 export const bridge: Story = { name: 'bridge (with boat)', render: () => modelStory('bridge', { boat: true }) };
 
+// The flyover: a road rising over its own span, a bridge at several heights.
+export const flyover_bridge: Story = {
+  name: 'flyover bridge (with boat)',
+  render: () => modelStory('flyover_bridge', { boat: true, orbit: { distance: 46, pitch: 0.3 } }),
+};
+
 // The prefab table: every measured model's size and floor height, before any
 // placement. This is the source of truth the game and the stories both read.
 export const Manifest: Story = {
   name: 'Prefab manifest',
   render: () => {
-    const names = [...Object.keys(MANIFEST), 'bridge'].sort();
+    const names = [...Object.keys(MANIFEST), ...Object.keys(COMPOSITES)].sort();
     const rows = names
       .map((name) => {
         const m = measure(name);

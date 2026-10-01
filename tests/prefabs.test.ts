@@ -141,3 +141,62 @@ test('stairFor returns world ends at the waterline and near the deck', () => {
   near(s.loY, 0);
   assert.ok(s.hiY > 0 && s.hiY <= DECK_Y + 1e-6, `hiY=${s.hiY}`);
 });
+
+test('the flyover bridge is a level span, ramps up, top spans, ramps down, level span', () => {
+  const parts = COMPOSITES.flyover_bridge;
+  const slabs = parts
+    .filter((p) => p.name === 'pier_ramp')
+    .sort((a, b) => a.offset[2] - b.offset[2]);
+  assert.equal(slabs.length, 8, 'eight spans');
+  const slope = slabs.map((s) => Math.round(s.rot?.[0] ?? 0));
+  // Two level at the base, two ramps up, two level at the top, two ramps down,
+  // two level at the base: 0,-30,-30,0,0,30,30,0.
+  assert.deepEqual(slope, [0, -30, -30, 0, 0, 30, 30, 0]);
+  const y = slabs.map((s) => Math.round(s.offset[1] * 100) / 100);
+  // The low spans share the base height; the top two share the raised height.
+  assert.equal(y[0], y[7], 'both base spans level');
+  assert.equal(y[3], y[4], 'both top spans level');
+  assert.ok(y[3] > y[0], 'the top is above the base');
+  // The ramps climb continuously between the base and the top.
+  assert.ok(y[1] > y[0] && y[2] > y[1] && y[3] > y[2], 'up-ramps climb');
+  assert.ok(y[4] > y[5] && y[5] > y[6] && y[6] > y[7], 'down-ramps descend');
+});
+
+test('every flyover span is railed, with pillars on the base, ramps and ends', () => {
+  const parts = COMPOSITES.flyover_bridge;
+  const count = (n: string) => parts.filter((p) => p.name === n).length;
+  assert.equal(count('pier_rail'), 16, 'two rails per span');
+  assert.equal(count('pier_shield'), 32, 'two shields per rail end');
+  // Base spans (2 pairs), ramps (2 pairs each, 4 ramps), plus one pillar at each
+  // end of the raised top spans.
+  const pillars = parts.filter((p) => p.name.startsWith('pier_pillar'));
+  assert.equal(pillars.length, 14, 'base + ramp pairs, plus the two raised ends');
+  // The raised top spans are clear in the middle: no pillar stands between the
+  // two end pillars of the top level (|z| < 5 is the open underpass).
+  const underTop = pillars.filter((p) => Math.abs(p.offset[2]) < 5);
+  assert.equal(underTop.length, 0, 'the raised middle is clear for the boat');
+  // Both end pillars of the top level exist, one on each side.
+  const ends = pillars.filter((p) => Math.abs(p.offset[2]) > 5);
+  assert.ok(ends.some((p) => p.offset[2] < 0) && ends.some((p) => p.offset[2] > 0));
+});
+
+test('the flyover is measured from its base, not its raised top', () => {
+  const m = measure('flyover_bridge');
+  // The whole run sits on its pillars; its base is at the waterline.
+  assert.equal(m.foot, 0);
+  // Levelling uses the base level, so the raised top does not sink the unit.
+  assert.ok(m.deck !== null && m.deck < m.top, 'deck is the base, top is the overpass');
+  // The run is longer than a single bridge span.
+  assert.ok(m.max[2] - m.min[2] > 30, 'the flyover spans several bridge lengths');
+});
+
+test('boat collides with the flyover legs, not its decks or rails', () => {
+  const parts = COMPOSITES.flyover_bridge;
+  // Only pillars collide; a deck slab or rail overhead must not block the boat.
+  const solid = parts.filter((p) => p.collide !== false);
+  assert.ok(solid.every((p) => p.name.startsWith('pier_pillar')), 'only pillars collide');
+  const colliders = pillarColliders('flyover_bridge', 0, 0, 0);
+  // Every pillar contributes two collider ends.
+  const pillars = parts.filter((p) => p.name.startsWith('pier_pillar')).length;
+  assert.equal(colliders.length, pillars * 2);
+});
