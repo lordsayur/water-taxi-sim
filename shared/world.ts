@@ -1,6 +1,6 @@
 import { DOCKS, berthPoint, dockedAt, type Dock } from './docks';
 import { createGame, stepGame, transferProgress, type DockLayout, type GameEvent, type GameState } from './game';
-import { collidePillars, collideWalls, createBoat, horizontalSpeed, stepBoat, type Body, type BoatInput } from './boat';
+import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, stepBoat, type Body, type BoatInput } from './boat';
 import { DECK_Y, pillarColliders, stairWall, type Collider, type Wall } from './prefabs';
 import { buildVillages, type Village } from './village';
 import { BRIDGE_SPAN, dockLayouts, modelFootprint, modelReceiver } from './villageLayout';
@@ -11,6 +11,10 @@ import { createWake, emitWake, waterAt, type Wake } from './waves';
 // authoritative copy; a client may run the same code locally for prediction. A
 // snapshot is a small serialisable view that a client renders other players
 // from, so nothing here imports a renderer.
+
+/** Two boats cannot touch beyond this centre distance (hull length + margin),
+ * the broad-phase cutoff for boat-vs-boat collision. */
+export const BOAT_CONTACT = 10;
 
 /** A boat snapshot: enough to draw another player's boat. */
 export interface BoatState {
@@ -161,6 +165,21 @@ export class World {
       p.events = stepGame(p.game, dockedAt(p.boat, DOCKS), DOCKS, this.layouts, this.t, dt);
       events.set(p.id, p.events);
     }
+
+    // Boat-vs-boat collisions, once per unique pair. The collision moves both
+// hulls (momentum exchange), so pairs are resolved after everyone has moved.
+// Broad-phase: only boats within BOAT_CONTACT of each other can touch, so cost
+// stays near-linear as the crowd grows.
+    const boats = [...this.players.values()];
+    for (let i = 0; i < boats.length; i++) {
+      for (let j = i + 1; j < boats.length; j++) {
+        const a = boats[i].boat;
+        const b = boats[j].boat;
+        if (Math.hypot(a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]) > BOAT_CONTACT) continue;
+        collideBoat(a, b);
+      }
+    }
+
     this.t += dt;
     return events;
   }

@@ -132,11 +132,15 @@ async function loadModels(): Promise<void> {
   buildDriver();
 }
 
-// The boat's driver: Awang Bro stands at the helm, at the stern (boat local -z),
-// parented to the boat so he heaves with the hull. Placed through the prefab
-// layer to the boat deck (local y=0), scaled to life size, facing the bow.
+// A fresh driver character for a boat: Awang Bro at the helm (boat local -z),
+// life-sized and facing the bow. Used for the local boat and every remote one.
+function makeDriver(): THREE.Object3D | null {
+  return character('awang_bro', 0, -1.7, 0, 0);
+}
+
+// The boat's driver, parented to the boat so he heaves with the hull.
 function buildDriver(): void {
-  const driver = character('awang_bro', 0, -1.7, 0, 0);
+  const driver = makeDriver();
   if (driver) boatGroup.add(driver);
 }
 
@@ -544,6 +548,10 @@ interface RemoteBoat {
   prev: SnapshotBoat;
   next: SnapshotBoat;
   at: number;
+  /** Its interpolated world pose, for local collision and wake emission. */
+  body: Body;
+  /** Whether a driver has been added (the GLBs load asynchronously). */
+  driver: boolean;
 }
 
 const SNAPSHOT_MS = 1000 / SNAPSHOT_HZ;
@@ -553,6 +561,10 @@ let connected = false;
 let selfPrev: SnapshotBoat | null = null;
 let selfNext: SnapshotBoat | null = null;
 let selfAt = 0;
+
+// Only players within this radius of the local boat get their wake simulated
+// and their hull collided with, so the cost stays flat as the crowd grows.
+const NEAR_RADIUS = 5;
 
 function toSnapshot(b: { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; vx: number; vy: number; vz: number }): SnapshotBoat {
   return { x: b.x, y: b.y, z: b.z, q: new THREE.Quaternion(b.qx, b.qy, b.qz, b.qw), vx: b.vx, vy: b.vy, vz: b.vz };
@@ -565,7 +577,16 @@ function makeRemoteBoat(id: number): RemoteBoat {
   const tag = makeNameTag();
   tag.position.y = 2.2; // above the driver's head
   const start: SnapshotBoat = { x: 0, y: 0, z: 0, q: new THREE.Quaternion(), vx: 0, vy: 0, vz: 0 };
-  return { group, tag, name: '', prev: start, next: start, at: 0 };
+  return {
+    group,
+    tag,
+    name: '',
+    prev: start,
+    next: start,
+    at: 0,
+    body: createBoat([0, 0, 0]),
+    driver: false,
+  };
 }
 
 function onSnapshot(snap: WorldSnapshot) {
@@ -614,6 +635,19 @@ function interp(out: { pos: [number, number, number]; q: [number, number, number
 const tmpQuat = new THREE.Quaternion();
 const pose = { pos: [0, 0, 0] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number] };
 
+function updateRemotePoses(nowMs: number) {
+  for (const remote of remoteBoats.values()) {
+    const alpha = Math.min(1, (nowMs - remote.at) / SNAPSHOT_MS);
+    interp(pose, remote.prev, remote.next, alpha);
+    const r = remote.body;
+    r.pos = [pose.pos[0], pose.pos[1], pose.pos[2]];
+    r.q = [pose.q[0], pose.q[1], pose.q[2], pose.q[3]];
+    // Velocity from the snapshot endpoints, at their sample spacing.
+    r.vel = [(remote.next.x - remote.prev.x) / (SNAPSHOT_MS / 1000), 0, (remote.next.z - remote.prev.z) / (SNAPSHOT_MS / 1000)];
+  }
+}
+
+// Draw each remote boat at its interpolated pose, with its driver and name tag.
 function updateRemoteBoats(nowMs: number) {
   for (const remote of remoteBoats.values()) {
     const alpha = Math.min(1, (nowMs - remote.at) / SNAPSHOT_MS);
@@ -625,6 +659,30 @@ function updateRemoteBoats(nowMs: number) {
     remote.tag.visible = connected && remote.name !== '';
     remote.tag.position.set(pose.pos[0], pose.pos[1] + 2.2, pose.pos[2]);
     setNameTag(remote.tag, remote.name);
+
+    // The GLBs load asynchronously, so add this boat's driver once they are in.
+    if (!remote.driver && models.size > 0) {
+      const driver = makeDriver();
+      if (driver) {
+        remote.group.add(driver);
+        remote.driver = true;
+      }
+    }
+  }
+}
+
+// Emit wake sources for nearby remote boats into the one shared wake buffer the
+// water shader draws, so their trails show. Only boats within NEAR_RADIUS of the
+// local boat are considered, so the cost stays flat as the crowd grows. Boat
+// collisions are resolved by the server (it owns the poses), so they are not
+// pushed locally here.
+function emitNearbyWakes() {
+  for (const remote of remoteBoats.values()) {
+    const dx = remote.body.pos[0] - boat.pos[0];
+    const dz = remote.body.pos[2] - boat.pos[2];
+    if (Math.hypot(dx, dz) > NEAR_RADIUS) continue;
+    const speed = Math.hypot(remote.body.vel[0], remote.body.vel[2]);
+    emitWake(wake, remote.body.pos[0], remote.body.pos[2], speed, t);
   }
 }
 
@@ -832,11 +890,14 @@ function frame() {
   if (connected) {
     // Server-authoritative: the boat poses come from snapshots, so the hull is
     // not simulated here. Everything else the game needs locally still ticks:
-    // debris drifts, the wake is emitted for the water shader, and the passenger
-    // game runs on the snapshot boat position so fares stay local and per-player.
+    // debris drifts, wakes are emitted for the water shader, nearby remote boats
+    // push the local hull, and the passenger game runs on the snapshot position
+    // so fares stay local and per-player.
     applySelfSnapshot(nowMs);
+    updateRemotePoses(nowMs);
     while (acc >= STEP) {
       emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
+      emitNearbyWakes();
       for (const d of debris) stepBody(d.spec, d.body, STEP, t, debrisWater);
       applyEvents(stepGame(game, dockedAt(boat), DOCKS, layouts, t, STEP));
       t += STEP;

@@ -256,6 +256,57 @@ export interface Pillar {
   r: number;
 }
 
+/**
+ * Resolve a collision between two boat hulls and move BOTH, exchanging momentum
+ * like two floating hulls bumping, not bouncing one off an immovable rock. The
+ * boats have equal mass, so the penetration is split between them and each takes
+ * an equal-and-opposite impulse along the contact normal. Returns true on
+ * contact.
+ */
+export function collideBoat(a: Body, b: Body): boolean {
+  const ea = hullEnds(a);
+  const eb = hullEnds(b);
+  const { hx, hz, wx, wz } = closestBetweenSegments(ea.ax, ea.az, ea.bx, ea.bz, eb.ax, eb.az, eb.bx, eb.bz);
+  let nx = hx - wx;
+  let nz = hz - wz;
+  let d = Math.hypot(nx, nz);
+  const min = HULL_RADIUS * 2;
+  if (d >= min) return false;
+  if (d < 1e-6) {
+    nx = 1;
+    nz = 0;
+    d = 0;
+  } else {
+    nx /= d;
+    nz /= d;
+  }
+
+  // Split the overlap: push each hull out by half along the normal.
+  const half = (min - d) / 2;
+  a.pos[0] += nx * half;
+  a.pos[2] += nz * half;
+  b.pos[0] -= nx * half;
+  b.pos[2] -= nz * half;
+
+  // Equal-mass impulse along the normal, with a soft restitution so a bump
+  // nudges rather than launches. Only apply when the hulls are closing.
+  const rvx = a.vel[0] - b.vel[0];
+  const rvz = a.vel[2] - b.vel[2];
+  const vn = rvx * nx + rvz * nz;
+  if (vn < 0) {
+    const RESTITUTION = 0.35;
+    const j = (-(1 + RESTITUTION) * vn) / 2; // equal mass 1
+    a.vel[0] += nx * j;
+    a.vel[2] += nz * j;
+    b.vel[0] -= nx * j;
+    b.vel[2] -= nz * j;
+    // A glancing hit yaws both hulls, each the other way.
+    a.omega[1] += (ea.abx * nz - ea.abz * nx) * vn * 0.012;
+    b.omega[1] -= (eb.abx * nz - eb.abz * nx) * vn * 0.012;
+  }
+  return true;
+}
+
 /** A static wall in plan view: a segment the boat's hull stays off by its
  * radius plus the wall's own half-thickness `r`. */
 export interface Wall {

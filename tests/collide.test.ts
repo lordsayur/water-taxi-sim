@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { collidePillars, collideWalls, createBoat, horizontalSpeed } from '../shared/boat';
+import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed } from '../shared/boat';
 
 test('a boat driving straight at a pillar is stopped and pushed clear', () => {
   const boat = createBoat([0, 0, 0]);
@@ -72,4 +72,28 @@ test('a wall held well off the hull leaves the boat alone', () => {
   boat.vel = [0, 0, 4];
   assert.equal(collideWalls(boat, [{ x1: -2, z1: 12, x2: 2, z2: 12, r: 0.65 }]), 0);
   assert.equal(boat.pos[2], 0);
+});
+test('two boats bump, exchanging momentum rather than bouncing off a rock', () => {
+  // A drives forward (+z) into the SIDE of B, which sits broadside so the
+  // contact normal is along z. Both must move apart, and B — the one hit — must
+  // gain forward speed, not act like a fixed wall.
+  const a = createBoat([0, 0, 0]);
+  a.vel = [0, 0, 3];
+  const b = createBoat([0, 0, 4], Math.PI / 2); // broadside: axis along x
+  const hit = collideBoat(a, b);
+  assert.equal(hit, true, 'A bow overlaps B side');
+  assert.ok(b.pos[2] > 4, `B was pushed forward (z=${b.pos[2].toFixed(2)})`);
+  assert.ok(a.pos[2] < 0, `A was pushed back (z=${a.pos[2].toFixed(2)})`);
+  assert.ok(b.vel[2] > 0, `B gained forward speed (vz=${b.vel[2].toFixed(2)})`);
+  assert.ok(a.vel[2] < 3, `A slowed (vz=${a.vel[2].toFixed(2)})`);
+  // Equal mass: the pair's centre of mass does not drift (only a split push).
+  assert.ok(Math.abs(a.pos[2] + b.pos[2] - 4) < 1e-6, 'no net translation of the pair');
+});
+
+test('distant boats do not touch', () => {
+  const a = createBoat([0, 0, 0]);
+  const b = createBoat([0, 0, 20]);
+  assert.equal(collideBoat(a, b), false);
+  assert.equal(a.pos[2], 0);
+  assert.equal(b.pos[2], 20);
 });
