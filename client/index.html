@@ -35,6 +35,7 @@
   <body>
     <canvas id="app"></canvas>
     <div id="hud">
+      <div id="hud-name"></div>
       <div class="hud-row">
         <span class="hud-label">Score</span><span id="hud-score">0</span>
         <span class="hud-label">Trips</span><span id="hud-delivered">0</span>
@@ -42,6 +43,9 @@
       </div>
       <div id="hud-objective">Pick up at…</div>
       <div id="hud-prompt"></div>
+    </div>
+    <div id="hud-speed">
+      <span id="hud-speed-value">0</span><span id="hud-speed-unit">km/h</span>
     </div>
     <div id="name-prompt" class="visible">
       <label for="name-input">Your name</label>

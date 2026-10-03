@@ -433,11 +433,13 @@ if (isTouch) {
 const layouts = villageLayouts();
 const game: GameState = createGame(docks, layouts, 0);
 const hud = {
+  name: document.getElementById('hud-name'),
   score: document.getElementById('hud-score'),
   delivered: document.getElementById('hud-delivered'),
   time: document.getElementById('hud-time'),
   objective: document.getElementById('hud-objective'),
   prompt: document.getElementById('hud-prompt'),
+  speed: document.getElementById('hud-speed-value'),
 };
 let lastHud = '';
 
@@ -515,9 +517,13 @@ function updateHud(prompt: string) {
       ? `Pick up at ${docks[game.waiting[0].from].name}`
       : 'Cruise';
   const net = ` · ${connected ? 'online' : 'offline'}${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}`;
-  const key = `${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${net}`;
+  const key = `${myName}|${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${net}`;
+  // Speed changes every frame, so it updates outside the change gate; the rest
+  // only touches the DOM when a displayed value actually differs.
+  if (hud.speed) hud.speed.textContent = String(Math.round(horizontalSpeed(boat) * 3.6));
   if (key === lastHud) return;
   lastHud = key;
+  if (hud.name) hud.name.textContent = myName;
   hud.score!.textContent = String(game.score);
   hud.delivered!.textContent = String(game.delivered);
   hud.time!.textContent = `${Math.floor(game.elapsed)}s`;
@@ -700,14 +706,8 @@ function emitRemoteWakes() {
   }
 }
 
-// This player's own name tag, drawn above their boat.
-function updateSelfTag() {
-  const show = myName !== '';
-  myTag.visible = show;
-  if (!show) return;
-  myTag.position.set(boat.pos[0], boat.pos[1] + 2.2, boat.pos[2]);
-  setNameTag(myTag, myName);
-}
+// This player's own name is shown in the top-left HUD, not above their boat;
+// only other players' boats carry a floating name tag.
 
 // When online, this player's boat is wherever the server says it is, blended
 // between snapshots. Returns true when it took over from the local simulation.
@@ -786,11 +786,11 @@ addEventListener('beforeunload', savePose);
 setInterval(savePose, 3000);
 
 // --- Player name -----------------------------------------------------------
-// The name is shown above every boat. It is sent to the server, which echoes it
-// in snapshots, so the tag above a remote boat is the name that player chose.
+// The name is shown in the top-left HUD for this player and above every other
+// player's boat. It is sent to the server, which echoes it in snapshots, so the
+// tag above a remote boat is the name that player chose.
 const NAME_KEY = 'water-taxi:name';
 let myName = localStorage.getItem(NAME_KEY) ?? '';
-const myTag = makeNameTag();
 
 function makeNameTag(): THREE.Sprite {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true }));
@@ -1002,7 +1002,6 @@ function frame() {
   recycleFar();
   syncPassengers();
   updateRemoteBoats(nowMs);
-  updateSelfTag();
   updateHud(prompt);
 
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(boatGroup.quaternion);

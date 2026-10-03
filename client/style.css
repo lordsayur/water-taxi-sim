@@ -24,6 +24,14 @@ body {
   user-select: none;
 }
 
+#hud-name {
+  margin-bottom: 0.35rem;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.8;
+}
+
 .hud-row {
   display: flex;
   gap: 0.5rem;
@@ -53,6 +61,28 @@ body {
   min-height: 1.5em;
   margin-top: 0.2rem;
   color: #9fe6bb;
+}
+
+/* Boat speed, centred at the top of the screen. */
+#hud-speed {
+  position: fixed;
+  top: 0.9rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  color: #eef4f8;
+  font: 600 26px/1 system-ui, sans-serif;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+  pointer-events: none;
+  user-select: none;
+}
+
+#hud-speed-unit {
+  margin-left: 0.25rem;
+  font-size: 13px;
+  font-weight: 500;
+  opacity: 0.7;
+  letter-spacing: 0.04em;
 }
 
 /* On-screen controls: only shown on touch devices, so a mouse/keyboard
