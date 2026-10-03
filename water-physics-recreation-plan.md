@@ -212,11 +212,11 @@ Forward drag is far lower than side drag. That acts as the keel: the boat carves
 
 ### 5.2 Thrust (outboard)
 
-- Propeller at body (0, −0.45, −4.1). Thrust 3500 N at full throttle; reverse is −0.5 throttle. Maximum steer 0.5 rad.
+- Propeller at body (0, −0.45, −4.1). Thrust 4500 N at full throttle; reverse is −0.5 throttle. Maximum steer 0.5 rad.
 - Apply thrust **only if the propeller is under water** (`water(prop).height > prop.y`).
 - Direction in the body frame: `(sin(steer·0.5), 0, cos(steer·0.5)) · THRUST · throttle`, applied at the propeller point through `extra`. Being low and at the stern, it gives realistic bow-up squat and turning.
 - **Sign check:** with the camera behind the boat looking along +z, screen-right is −x. The "right" key must give steer = +1, which pushes the stern towards +x so the bow swings towards −x. Verify on screen.
-- Result: about 9 m/s (17 knots) top speed, and turning is possible from a standstill.
+- Result: about 12.4 m/s (24 knots) top speed, and turning is possible from a standstill.
 
 ### 5.3 Controls
 
@@ -398,7 +398,7 @@ update the camera; sky dome to the camera; render
 
 1. All unit tests pass (12 in the prototype).
 2. Idle: the boat heaves and pitches in step with the drawn waves, with no visible gap or clipping between hull and water, and no water inside the hull from any camera angle (section 6.5 checks).
-3. Full throttle: about 9 m/s, bow lifts slightly, the V wake opens at about 19.5° behind the boat, and a foam trail follows the propeller.
+3. Full throttle: about 12.4 m/s, bow lifts slightly, the V wake opens at about 19.5° behind the boat, and a foam trail follows the propeller.
 4. Turning: the boat heels into the turn, and crossing its own wake visibly rocks it.
 5. Debris: logs sit low, buoys ride high, everything bobs and tilts as the wake reaches it, and the boat shoves debris aside.
 6. The camera orbits, zooms, and resets, and never goes below the water.

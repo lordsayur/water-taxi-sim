@@ -131,7 +131,7 @@ export const BOAT = {
   offset: 0,
   drag: [600, 700, 80] as V3,
   angularDamping: 0.5,
-  thrust: 3500,
+  thrust: 4500,
   reverse: -0.5,
   maxSteer: 0.5,
   prop: [0, -0.45, -4.1] as V3,
@@ -186,6 +186,14 @@ export function horizontalSpeed(boat: Body): number {
 const HULL_RADIUS = 0.75;
 const HULL_A: V3 = [0, 0, -4];
 const HULL_B: V3 = [0, 0, 3.6];
+
+/**
+ * Roll rate a boat gains per m/s of closing speed in a hull collision. The
+ * waterplane rights a hull from an initial roll of roughly 5.6 rad/s on calm
+ * water (4.9 on waves), so this makes a broadside at the boat's top speed
+ * turtle it while a low-speed bump only heels it.
+ */
+const ROLL_PER_CLOSING = 0.7;
 
 export function pushAside(boat: Body, body: Body, radius: number): boolean {
   const a: V3 = [boat.pos[0] + HULL_A[0], 0, boat.pos[2] + HULL_A[2]];
@@ -288,13 +296,13 @@ export function collideBoat(a: Body, b: Body): boolean {
   b.pos[0] -= nx * half;
   b.pos[2] -= nz * half;
 
-  // Equal-mass impulse along the normal, with a soft restitution so a bump
-  // nudges rather than launches. Only apply when the hulls are closing.
+  // Equal-mass impulse along the normal, with a restitution so a solid hit
+  // shoves hard. Only apply when the hulls are closing.
   const rvx = a.vel[0] - b.vel[0];
   const rvz = a.vel[2] - b.vel[2];
   const vn = rvx * nx + rvz * nz;
   if (vn < 0) {
-    const RESTITUTION = 0.35;
+    const RESTITUTION = 0.6;
     const j = (-(1 + RESTITUTION) * vn) / 2; // equal mass 1
     a.vel[0] += nx * j;
     a.vel[2] += nz * j;
@@ -303,6 +311,25 @@ export function collideBoat(a: Body, b: Body): boolean {
     // A glancing hit yaws both hulls, each the other way.
     a.omega[1] += (ea.abx * nz - ea.abz * nx) * vn * 0.012;
     b.omega[1] -= (eb.abx * nz - eb.abz * nx) * vn * 0.012;
+
+    // A hard hit also rolls the hulls: the impulse lands near the waterline,
+    // below the centre of mass, so boats heel over and a fast broadside can
+    // turtle one, which the waves then finish. The roll rate is a fixed fraction
+    // of the closing speed, capped so a very fast ram does not spin them
+    // absurdly. Each rolls away from the other, so they foul and spin apart
+    // rather than staying upright.
+    // ponytail: roll = closing speed, not a rigid off-centre contact impulse.
+    // Upgrade: a real contact solver with a lever arm and mass.
+    const closing = Math.min(-vn, 12);
+    const tip = (body: Body, impactX: number, impactZ: number) => {
+      const f = rotate(body.q, [0, 0, 1]);
+      // Which side of the hull's forward axis the impact lands on decides the
+      // tip direction: the y of forward x impact.
+      const side = f[2] * impactX - f[0] * impactZ;
+      body.omega = v3.add(body.omega, v3.scale(f, Math.sign(side) * closing * ROLL_PER_CLOSING));
+    };
+    tip(a, nx, nz);
+    tip(b, -nx, -nz);
   }
   return true;
 }

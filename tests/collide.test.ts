@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed } from '../shared/boat';
+import { boatSpec, collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBody } from '../shared/boat';
+import { createWake, flatWater, waterAt } from '../shared/waves';
 
 test('a boat driving straight at a pillar is stopped and pushed clear', () => {
   const boat = createBoat([0, 0, 0]);
@@ -96,4 +97,38 @@ test('distant boats do not touch', () => {
   assert.equal(collideBoat(a, b), false);
   assert.equal(a.pos[2], 0);
   assert.equal(b.pos[2], 20);
+});
+
+test('a fast broadside collision flips a boat', () => {
+  // A drives +x into B's side at the boat's top speed. The impact rolls the
+  // hulls hard; buoyancy cannot right a roll past ~90 degrees, so one turtles.
+  const wake = createWake();
+  const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 1);
+  const a = createBoat([-4, 0, 0], Math.PI / 2);
+  a.vel = [12.4, 0, 0];
+  const b = createBoat([0, 0, 0]);
+  assert.equal(collideBoat(a, b), true);
+  let minUp = 1;
+  const dt = 1 / 120;
+  for (let i = 0; i < 120 * 6; i++) {
+    stepBody(boatSpec(), a, dt, i * dt, water);
+    stepBody(boatSpec(), b, dt, i * dt, water);
+    minUp = Math.min(minUp, rotate(a.q, [0, 1, 0])[1], rotate(b.q, [0, 1, 0])[1]);
+  }
+  assert.ok(minUp < 0, `a hull rolled past 90 degrees (min up=${minUp.toFixed(2)})`);
+});
+
+test('a slow bump does not flip a boat', () => {
+  const a = createBoat([-4, 0, 0], Math.PI / 2);
+  a.vel = [3, 0, 0];
+  const b = createBoat([0, 0, 0]);
+  collideBoat(a, b);
+  let minUp = 1;
+  const dt = 1 / 120;
+  for (let i = 0; i < 120 * 6; i++) {
+    stepBody(boatSpec(), a, dt, i * dt, flatWater);
+    stepBody(boatSpec(), b, dt, i * dt, flatWater);
+    minUp = Math.min(minUp, rotate(a.q, [0, 1, 0])[1], rotate(b.q, [0, 1, 0])[1]);
+  }
+  assert.ok(minUp > 0.5, `both stayed upright through the bump (min up=${minUp.toFixed(2)})`);
 });
