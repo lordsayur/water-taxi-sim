@@ -19,6 +19,7 @@ import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORLD = os.path.join(ROOT, "assets", "blender", "world")
 OUT = os.path.join(WORLD, "game_scene.blend")
+VILLAGE = os.path.join(WORLD, "village.blend")
 
 # Environment values, in three.js space (+Y up). Kept in one place so the blend
 # and the manifest agree.
@@ -94,6 +95,20 @@ def main():
     cam["near"] = CAMERA["near"]
     cam["far"] = CAMERA["far"]
     env.objects.link(cam)
+
+    # The template owns the world: File->Link the organism's collections so the
+    # scene composes the village (and, through its linked atoms, every tier
+    # below). Read-only links: the organism's semantics/visual/ref collections
+    # are shown here but edited in village.blend. Excluded from scene.manifest
+    # export (tools/export_scene.py reads only WATER_PLANE/SUN/etc.) and from the
+    # water-plane lookup below, which runs before this link.
+    with bpy.data.libraries.load(VILLAGE, link=True) as (df, dt):
+        # The organism's own `ref` (WATER_PLANE) is skipped: this scene already
+        # has one, and linking a second would collide on the object name.
+        dt.collections = [c for c in df.collections if c != "ref"]
+    for c in dt.collections:
+        if c is not None:
+            bpy.context.scene.collection.children.link(c)
 
     bpy.ops.wm.save_as_mainfile(filepath=OUT)
     print(f"wrote {OUT}", flush=True)

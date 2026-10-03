@@ -54,7 +54,9 @@ TARGETS = [
 
 
 def base_name(name):
-    return re.sub(r"\.\d+$", "", re.sub(r"_\d+$", "", name))
+    # Strip Blender's duplicate suffix first (`pier_ramp_00.001`), then the
+    # instance index (`pier_ramp_00` -> `pier_ramp`), so both reach the atom key.
+    return re.sub(r"_\d+$", "", re.sub(r"\.\d+$", "", name))
 
 
 def linked_meshes():
