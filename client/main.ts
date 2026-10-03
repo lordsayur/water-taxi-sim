@@ -561,6 +561,7 @@ interface SnapshotBoat {
 }
 
 interface RemoteBoat {
+  id: number;
   group: THREE.Group;
   tag: THREE.Sprite;
   name: string;
@@ -597,6 +598,7 @@ function makeRemoteBoat(id: number): RemoteBoat {
   tag.position.y = 2.2; // above the driver's head
   const start: SnapshotBoat = { x: 0, y: 0, z: 0, q: new THREE.Quaternion(), vx: 0, vy: 0, vz: 0 };
   return {
+    id,
     group,
     tag,
     name: '',
@@ -701,7 +703,7 @@ function emitNearbyWakes() {
     const dz = remote.body.pos[2] - boat.pos[2];
     if (Math.hypot(dx, dz) > NEAR_RADIUS) continue;
     const speed = Math.hypot(remote.body.vel[0], remote.body.vel[2]);
-    emitWake(wake, remote.body.pos[0], remote.body.pos[2], speed, t);
+    emitWake(wake, remote.body.pos[0], remote.body.pos[2], speed, t, remote.id);
   }
 }
 

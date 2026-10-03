@@ -100,7 +100,8 @@ export interface Wake {
   fullSpeed: number;
   sources: Float32Array;
   index: number;
-  lastEmit: number;
+  /** Last emit time per emitter, so boats sharing one wake buffer each keep their own rate. */
+  emits: Map<number, number>;
 }
 
 export const WAKE = {
@@ -123,19 +124,19 @@ export const WAKE = {
 };
 
 export function createWake(): Wake {
-  return { ...WAKE, sources: new Float32Array(WAKE.count * 4), index: 0, lastEmit: -Infinity };
+  return { ...WAKE, sources: new Float32Array(WAKE.count * 4), index: 0, emits: new Map() };
 }
 
-export function emitWake(wake: Wake, x: number, z: number, speed: number, t: number): boolean {
+export function emitWake(wake: Wake, x: number, z: number, speed: number, t: number, emitter = 0): boolean {
   if (speed < 0.3) return false;
-  if (t - wake.lastEmit < wake.interval - 1e-9) return false;
+  if (t - (wake.emits.get(emitter) ?? -Infinity) < wake.interval - 1e-9) return false;
   const i = wake.index * 4;
   wake.sources[i] = x;
   wake.sources[i + 1] = z;
   wake.sources[i + 2] = t;
   wake.sources[i + 3] = speed;
   wake.index = (wake.index + 1) % wake.count;
-  wake.lastEmit = t;
+  wake.emits.set(emitter, t);
   return true;
 }
 

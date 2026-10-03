@@ -90,6 +90,15 @@ test('wake emission is rate-limited and wraps', () => {
   assert.ok(wake.index >= 0 && wake.index < wake.count);
 });
 
+test('boats sharing a wake buffer each keep their own emit rate', () => {
+  const wake = createWake();
+  assert.equal(emitWake(wake, 0, 0, 5, 0, 0), true);
+  // A second boat emits in the same tick; the first boat must not block it.
+  assert.equal(emitWake(wake, 1, 0, 5, 0, 1), true);
+  assert.equal(emitWake(wake, 0, 0, 5, 0.05, 0), false, 'first boat still rate-limited');
+  assert.equal(emitWake(wake, 1, 0, 5, 0.05, 1), false, 'second boat still rate-limited');
+});
+
 test('a wake still shows about five seconds behind the boat', () => {
   const wake = createWake();
   emitWake(wake, 0, 0, 8, 0);
