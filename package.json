@@ -11,7 +11,11 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "storybook": "storybook dev -p 6006",
-    "build-storybook": "storybook build"
+    "build-storybook": "storybook build",
+    "assets:models": "${BLENDER:-blender} --background --factory-startup --python tools/export_models.py && python3 tools/measure_models.py",
+    "assets:world": "${BLENDER:-blender} --background --factory-startup --python tools/export_world.py",
+    "assets:scene": "${BLENDER:-blender} --background --factory-startup --python tools/export_scene.py",
+    "assets": "npm run assets:models && npm run assets:world && npm run assets:scene"
   },
   "dependencies": {
     "express": "^5.1.0",
@@ -26,6 +30,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.186.0",
+    "meshy-cli": "^0.4.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "storybook": "^8.6.18",

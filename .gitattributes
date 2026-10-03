@@ -1,0 +1,7 @@
+# Blender sources and exported GLBs are large binaries that change wholesale on
+# every export, so they are stored with git-lfs rather than in the object store.
+# The .blend is the source of truth; the .glb is a generated artifact.
+*.blend filter=lfs diff=lfs merge=lfs -text
+*.glb filter=lfs diff=lfs merge=lfs -text
+
+

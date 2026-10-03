@@ -1,125 +1,66 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildVillages } from '../shared/village';
-import { buildAuthoredVillage } from '../shared/authoredVillage';
-import { DOCKS } from '../shared/docks';
+import { VILLAGE_MANIFEST, villageCollision, villageDocks, villageLayouts, villageRegions } from '../shared/villageManifest';
+import { MANIFEST } from '../shared/prefabs';
 
-const isHouse = (name: string) => name.startsWith('house_') || name === 'restaurant';
-const W = 9;
-const D = 13;
-// A receiver on the +z deck edge, as the pack's prefabs have; the body extends
-// inward from there, so the layout turns the building to face the spine.
-const opts = { span: 2.7, footprint: () => [W, D] as [number, number], receiver: () => [0, D / 2] as [number, number] };
+// The world is baked, not generated: assets/blender/world/village.blend is the
+// source, exported to client/village.manifest.json. These tests validate the
+// committed manifest instead of generator invariants, so a bad export or a
+// hand-edit that drifts from the models fails CI.
 
-/** World-axis extents of the W-by-D footprint after a yaw, in degrees. */
-function extents(yawDeg: number): [number, number] {
-  const y = (yawDeg * Math.PI) / 180;
-  return [W * Math.abs(Math.cos(y)) + D * Math.abs(Math.sin(y)), W * Math.abs(Math.sin(y)) + D * Math.abs(Math.cos(y))];
-}
+test('the manifest is versioned', () => {
+  assert.equal(VILLAGE_MANIFEST.version, 1);
+});
 
-test('one village per dock, each with its own signature building', () => {
-  const villages = buildVillages(DOCKS, opts);
-  assert.equal(villages.length, DOCKS.length);
-  assert.deepEqual(villages.map((v) => v.special), ['tower', 'school', 'billboard']);
-  for (const v of villages) {
-    assert.equal(v.buildings.filter((b) => b.name === v.special).length, 1, 'exactly one special');
+test('every instance names a model that models.manifest.json measures', () => {
+  // The server and client can only place a model they can measure; a molecule or
+  // atom missing from the model manifest would place nothing and collide nothing.
+  for (const inst of VILLAGE_MANIFEST.instances) {
+    assert.ok(MANIFEST[inst.model], `instance model "${inst.model}" is not in models.manifest.json`);
   }
 });
 
-test('each village has 10-15 houses, none of them a special', () => {
-  for (const seed of [1, 2, 3, 4, 5]) {
-    for (const v of buildVillages(DOCKS, { ...opts, seed })) {
-      const houses = v.buildings.filter((b) => isHouse(b.name));
-      assert.ok(houses.length >= 10 && houses.length <= 15, `houses=${houses.length} (seed ${seed})`);
-      assert.equal(v.buildings.length, houses.length + 1, 'only the special is not a house');
-    }
+test('the world has docks, and every dock is a Tambing', () => {
+  assert.ok(VILLAGE_MANIFEST.docks.length >= 3, 'at least the three Ferry Terminal-area docks');
+  for (const d of VILLAGE_MANIFEST.docks) {
+    assert.ok(d.name.length > 0);
+    assert.deepEqual(d.berth.length, 2);
   }
 });
 
-test('houses never overlap', () => {
-  for (const seed of [1, 2, 3, 4, 5]) {
-    for (const v of buildVillages(DOCKS, { ...opts, seed })) {
-      for (let i = 0; i < v.buildings.length; i++) {
-        for (let j = i + 1; j < v.buildings.length; j++) {
-          const a = v.buildings[i];
-          const b = v.buildings[j];
-          const [ax, az] = extents(a.yaw);
-          const [bx, bz] = extents(b.yaw);
-          const gapX = Math.abs(a.x - b.x) - (ax + bx) / 2;
-          const gapZ = Math.abs(a.z - b.z) - (az + bz) / 2;
-          // Overlapping only if BOTH axes overlap; a gap on either axis is clear.
-          const overlap = gapX < 0 && gapZ < 0;
-          assert.ok(!overlap, `${a.name} overlaps ${b.name} at rows ${i}/${j} (seed ${seed})`);
-        }
-      }
-    }
-  }
-});
-
-test('each house is reached by a single bridge off the spine', () => {
-  const [v] = buildVillages([DOCKS[0]], opts);
-  const houses = v.buildings.filter((b) => isHouse(b.name));
-  // One branch bridge per house, plus the one spine run.
-  assert.equal(v.segments.length, houses.length + 1, 'one bridge per house plus the spine');
-  for (const s of v.segments) {
-    assert.ok(Math.hypot(s.to[0] - s.from[0], s.to[1] - s.from[1]) > 1e-6, 'no zero-length bridge');
-  }
-});
-
-test('the spine runs opposite the Tambing stairs', () => {
-  const [v] = buildVillages([DOCKS[0]], opts); // yaw 0: world axes
-  const dz = v.docks[0].pos[2];
-  const house = v.buildings.find((b) => isHouse(b.name))!;
-  assert.ok(house.z < dz, 'houses sit on the -z side (opposite the +z stairs)');
-  const special = v.buildings.find((b) => b.name === v.special)!;
-  assert.ok(special.z < house.z, 'the special heads the spine beyond the houses');
-  // The spine run leaves the Tambing toward -z.
-  const spine = v.segments.reduce((a, b) => (a.to[1] < b.to[1] ? a : b));
-  assert.ok(spine.to[1] < dz, 'the spine leaves away from the stairs');
-});
-
-test('a house sits with its receiver at its branch end', () => {
-  const [v] = buildVillages([DOCKS[0]], opts);
-  // For every branch, the house placed for that branch has its receiver (its +z
-  // edge, rotated) exactly at the branch's far end. The spine runs straight
-  // along x=0, so house branches are the segments that end off-axis.
-  const houses = v.buildings.filter((b) => isHouse(b.name));
-  const branches = v.segments.filter((s) => Math.abs(s.to[0] - v.docks[0].pos[0]) > 1e-6);
-  assert.ok(branches.length > 0, 'there are house branches');
-  for (const branch of branches) {
-    const found = houses.some((h) => {
-      const y = (h.yaw * Math.PI) / 180;
-      const rx = h.x + (D / 2) * Math.sin(y); // receiver rotated into world
-      const rz = h.z + (D / 2) * Math.cos(y);
-      return Math.hypot(rx - branch.to[0], rz - branch.to[1]) < 0.01;
-    });
-    assert.ok(found, `no house has its receiver at branch end ${branch.to.map((n) => n.toFixed(2))}`);
-  }
-});
-test('the authored region has four Tambings and eighty-odd buildings', () => {
-  const v = buildAuthoredVillage({
-    origin: [200, 100],
-    footprint: (n) => (n === 'school' ? [26, 25] : [13, 24]),
-    receiver: () => [0, 12],
-    seed: 7,
+test('the dock API and the manifest agree', () => {
+  const docks = villageDocks();
+  assert.equal(docks.length, VILLAGE_MANIFEST.docks.length);
+  docks.forEach((d, i) => {
+    const src = VILLAGE_MANIFEST.docks[i];
+    assert.equal(d.pos[0], src.x);
+    assert.equal(d.pos[2], src.z);
   });
-  assert.equal(v.docks.length, 4, 'four Tambings');
-  assert.ok(v.buildings.length > 20, `the blocks and spur add buildings (${v.buildings.length})`);
-  assert.ok(v.segments.length >= 3, 'the skeleton bridges');
-  assert.equal(v.flyovers.length, 1, 'one flyover ramp');
-  assert.equal(v.special, 'school');
-  // Every building walks out through a bridge node to a Tambing.
-  for (const b of v.buildings) assert.ok(b.path.length >= 3, `${b.name} has a walk path`);
 });
 
-test('the authored region packs buildings without overlap', () => {
-  const v = buildAuthoredVillage({ footprint: () => [13, 24], receiver: () => [0, 12] });
-  for (let i = 0; i < v.buildings.length; i++) {
-    for (let j = i + 1; j < v.buildings.length; j++) {
-      const a = v.buildings[i];
-      const b = v.buildings[j];
-      const gap = Math.hypot(a.x - b.x, a.z - b.z);
-      assert.ok(gap > 12, `${a.name}/${b.name} do not overlap (gap ${gap.toFixed(1)})`);
-    }
+test('regions group docks and buildings by their authored village', () => {
+  const regions = villageRegions();
+  assert.equal(regions.length, Math.max(...VILLAGE_MANIFEST.docks.map((d) => d.village)) + 1);
+  const totalDocks = regions.reduce((n, r) => n + r.docks.length, 0);
+  assert.equal(totalDocks, VILLAGE_MANIFEST.docks.length);
+  const totalBuildings = regions.reduce((n, r) => n + r.buildings.length, 0);
+  assert.equal(totalBuildings, VILLAGE_MANIFEST.buildings.length);
+  for (const r of regions) for (const b of r.buildings) assert.ok(b.path.length >= 2, `${b.name} has a walk path`);
+});
+
+test('the layout gives every dock a wait spot and a set of buildings', () => {
+  const layouts = villageLayouts();
+  assert.equal(layouts.length, VILLAGE_MANIFEST.docks.length);
+  for (const l of layouts) {
+    assert.ok(Number.isFinite(l.wait[0]) && Number.isFinite(l.wait[1]));
+    assert.ok(l.buildings.length > 0, 'each dock has reachable buildings');
   }
+});
+
+test('collision covers every instance and every dock has a stair wall', () => {
+  const { colliders, walls, stairs } = villageCollision();
+  assert.ok(colliders.length > 0, 'the world has pillar colliders');
+  assert.equal(walls.length, VILLAGE_MANIFEST.docks.length, 'one Tambing stair wall per dock');
+  assert.equal(stairs.length, VILLAGE_MANIFEST.docks.length, 'one stair per dock, in dock order');
+  for (const s of stairs) assert.ok(s, 'every dock has a measurable stair');
 });

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import boatUrl from './assets/boat.glb?url';
 import { attachOrbit, buildOceanScene, orbitCamera, type OrbitState } from './ocean';
-import { COMPOSITES, PREFAB_SCALE, assemble, measure, placePrefab, type PrefabPlacement } from './prefabs';
+import { PREFAB_SCALE, measure, placePrefab, type PrefabPlacement } from './prefabs';
 import { receiverFor } from '../shared/receivers';
 
 // One story per custom model, each rendering that model on the game's water so
@@ -61,27 +61,15 @@ function loadModel(
 }
 
 /**
- * Load every GLB a name needs: one file for a plain model, or each part of a
- * composite (the bridge), assembled the same way the game assembles it. Resolves
- * to null if any part is missing, so a half-built unit is never shown.
+ * Load a model's GLB. Molecules (bridge, flyover_bridge) are baked files like
+ * any atom, so there is no assembly step; a missing file resolves to nothing.
  */
 function loadPrefabSource(
   loader: GLTFLoader,
   name: string,
   onLoaded: (source: THREE.Object3D) => void,
 ): void {
-  const partNames = COMPOSITES[name]?.map((p) => p.name) ?? [name];
-  const sources = new Map<string, THREE.Object3D>();
-  let pending = partNames.length;
-  for (const part of partNames) {
-    loadModel(loader, part, (model) => {
-      sources.set(part, model);
-      if (--pending === 0) {
-        const assembled = assemble(name, sources);
-        if (assembled) onLoaded(assembled);
-      }
-    });
-  }
+  loadModel(loader, name, (model) => onLoaded(model));
 }
 
 /** The 8 m boat, keel on the waterline, offset to +x for scale. */

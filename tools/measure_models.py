@@ -16,6 +16,10 @@ import json
 import math
 import os
 import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from conventions import is_collision, is_ref_name  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS = os.path.join(ROOT, "client", "assets", "models")
@@ -24,7 +28,18 @@ COMPONENT = {5126: "f", 5125: "I", 5123: "H", 5121: "B"}
 NCOMP = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
 
+def is_ref(node):
+    return is_ref_name(node.get("name", ""))
+
+
 def read_glb(path):
+    """Return (triangles, anchors).
+
+    `triangles` is the model's mesh geometry in model space, water-plane/reference
+    objects excluded. `anchors` maps an anchor name (e.g. "STAIR") to the custom
+    properties an author stored on that empty, exported as glTF `extras`, so
+    measurement can read authored intent instead of guessing.
+    """
     data = open(path, "rb").read()
     off, chunks = 12, []
     while off < len(data):
@@ -87,20 +102,42 @@ def read_glb(path):
             stack.append((c, m))
 
     tris = []
+    col_objs = []
+    extras = {}
     for i, node in enumerate(nodes):
-        if "mesh" not in node:
+        if is_ref(node):
             continue
         m = world.get(i)
         if m is None:
             continue
+        # Any object's custom props reach glTF as `extras`. Authors use them for
+        # anchors (STAIR/DOCK/RECEIVER) and for root metadata, so measurement
+        # reads authored intent where present.
+        if node.get("extras"):
+            # Match by base name (Blender may export a `.001`-suffixed node).
+            extras[node.get("name", "").split(".")[0]] = dict(node["extras"])
+        if "mesh" not in node:
+            continue
+        collision = is_collision(node.get("name", ""))
+        pts = []
         for prim in js["meshes"][node["mesh"]]["primitives"]:
             pos = accessor(prim["attributes"]["POSITION"])
             idx = accessor(prim["indices"]) if "indices" in prim else [(k,) for k in range(len(pos))]
             for k in range(0, len(idx) - 2, 3):
-                tris.append(
-                    tuple(apply(m, pos[idx[k + j][0]]) for j in range(3))
-                )
-    return tris
+                tri = tuple(apply(m, pos[idx[k + j][0]]) for j in range(3))
+                if collision:
+                    pts += list(tri)
+                else:
+                    tris.append(tri)
+        # One authored `_Col` object is one collider: its footprint centre and
+        # half-width. A whole-building `_Col` box is too wide and is rejected
+        # later, falling back to the visual stilts.
+        if collision and pts:
+            xs = [p[0] for p in pts]
+            zs = [p[2] for p in pts]
+            r = max(max(xs) - min(xs), max(zs) - min(zs)) / 2
+            col_objs.append({"x": (min(xs) + max(xs)) / 2, "z": (min(zs) + max(zs)) / 2, "r": r})
+    return tris, col_objs, extras
 
 
 def sub(a, b):
@@ -115,8 +152,29 @@ def length(a):
     return (a[0] ** 2 + a[1] ** 2 + a[2] ** 2) ** 0.5
 
 
+def anchor_stair(anchors):
+    """A stair from the author's two STAIR empties: STAIR is the low (waterline)
+    end, STAIR_HI the top of the run, both model-space points in `at`; `width` is
+    the run width. Returns the same shape the heuristic `stair()` does, so a
+    model with an anchor and one without are interchangeable to every caller."""
+    lo, hi = anchors.get("STAIR"), anchors.get("STAIR_HI")
+    if not lo or not hi:
+        return None
+    lx, ly, lz = lo["at"]
+    hx, hy, hz = hi["at"]
+    w = lo.get("width") or hi.get("width")
+    return {
+        "yaw": round(math.degrees(math.atan2(hx - lx, hz - lz)), 1),
+        "lo": [round(lx, 2), round(lz, 2)],
+        "hi": [round(hx, 2), round(hz, 2)],
+        "loY": round(ly, 2),
+        "hiY": round(hy, 2),
+        "width": round(w, 2) if w else 1.5,
+    }
+
+
 def measure(path):
-    tris = read_glb(path)
+    tris, col_objs, extras = read_glb(path)
     ys = [p[1] for t in tris for p in t]
     foot, top = min(ys), max(ys)
     # Up-facing horizontal area per 0.25 m band; the floor is the lowest band that
@@ -144,14 +202,30 @@ def measure(path):
                 break
     xs = [p[0] for t in tris for p in t]
     zs = [p[2] for t in tris for p in t]
+    baked = extras.get("MOLECULE", {})
+    baked_deck = baked.get("deck")
+    if baked_deck is not None:
+        deck = round(float(baked_deck), 3)
+    # Colliders come from the author's `_Col` meshes where they are slim (a
+    # pillar/stilt proxy); a whole-building `_Col` box is too wide and is
+    # rejected, falling back to the visual silhouette. So the boat slips between
+    # stilts but is stopped by a leg, and collision is edited in Blender.
+    col_pillars = [
+        {"x": round(c["x"], 2), "z": round(c["z"], 2), "r": round(min(c["r"] + 0.25, 0.6), 2)}
+        for c in col_objs
+        if c["r"] <= 0.9
+    ]
+    measured_pillars = col_pillars or pillars(tris, foot, deck if deck is not None else top)
     return {
         "foot": round(foot, 3),
         "top": round(top, 3),
         "deck": deck,
         "min": [round(min(xs), 3), round(foot, 3), round(min(zs), 3)],
         "max": [round(max(xs), 3), round(top, 3), round(max(zs), 3)],
-        "pillars": pillars(tris, foot, deck if deck is not None else top),
-        "stair": stair(tris, deck if deck is not None else top),
+        "pillars": measured_pillars,
+        # Prefer the author's STAIR anchor; fall back to the silhouette heuristic
+        # for the packs that carry no anchor yet.
+        "stair": anchor_stair(extras) or stair(tris, deck if deck is not None else top),
     }
 
 

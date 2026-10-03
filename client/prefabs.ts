@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMPOSITES, DECK_Y, floorHeight, measure, scaleFor, type ModelMeasure } from '../shared/prefabs';
+import { DECK_Y, floorHeight, measure, scaleFor, type ModelMeasure } from '../shared/prefabs';
 
 // Renderer-side prefab placement. The measurement contract — sizes, floor
 // heights, world-space colliders, the scale rules — lives in shared/prefabs.ts
@@ -25,34 +25,6 @@ export interface PrefabPlacement {
   object: THREE.Object3D;
   /** Metres above the water its floor sits at. */
   y: number;
-}
-
-/**
- * A prefab template: a single model, or a composite assembled from its parts at
- * their fixed offsets. Returns null if any required source is missing, so a
- * caller can skip the instance rather than place a half-built unit.
- */
-export function assemble(name: string, sources: Map<string, THREE.Object3D>): THREE.Object3D | null {
-  const parts = COMPOSITES[name];
-  if (!parts) return sources.get(name)?.clone(true) ?? null;
-  const group = new THREE.Group();
-  group.name = name;
-  for (const part of parts) {
-    const src = sources.get(part.name);
-    if (!src) return null; // a composite is all-or-nothing
-    const clone = src.clone(true);
-    if (part.scale) clone.scale.set(part.scale[0], part.scale[1], part.scale[2]);
-    if (part.rot) {
-      clone.rotation.set(
-        THREE.MathUtils.degToRad(part.rot[0]),
-        THREE.MathUtils.degToRad(part.rot[1]),
-        THREE.MathUtils.degToRad(part.rot[2]),
-      );
-    }
-    clone.position.set(part.offset[0], part.offset[1], part.offset[2]);
-    group.add(clone);
-  }
-  return group;
 }
 
 /**

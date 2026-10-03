@@ -21,7 +21,10 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BASE = os.path.join(ROOT, "assets", "models", "Model")
+# .blend sources live in the Blender authoring tree; their textures/reference
+# images stay under assets/models, which build_texmap() still walks.
+BASE = os.path.join(ROOT, "assets", "blender", "atoms")
+MOLECULES = os.path.join(ROOT, "assets", "blender", "molecules")
 OUT = os.path.join(ROOT, "client", "assets", "models")
 
 # Fallback colours, by material-name keyword, for materials that carry neither a
@@ -117,36 +120,62 @@ def build_texmap():
     return texmap
 
 
+def read_colour(mat):
+    """The authored colour of a material: its Diffuse or existing Principled Base
+    Color, else None (the caller falls back to the palette)."""
+    if not mat.use_nodes or not mat.node_tree:
+        return None
+    diff = next((n for n in mat.node_tree.nodes if n.type == "BSDF_DIFFUSE"), None)
+    if diff is not None:
+        return tuple(diff.inputs["Color"].default_value)
+    principled = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if principled is not None and "Base Color" in principled.inputs:
+        return tuple(principled.inputs["Base Color"].default_value)
+    return None
+
+
+def build_material(name, colour, image):
+    """A fresh material with one Principled BSDF feeding one output. Recreating
+    rather than mutating matters: a material appended from a source .blend can
+    carry a node tree Blender names "Material Node Tree Versioning" (a read-only
+    internal name), which the glTF exporter ignores and exports as white. A new
+    datablock always gets the normal "Shader Nodetree"."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Roughness"].default_value = 0.85
+    if image is not None:
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = image
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    else:
+        if colour is None:
+            colour = palette(name)
+        elif max(colour[:3]) - min(colour[:3]) < 0.02 and max(colour[:3]) > 0.7:
+            colour = palette(name)
+        bsdf.inputs["Base Color"].default_value = (colour[0], colour[1], colour[2], 1.0)
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
 def relink_and_convert(texmap):
-    for mat in bpy.data.materials:
-        if not mat.use_nodes:
-            mat.use_nodes = True
-        nt = mat.node_tree
-        out = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
-        if out is None:
-            continue
-        diff = next((n for n in nt.nodes if n.type == "BSDF_DIFFUSE"), None)
-        colour = tuple(diff.inputs["Color"].default_value) if diff is not None else None
-
-        image = colour_texture_node(nt.nodes, texmap)
-
-        for link in list(out.inputs["Surface"].links):
-            nt.links.remove(link)
-        if diff is not None:
-            nt.nodes.remove(diff)
-
-        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-        bsdf.inputs["Roughness"].default_value = 0.85
-        if image is not None:
-            tex = next(n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image is image)
-            nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-        else:
-            if colour is None:
-                colour = palette(mat.name)
-            elif max(colour[:3]) - min(colour[:3]) < 0.02 and max(colour[:3]) > 0.7:
-                colour = palette(mat.name)
-            bsdf.inputs["Base Color"].default_value = (colour[0], colour[1], colour[2], 1.0)
-        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    for mat in list(bpy.data.materials):
+        image = colour_texture_node(mat.node_tree.nodes, texmap) if mat.use_nodes and mat.node_tree else None
+        colour = read_colour(mat)
+        replacement = build_material(mat.name, colour, image)
+        # Rebuilt every time, so the run is idempotent and normalises the node
+        # tree name. Remap every slot that pointed at the old datablock.
+        old_name = mat.name
+        for obj in bpy.data.objects:
+            if obj.type != "MESH":
+                continue
+            for slot in obj.material_slots:
+                if slot.material is mat:
+                    slot.material = replacement
+        bpy.data.materials.remove(mat)
+        replacement.name = old_name
 
 
 def prep(o):
@@ -184,24 +213,59 @@ def relax_arms():
     bpy.context.view_layer.update()
 
 
-def export(texmap, blend_file, include, out_name):
+# The `ref`/`_Col`/anchor conventions live in one module so the exporter (what
+# ships) and the measurer (what becomes a collider) cannot drift.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from conventions import ANCHOR_NAMES, REF_COLLECTION, REF_OBJECT, is_collision  # noqa: E402
+
+
+def export(texmap, blend_file, include, out_name, base=None):
     scene = bpy.data.scenes.new("E_" + out_name[:20])
     old = bpy.context.window.scene
     bpy.context.window.scene = scene
-    src = os.path.join(BASE, blend_file)
+    src = os.path.join(base or BASE, blend_file)
     with bpy.data.libraries.load(src, link=False) as (df, dt):
         # Armatures come along when a model is skinned (the Awang characters);
         # the pose is baked below, so they are not exported themselves.
-        dt.objects = [n for n in df.objects if n in include or n.startswith("Armature")]
+        # include=None exports every object (a molecule .blend is self-contained).
+        dt.objects = [
+            n for n in df.objects
+            if include is None or n in include or n.startswith("Armature") or n in ANCHOR_NAMES
+        ]
         dt.materials = [m for m in df.materials]
-    linked = [o for o in dt.objects if o is not None and o.type == "MESH"]
+    # Filter by name before linking (a freshly appended object has no
+    # users_collection yet). WATER_PLANE is the only ref object.
+    def excluded(o):
+        # Name prefix catches WATER_PLANE.001 (Blender's duplicate suffix).
+        return o.name.startswith(REF_OBJECT) or any(c.name == REF_COLLECTION for c in o.users_collection)
+
+    linked = [
+        o for o in dt.objects
+        if o is not None and o.type == "MESH" and not excluded(o) and not is_collision(o.name)
+    ]
+    # `_Col` collision proxies are measured (measure_models.py reads them from the
+    # GLB) but never rendered, so they are included in the export.
+    collisions = [
+        o for o in dt.objects if o is not None and o.type == "MESH" and not excluded(o) and is_collision(o.name)
+    ]
+    # Match by base name: an object appended after an earlier job already used
+    # the name gets a `.001` suffix from Blender.
+    anchors = [
+        o for o in dt.objects
+        if o is not None and o.type == "EMPTY" and o.name.split(".")[0] in ANCHOR_NAMES
+    ]
     if not linked:
         bpy.data.scenes.remove(scene)
         bpy.context.window.scene = old
         return f"{out_name}: NO MESH"
     for o in dt.objects:
-        if o is not None:
-            scene.collection.objects.link(o)
+        if o is None or excluded(o):
+            continue
+        # Re-link into this scratch scene; an appended object may already point at
+        # its source collection, which is not in this scene.
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        scene.collection.objects.link(o)
     # Evaluate before reading matrix_world: a freshly linked object still has a
     # stale identity matrix, which would drop its parent's transform.
     bpy.context.view_layer.update()
@@ -232,11 +296,18 @@ def export(texmap, blend_file, include, out_name):
     T = mathutils.Matrix.Translation((-(mn[0] + mx[0]) / 2, -(mn[1] + mx[1]) / 2, -mn[2]))
     for o in linked:
         o.matrix_world = T @ o.matrix_world
+    # Anchors share the mesh's translation, so their exported position lands in
+    # the same model space the measurer reads.
+    for o in anchors:
+        prep(o)
+        o.matrix_world = T @ o.matrix_world
 
     relink_and_convert(texmap)
 
     bpy.ops.object.select_all(action="DESELECT")
-    for o in linked:
+    for o in linked + collisions:
+        o.select_set(True)
+    for o in anchors:
         o.select_set(True)
     bpy.context.view_layer.objects.active = linked[0]
 
@@ -247,8 +318,17 @@ def export(texmap, blend_file, include, out_name):
         use_selection=True,
         export_apply=True,
         export_yup=True,
+        # Custom props on the picked objects become glTF `extras`; the file
+        # filter in measure_models.py reads anchor/col flags from there.
+        export_extras=True,
     )
     dims = tuple(round(mx[i] - mn[i], 2) for i in range(3))
+    # Drop every object still in this job's scratch scene, so the next job starts
+    # clean (Blender would otherwise suffix a repeated name to `.001`). Iterate
+    # the live scene, not dt.objects: the armature was already removed above, so
+    # dt.objects holds a dangling reference for skinned models.
+    for o in list(scene.objects):
+        bpy.data.objects.remove(o, do_unlink=True)
     bpy.data.scenes.remove(scene)
     bpy.context.window.scene = old
     return f"{out_name:16s} dims={dims} {os.path.getsize(path)}B"
@@ -280,6 +360,15 @@ JOBS = [
     ("Pier.blend", {"Shield"}, "pier_shield"),
 ]
 
+# Molecules: their own .blend with all kit parts already instanced. No `include`
+# filter (every mesh is exported); `base` points at the molecule directory, and
+# the file stem doubles as the glTF-adjacent atom key (bridge, flyover_bridge)
+# that MANIFEST composite names used to use.
+MOLECULES_JOBS = [
+    ("bridge.blend", "bridge"),
+    ("flyover_bridge.blend", "flyover_bridge"),
+]
+
 
 def main():
     os.makedirs(OUT, exist_ok=True)
@@ -295,6 +384,12 @@ def main():
             print(export(texmap, *job), flush=True)
         except Exception as e:  # keep going; report the failing model
             print(f"{job[2]}: ERROR {e}", flush=True)
+    # Molecules export every mesh in their .blend (include = None selects all).
+    for blend_file, out_name in MOLECULES_JOBS:
+        try:
+            print(export(texmap, blend_file, None, out_name, base=MOLECULES), flush=True)
+        except Exception as e:
+            print(f"{out_name}: ERROR {e}", flush=True)
 
 
 if __name__ == "__main__":

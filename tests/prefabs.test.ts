@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { COMPOSITES, DECK_Y, MANIFEST, PREFAB_SCALE, assemble, measure, pillarColliders, placePrefab, scaleFor, stairFor, stairWall } from '../client/prefabs';
+import { DECK_Y, MANIFEST, PREFAB_SCALE, measure, pillarColliders, placePrefab, scaleFor, stairFor, stairWall } from '../client/prefabs';
 import { BERTH_Z, STAIR_FOOT } from '../shared/docks';
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
@@ -59,7 +59,7 @@ test('the floor heuristic picks the walkable deck, not a bigger roof', () => {
   near(MANIFEST.tower.deck, 10.0);
 });
 
-test('the bridge composite levels its walkway deck to DECK_Y', () => {
+test('the baked bridge molecule levels its walkway deck to DECK_Y', () => {
   const m = measure('bridge');
   assert.ok(m.deck != null);
   assert.ok(m.foot < m.deck); // it stands on stilts, not on the deck
@@ -67,15 +67,15 @@ test('the bridge composite levels its walkway deck to DECK_Y', () => {
   near(object.position.y, DECK_Y - m.deck! * PREFAB_SCALE);
 });
 
-test('a composite assembles every part, or none', () => {
-  const sources = new Map<string, THREE.Object3D>();
-  for (const part of COMPOSITES.bridge) sources.set(part.name, stub());
-  const built = assemble('bridge', sources);
-  assert.ok(built);
-  assert.equal(built.children.length, COMPOSITES.bridge.length);
-  // A missing part yields no composite, never a half-built bridge.
-  sources.delete('pier_pillar_a');
-  assert.equal(assemble('bridge', sources), null);
+test('a baked molecule is an ordinary manifest entry, measured from its GLB', () => {
+  // Molecules are exported like atoms, so measure() reads the manifest straight
+  // through: no composite assembly, no code-side part list.
+  for (const name of ['bridge', 'flyover_bridge']) {
+    assert.ok(MANIFEST[name], `${name} missing from models.manifest.json`);
+    assert.equal(measure(name), MANIFEST[name]);
+  }
+  // The bridge is one ramp on two pier legs, so it is stilted and walkable.
+  assert.ok(MANIFEST.bridge.deck != null && MANIFEST.bridge.foot < MANIFEST.bridge.deck!);
 });
 
 test('every stilted building measures its pillars; the boat slips between them', () => {
@@ -142,61 +142,33 @@ test('stairFor returns world ends at the waterline and near the deck', () => {
   assert.ok(s.hiY > 0 && s.hiY <= DECK_Y + 1e-6, `hiY=${s.hiY}`);
 });
 
-test('the flyover bridge is a level span, ramps up, top spans, ramps down, level span', () => {
-  const parts = COMPOSITES.flyover_bridge;
-  const slabs = parts
-    .filter((p) => p.name === 'pier_ramp')
-    .sort((a, b) => a.offset[2] - b.offset[2]);
-  assert.equal(slabs.length, 8, 'eight spans');
-  const slope = slabs.map((s) => Math.round(s.rot?.[0] ?? 0));
-  // Two level at the base, two ramps up, two level at the top, two ramps down,
-  // two level at the base: 0,-30,-30,0,0,30,30,0.
-  assert.deepEqual(slope, [0, -30, -30, 0, 0, 30, 30, 0]);
-  const y = slabs.map((s) => Math.round(s.offset[1] * 100) / 100);
-  // The low spans share the base height; the top two share the raised height.
-  assert.equal(y[0], y[7], 'both base spans level');
-  assert.equal(y[3], y[4], 'both top spans level');
-  assert.ok(y[3] > y[0], 'the top is above the base');
-  // The ramps climb continuously between the base and the top.
-  assert.ok(y[1] > y[0] && y[2] > y[1] && y[3] > y[2], 'up-ramps climb');
-  assert.ok(y[4] > y[5] && y[5] > y[6] && y[6] > y[7], 'down-ramps descend');
-});
-
-test('every flyover span is railed, with pillars on the base, ramps and ends', () => {
-  const parts = COMPOSITES.flyover_bridge;
-  const count = (n: string) => parts.filter((p) => p.name === n).length;
-  assert.equal(count('pier_rail'), 16, 'two rails per span');
-  assert.equal(count('pier_shield'), 32, 'two shields per rail end');
-  // Base spans (2 pairs), ramps (2 pairs each, 4 ramps), plus one pillar at each
-  // end of the raised top spans.
-  const pillars = parts.filter((p) => p.name.startsWith('pier_pillar'));
-  assert.equal(pillars.length, 14, 'base + ramp pairs, plus the two raised ends');
-  // The raised top spans are clear in the middle: no pillar stands between the
-  // two end pillars of the top level (|z| < 5 is the open underpass).
-  const underTop = pillars.filter((p) => Math.abs(p.offset[2]) < 5);
-  assert.equal(underTop.length, 0, 'the raised middle is clear for the boat');
-  // Both end pillars of the top level exist, one on each side.
-  const ends = pillars.filter((p) => Math.abs(p.offset[2]) > 5);
-  assert.ok(ends.some((p) => p.offset[2] < 0) && ends.some((p) => p.offset[2] > 0));
-});
-
-test('the flyover is measured from its base, not its raised top', () => {
+test('the flyover rises over its own span and is measured from its base', () => {
   const m = measure('flyover_bridge');
   // The whole run sits on its pillars; its base is at the waterline.
-  assert.equal(m.foot, 0);
+  assert.ok(Math.abs(m.foot) < 1e-6, `foot=${m.foot}`);
   // Levelling uses the base level, so the raised top does not sink the unit.
   assert.ok(m.deck !== null && m.deck < m.top, 'deck is the base, top is the overpass');
   // The run is longer than a single bridge span.
   assert.ok(m.max[2] - m.min[2] > 30, 'the flyover spans several bridge lengths');
 });
 
-test('boat collides with the flyover legs, not its decks or rails', () => {
-  const parts = COMPOSITES.flyover_bridge;
-  // Only pillars collide; a deck slab or rail overhead must not block the boat.
-  const solid = parts.filter((p) => p.collide !== false);
-  assert.ok(solid.every((p) => p.name.startsWith('pier_pillar')), 'only pillars collide');
-  const colliders = pillarColliders('flyover_bridge', 0, 0, 0);
-  // Every pillar contributes two collider ends.
-  const pillars = parts.filter((p) => p.name.startsWith('pier_pillar')).length;
-  assert.equal(colliders.length, pillars * 2);
+test('the flyover underpass is clear: every collider is a leg off the middle', () => {
+  const m = measure('flyover_bridge');
+  // Authored `_Col` legs, two per pillar (the pier's two stilts).
+  assert.ok(m.pillars.length > 0, 'the flyover has collider legs');
+  // The raised middle (|z| < 5) is open, so the boat passes under the overpass.
+  const underTop = m.pillars.filter((p) => Math.abs(p.z) < 5);
+  assert.equal(underTop.length, 0, 'the raised middle is clear for the boat');
+  // Legs stand on both sides, so the run is supported at both ends.
+  assert.ok(m.pillars.some((p) => p.z < 0) && m.pillars.some((p) => p.z > 0));
+});
+
+test('the bridge molecule is one span on two stilts, colliders from its _Col', () => {
+  const m = measure('bridge');
+  // Two pier legs, each contributing the kit's two stilts.
+  assert.equal(m.pillars.length, 4, 'two legs, two stilts each');
+  const colliders = pillarColliders('bridge', 0, 0, 0);
+  assert.equal(colliders.length, m.pillars.length);
+  // The ramp is walkable and stands above the water.
+  assert.ok(m.deck != null && m.foot < m.deck);
 });

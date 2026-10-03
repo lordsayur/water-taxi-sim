@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/html';
 import { MODEL_NAMES, modelLineup, modelStory } from './modelStory';
-import { COMPOSITES, MANIFEST, measure } from './prefabs';
+import { MANIFEST, measure } from './prefabs';
 
 // One story per exported custom model, each rendered on the game's water so the
 // height relative to the waterline is visible. Every placement goes through
@@ -61,7 +61,7 @@ export const flyover_bridge: Story = {
 export const Manifest: Story = {
   name: 'Prefab manifest',
   render: () => {
-    const names = [...Object.keys(MANIFEST), ...Object.keys(COMPOSITES)].sort();
+    const names = Object.keys(MANIFEST).sort();
     const rows = names
       .map((name) => {
         const m = measure(name);

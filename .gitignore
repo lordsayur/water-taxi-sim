@@ -19,3 +19,6 @@ boat.rar
 
 # Python
 __pycache__/
+
+# Blender automatic backups
+*.blend1

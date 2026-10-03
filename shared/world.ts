@@ -1,10 +1,9 @@
 import { DOCKS, berthPoint, dockedAt, type Dock } from './docks';
 import { createGame, stepGame, transferProgress, type DockLayout, type GameEvent, type GameState } from './game';
 import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, stepBoat, type Body, type BoatInput } from './boat';
-import { DECK_Y, pillarColliders, stairWall, type Collider, type Wall } from './prefabs';
-import { buildVillages, type Village } from './village';
-import { BRIDGE_SPAN, dockLayouts, modelFootprint, modelReceiver } from './villageLayout';
-import { worldDocks, worldVillages } from './worldDocks';
+import { DECK_Y, type Collider, type Wall } from './prefabs';
+import type { Village } from './village';
+import { villageCollision, villageDocks, villageLayouts, villageRegions } from './villageManifest';
 import { createWake, emitWake, waterAt, type Wake } from './waves';
 
 /** A boat pose a client asks the server to place its boat at. */
@@ -83,45 +82,15 @@ export interface WorldOptions {
 }
 
 /**
- * Build the world's static geometry: the villages and their collider lists, all
- * pure because shared/village.ts and shared/prefabs.ts are renderer-free.
+ * Build the world's static geometry from the baked manifest: the villages and
+ * their collider lists, all pure because shared/prefabs.ts is renderer-free.
+ * The generated world is retired; assets/blender/world/village.blend is now the
+ * source, exported to client/village.manifest.json.
  */
-export function buildWorldGeometry(seed = 1): WorldGeometry {
-  const villages = worldVillages(seed);
-  const docks = worldDocks(villages);
-  const pillars: Collider[] = [];
-  const walls: Wall[] = [];
-  for (const v of villages) {
-    for (const d of v.docks) {
-      const yaw = (d.yaw * 180) / Math.PI;
-      pillars.push(...pillarColliders('tambing', d.pos[0], d.pos[2], yaw));
-      const wall = stairWall('tambing', d.pos[0], d.pos[2], yaw);
-      if (wall) walls.push(wall);
-    }
-    for (const b of v.buildings) pillars.push(...pillarColliders(b.name, b.x, b.z, b.yaw));
-    for (const s of v.segments) {
-      const dx = s.to[0] - s.from[0];
-      const dz = s.to[1] - s.from[1];
-      const dist = Math.hypot(dx, dz);
-      if (dist < 1e-3) continue;
-      const byaw = (Math.atan2(dx, dz) * 180) / Math.PI;
-      const count = Math.max(1, Math.round(dist / BRIDGE_SPAN));
-      for (let i = 0; i < count; i++) {
-        const f = (i + 0.5) / count;
-        pillars.push(...pillarColliders('bridge', s.from[0] + dx * f, s.from[1] + dz * f, byaw));
-      }
-    }
-    // Flyovers span their whole run as one composite, so place one per segment.
-    for (const s of v.flyovers) {
-      const dx = s.to[0] - s.from[0];
-      const dz = s.to[1] - s.from[1];
-      if (Math.hypot(dx, dz) < 1e-3) continue;
-      const byaw = (Math.atan2(dx, dz) * 180) / Math.PI;
-      const mx = (s.from[0] + s.to[0]) / 2;
-      const mz = (s.from[1] + s.to[1]) / 2;
-      pillars.push(...pillarColliders('flyover_bridge', mx, mz, byaw));
-    }
-  }
+export function buildWorldGeometry(): WorldGeometry {
+  const villages = villageRegions();
+  const docks = villageDocks();
+  const { colliders: pillars, walls } = villageCollision();
   return { villages, docks, pillars, walls };
 }
 
@@ -135,8 +104,8 @@ export class World {
   private readonly spawnRadius: number;
 
   constructor(options: WorldOptions = {}) {
-    this.geometry = buildWorldGeometry(options.seed ?? 1);
-    this.layouts = dockLayouts(this.geometry.villages);
+    this.geometry = buildWorldGeometry();
+    this.layouts = villageLayouts();
     this.spawnRadius = options.spawnRadius ?? 6;
   }
 
@@ -249,5 +218,5 @@ export function boatState(body: Body): BoatState {
 }
 
 /** A player's transfer animation progress for a customer, for the client. */
-export { transferProgress, berthPoint, dockedAt, DECK_Y, DOCKS, dockLayouts };
+export { transferProgress, berthPoint, dockedAt, DECK_Y, DOCKS };
 export type { Dock, DockLayout, GameEvent, GameState, Body, BoatInput };

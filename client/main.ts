@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import boatUrl from './assets/boat.glb?url';
+import villageUrl from './assets/world/village.glb?url';
 import { emitWake, waterAt } from '../shared/waves';
 import {
   BOAT,
@@ -19,10 +20,9 @@ import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { berthPoint, dockedAt } from '../shared/docks';
 import { createGame, stepGame, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
-import { DECK_Y, placePrefab, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
-import { addVillages, layoutVillages } from './villageScene';
-import { worldDocks } from '../shared/worldDocks';
-import { dockLayouts } from '../shared/villageLayout';
+import { DECK_Y, placePrefab, type Collider, type Wall, type WorldStair } from './prefabs';
+import { villageCollision } from '../shared/villageManifest';
+import { villageDocks, villageLayouts } from '../shared/villageManifest';
 import { connect } from './net';
 import type { WorldSnapshot, SpawnPose } from '../shared/world';
 import { SNAPSHOT_HZ } from '../shared/net';
@@ -94,10 +94,11 @@ new GLTFLoader().load(boatUrl, (gltf) => {
 
 scene.add(boatGroup);
 
-// Every custom model exported from the Ravenfield pack, keyed by basename
-// ("house_a", "pier_ramp", ...). import.meta.glob keeps this in sync with
-// tools/export_models.py without a hand-maintained list.
-const modelUrls = import.meta.glob('./assets/models/*.glb', {
+// The game renders the village as one baked organism (village.glb) and only
+// instantiates the driver characters as individual atoms, so this glob is
+// scoped to them. Bundling every model (including story-only water_taxi*.glb)
+// would add ~7.6 MB to every page load.
+const modelUrls = import.meta.glob('./assets/models/awang_*.glb', {
   eager: true,
   query: '?url',
   import: 'default',
@@ -129,7 +130,21 @@ async function loadModels(): Promise<void> {
       models.set(modelName(path), gltf.scene);
     }),
   );
-  buildVillages();
+  // The village is one baked organism (client/assets/world/village.glb): render
+  // it in one piece, while the manifest drives collision and the customer walks.
+  const village = await gltfLoader.loadAsync(villageUrl);
+  village.scene.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.renderOrder = 0;
+      const m = o.material as THREE.MeshStandardMaterial;
+      if (m.isMeshStandardMaterial) {
+        m.roughness = Math.max(m.roughness, 0.8);
+        m.metalness = 0;
+      }
+    }
+  });
+  scene.add(village.scene);
+  buildCollision();
   buildDriver();
 }
 
@@ -153,22 +168,22 @@ function character(name: string, x: number, z: number, yawRad: number, deckHeigh
   return object;
 }
 
-// Buildings, bridges and the Tambing come from the village layout
-// (client/village.ts), instantiated by client/villageScene.ts -- the same code
-// the Storybook village story uses, so the two can never disagree. Its pillar
-// colliders are what the boat bumps; the boat slips between them. Each
-// Tambing's stair is the loading/unloading area: its inclined rectangle is a
-// wall the boat noses up to, and its low end is the tie-up point.
-const villages = layoutVillages();
+// Buildings, bridges and the Tambing come from the baked village
+// (client/village.manifest.json, from assets/blender/world/village.blend),
+// instantiated by client/villageScene.ts -- the same code the Storybook village
+// story uses, so the two can never disagree. Its pillar colliders are what the
+// boat bumps; the boat slips between them. Each Tambing's stair is the
+// loading/unloading area: its inclined rectangle is a wall the boat noses up to,
+// and its low end is the tie-up point.
 // Every dock in the world, in the same order the layouts and stairs are built,
 // so dock index i names the same Tambing everywhere.
-const docks = worldDocks(villages);
+const docks = villageDocks();
 const pillarColliders: Collider[] = [];
 const stairWalls: Wall[] = [];
 const stairs: (WorldStair | null)[] = [];
 
-function buildVillages(): void {
-  const built = addVillages(scene, models, villages);
+function buildCollision(): void {
+  const built = villageCollision();
   pillarColliders.push(...built.colliders);
   stairWalls.push(...built.walls);
   stairs.push(...built.stairs);
@@ -415,7 +430,7 @@ if (isTouch) {
   slider('steer', 'x');
 }
 
-const layouts = dockLayouts(villages);
+const layouts = villageLayouts();
 const game: GameState = createGame(docks, layouts, 0);
 const hud = {
   score: document.getElementById('hud-score'),

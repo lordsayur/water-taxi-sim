@@ -1,5 +1,18 @@
 import * as THREE from 'three';
 import { WAVES, WAKE, createWake, type Wake } from '../shared/waves';
+import sceneJson from './scene.manifest.json';
+
+// The static environment (sun, hemisphere light, camera lens, water size) is
+// authored in assets/blender/world/game_scene.blend and baked to
+// client/scene.manifest.json by tools/export_scene.py. The procedural water/sky
+// GLSL below stays code; only these numbers are data.
+interface SceneEnv {
+  sun: { dir: [number, number, number]; color: [number, number, number]; intensity: number };
+  hemisphere: { sky: [number, number, number]; ground: [number, number, number]; intensity: number };
+  camera: { fov: number; near: number; far: number };
+  water: { size: number; cell: number };
+}
+const SCENE = sceneJson as unknown as SceneEnv;
 
 // The ocean, sky and lighting, factored out of client/main.ts so both the game
 // and the Storybook stories build the exact same water. Anything that renders a
@@ -17,11 +30,11 @@ export interface SceneBuild {
   resize: (width: number, height: number) => void;
 }
 
-export const SUN = new THREE.Vector3(0.45, 0.55, 0.7).normalize();
+export const SUN = new THREE.Vector3(...SCENE.sun.dir).normalize();
 
 // The grid step the water plane snaps to as it follows the camera. Exported so
 // callers can place the plane identically.
-export const CELL = 240 / 400;
+export const CELL = SCENE.water.cell;
 
 const waveUniform = WAVES.map(([dx, dz, q, L]) => {
   const len = Math.hypot(dx, dz) || 1;
@@ -217,7 +230,7 @@ export function buildOceanScene(
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
+  const camera = new THREE.PerspectiveCamera(SCENE.camera.fov, 1, SCENE.camera.near, SCENE.camera.far);
 
   const wake = opts.wake ?? createWake();
   const wakeUniform = Array.from({ length: WAKE.count }, () => new THREE.Vector4());
@@ -231,7 +244,7 @@ export function buildOceanScene(
     uWake: { value: wakeUniform },
   };
 
-  const size = opts.size ?? 240;
+  const size = opts.size ?? SCENE.water.size;
   const seg = Math.min(400, Math.round(size / CELL));
   const water = new THREE.Mesh(
     new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2),
@@ -253,8 +266,12 @@ export function buildOceanScene(
   );
   scene.add(skyDome);
 
-  scene.add(new THREE.HemisphereLight(0xbcd8ff, 0x2a3a2a, 1.2));
-  const sunLight = new THREE.DirectionalLight(0xffffff, 2.5);
+  scene.add(new THREE.HemisphereLight(
+    new THREE.Color(...SCENE.hemisphere.sky),
+    new THREE.Color(...SCENE.hemisphere.ground),
+    SCENE.hemisphere.intensity,
+  ));
+  const sunLight = new THREE.DirectionalLight(new THREE.Color(...SCENE.sun.color), SCENE.sun.intensity);
   sunLight.position.copy(SUN).multiplyScalar(50);
   scene.add(sunLight);
 
@@ -313,6 +330,73 @@ export interface OrbitLimits {
 }
 
 const ORBIT_DEFAULTS = { minPitch: 0.05, maxPitch: 1.45, minDistance: 5, maxDistance: 80 };
+
+export interface FlyState {
+  yaw: number;
+  pitch: number;
+}
+
+/**
+ * A free first-person fly camera: WASD (and Q/E) to move, mouse-look while
+ * pointer-locked, Shift to sprint. Used by the game-scene story to fly around
+ * and inspect the authored environment, rather than the game's chase orbit.
+ * `update` is called each frame with the elapsed seconds and moves/aims the
+ * camera. Returns the live state (mutated in place) and a dispose function.
+ */
+export function attachFly(
+  el: HTMLElement,
+  initial: FlyState = { yaw: 0, pitch: 0 },
+): { state: FlyState; update: (camera: THREE.PerspectiveCamera, dt: number) => void; dispose: () => void } {
+  const state: FlyState = { ...initial };
+  const held = new Set<string>();
+  let locked = false;
+
+  const onKeyDown = (e: KeyboardEvent) => held.add(e.code);
+  const onKeyUp = (e: KeyboardEvent) => held.delete(e.code);
+  const onMouseMove = (e: MouseEvent) => {
+    if (!locked) return;
+    state.yaw -= e.movementX * 0.0022;
+    state.pitch = Math.min(1.5, Math.max(-1.5, state.pitch - e.movementY * 0.0022));
+  };
+  const onLockChange = () => { locked = document.pointerLockElement === el; };
+  const onClick = () => { el.requestPointerLock?.(); };
+
+  addEventListener('keydown', onKeyDown);
+  addEventListener('keyup', onKeyUp);
+  addEventListener('mousemove', onMouseMove);
+  document.addEventListener('pointerlockchange', onLockChange);
+  el.addEventListener('click', onClick);
+
+  return {
+    state,
+    update(camera: THREE.PerspectiveCamera, dt: number) {
+      // Camera basis from yaw/pitch; move along it.
+      const cy = Math.cos(state.yaw);
+      const sy = Math.sin(state.yaw);
+      const cp = Math.cos(state.pitch);
+      const sp = Math.sin(state.pitch);
+      const forward = new THREE.Vector3(-sy * cp, sp, -cy * cp);
+      const right = new THREE.Vector3(cy, 0, -sy);
+      const speed = (held.has('ShiftLeft') || held.has('ShiftRight') ? 60 : 18) * dt;
+      const move = new THREE.Vector3();
+      if (held.has('KeyW') || held.has('ArrowUp')) move.add(forward);
+      if (held.has('KeyS') || held.has('ArrowDown')) move.sub(forward);
+      if (held.has('KeyD') || held.has('ArrowRight')) move.add(right);
+      if (held.has('KeyA') || held.has('ArrowLeft')) move.sub(right);
+      if (held.has('KeyE')) move.y += 1;
+      if (held.has('KeyQ')) move.y -= 1;
+      if (move.lengthSq() > 0) camera.position.addScaledVector(move.normalize(), speed);
+      camera.lookAt(camera.position.clone().add(forward));
+    },
+    dispose() {
+      removeEventListener('keydown', onKeyDown);
+      removeEventListener('keyup', onKeyUp);
+      removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('pointerlockchange', onLockChange);
+      el.removeEventListener('click', onClick);
+    },
+  };
+}
 
 /**
  * Drag to orbit, wheel or pinch to zoom, double-click to reset. The same
