@@ -15,8 +15,15 @@ matching client/models.manifest.json and the client/server code.
 import bpy
 import json
 import os
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# The organism links its atom meshes (atomic-design sharing), so their material
+# slots point at the atoms' raw Diffuse BSDF materials, which the glTF exporter
+# drops. Reuse the model exporter's fixup so the baked organism keeps its
+# colours and textures.
+from export_models import build_texmap, relink_and_convert  # noqa: E402
 SCENE = os.path.join(ROOT, "assets", "blender", "world", "village.blend")
 DEST_MANIFEST = os.path.join(ROOT, "client", "village.manifest.json")
 GLB_DIR = os.path.join(ROOT, "client", "assets", "world")
@@ -67,7 +74,11 @@ def main():
         json.dump(manifest, fh, indent=2, sort_keys=True)
         fh.write("\n")
 
-    # Visual product: every mesh in the `visual` collection, applied.
+    # Visual product: every mesh in the `visual` collection, applied. Rebuild
+    # each material as a Principled BSDF first, exactly as the atom/molecule
+    # exporters do, or the linked raw materials export white/no-texture.
+    relink_and_convert(build_texmap())
+
     os.makedirs(GLB_DIR, exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
     n = 0

@@ -2,10 +2,11 @@
 
 Run:  blender --background --factory-startup --python tools/molecules_blend.py
 
-Molecules replace the code-only COMPOSITES in shared/prefabs.ts. Each links the
-pier-kit atom meshes (Pier.blend -> pier_ramp/rail/shield/pillar_a/pillar_b) as
-collection instances and reproduces the exact placement the game used, so a
-baked molecule's geometry and colliders match the old composite assembly. The
+Molecules replace the code-only COMPOSITES in shared/prefabs.ts. Each File->Links
+the pier-kit atom meshes (Pier.blend -> pier_ramp/rail/shield/pillar_a/pillar_b)
+as linked objects and reproduces the exact placement the game used, so a baked
+molecule's geometry and colliders match the old composite assembly and an atom
+edit propagates here on re-export. The
 layout is a direct port of `flyoverParts()`; the derived deck and pillar list are
 baked into the exported root, so client/prefabs.ts reads a molecule from the
 measured manifest exactly as it reads an atom.
@@ -152,32 +153,31 @@ def gltf_to_blender(v):
 
 
 def link_atoms():
-    """Return each pier-kit mesh copied to its own bottom-centre origin, matching
-    how the game places a part's GLB (tools/export_models.py exports each part
-    bottom-centre). The originals are left out of the scene so only the copies the
-    caller places are exported."""
-    with bpy.data.libraries.load(PIER, link=False) as (df, dt):
+    """Return each pier-kit mesh as a linked duplicate at its own bottom-centre
+    origin, matching how the game places a part's GLB (tools/export_models.py
+    exports each part bottom-centre).
+
+    Atom objects are File->Linked (`link=True`), so the molecule shares the
+    atom's mesh data and an atom edit shows through on the next export
+    (atomic-design propagation). A linked library object is read-only, so each
+    is duplicated (`.copy()`, which shares the linked mesh) before its origin is
+    recentred; the atom library itself is never modified. The templates are not
+    linked into any collection -- `build()` places its own linked copies."""
+    with bpy.data.libraries.load(PIER, link=True) as (df, dt):
         dt.objects = [n for n in df.objects if n in {"Ramp", "Rail", "Shield", "Pillar A", "Pillar B"}]
     by_name = {}
     for o in dt.objects:
         if o is None:
             continue
-        bpy.context.scene.collection.objects.link(o)
-    bpy.context.view_layer.update()
-    for o in [x for x in dt.objects if x is not None]:
-        if o.parent is not None:
-            mw = o.matrix_world.copy()
-            o.parent = None
-            o.matrix_world = mw
-        mn, mx = obj_bounds(o)
+        dup = o.copy()  # linked-data duplicate: same (linked) mesh, own transform
+        if dup.parent is not None:
+            mw = dup.matrix_world.copy()
+            dup.parent = None
+            dup.matrix_world = mw
+        mn, mx = obj_bounds(dup)
         T = mathutils.Matrix.Translation((-(mn[0] + mx[0]) / 2, -(mn[1] + mx[1]) / 2, -mn[2]))
-        o.matrix_world = T @ o.matrix_world
-        by_name[o.name] = o
-    bpy.context.view_layer.update()
-    # Take the originals out of the scene; only the placed copies are exported.
-    for o in by_name.values():
-        for c in list(o.users_collection):
-            c.objects.unlink(o)
+        dup.matrix_world = T @ dup.matrix_world
+        by_name[o.name] = dup
     return by_name
 
 

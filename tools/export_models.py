@@ -173,6 +173,15 @@ def relink_and_convert(texmap):
                 continue
             for slot in obj.material_slots:
                 if slot.material is mat:
+                    # A slot fed by linked mesh data is DATA-linked and reads as
+                    # read-only; switch it to an object-level override so the
+                    # converted material can be assigned (the organism links its
+                    # atom meshes, so this path is hot for the world export).
+                    if slot.link != "OBJECT":
+                        try:
+                            slot.link = "OBJECT"
+                        except Exception:
+                            pass
                     slot.material = replacement
         bpy.data.materials.remove(mat)
         replacement.name = old_name
