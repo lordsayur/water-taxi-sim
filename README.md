@@ -88,7 +88,15 @@ so the server (headless, no three.js) and the client read the same data:
 | Atoms | `assets/blender/atoms/*.blend` | `client/assets/models/*.glb` + `client/models.manifest.json` |
 | Molecules | `assets/blender/molecules/*.blend` | same (bridge, flyover_bridge) |
 | Organism | `assets/blender/world/village.blend` | `client/assets/world/village.glb` + `client/village.manifest.json` |
-| Scene | `assets/blender/world/game_scene.blend` | `client/scene.manifest.json` |
+| Template | `assets/blender/world/game_scene.blend` | `client/scene.manifest.json` |
+
+Tiers are **linked**, so an edit propagates up the hierarchy: an atom mesh is
+File->Linked (shared mesh data) by the molecules, which are linked by the
+organism, which is linked by the game-scene template. Edit any `.blend` and run
+`npm run assets`; the derived `.blend`s already show the change (open them in
+Blender) and the re-exported `.glb`s/manifests feed the stories and the game.
+`npm run assets:relink` re-establishes the links if a `.blend` was rebuilt from
+scratch by an older generator script.
 
 Conventions: a `ref` collection holds the `WATER_PLANE` (excluded from export and
 measurement); an object named with the `_Col` suffix is a collision proxy the

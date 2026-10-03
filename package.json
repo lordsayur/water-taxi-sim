@@ -15,6 +15,7 @@
     "assets:models": "${BLENDER:-blender} --background --factory-startup --python tools/export_models.py && python3 tools/measure_models.py",
     "assets:world": "${BLENDER:-blender} --background --factory-startup --python tools/export_world.py",
     "assets:scene": "${BLENDER:-blender} --background --factory-startup --python tools/export_scene.py",
+    "assets:relink": "${BLENDER:-blender} --background --factory-startup --python tools/relink_tiers.py",
     "assets": "npm run assets:models && npm run assets:world && npm run assets:scene"
   },
   "dependencies": {

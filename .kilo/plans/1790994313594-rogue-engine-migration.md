@@ -20,11 +20,14 @@ All authoritative gameplay/collision data comes from Blender via
 - **All gameplay data comes from Blender.** The export emits
   `village.manifest.json`: pillar colliders, stair/berth, dock positions +
   names, building centres and customer walk paths.
-- **Atomic design** uses standard Blender **collection instancing**: an atom is
-  linked + instanced into a molecule; a molecule into an organism; an organism
-  into the world. Editing the atom's mesh and re-instancing propagates on the
-  next export. Your term "molecule" is used for both derived tiers (bridge and
-  elevated bridge are both molecules); the hierarchy enforces the rest.
+- **Atomic design** uses Blender **File->Linked object meshes**: a molecule
+  links + duplicating-instances an atom's mesh data; the organism links the
+  molecules; the game-scene template links the organism. Editing an atom and
+  re-exporting propagates on the next export. *(Collection instancing was the
+  original choice but is infeasible: the glTF exporter emits 0 meshes for
+  `instance_collection` under `use_selection`, so it is not used here.)* Your
+  term "molecule" is used for both derived tiers (bridge and elevated bridge are
+  both molecules); the hierarchy enforces the rest.
 - **Water reference plane** is a named `WATER_PLANE` object (Y=0) plus a `ref`
   collection in every atom/molecule/organism `.blend`, excluded from export and
   ignored by measurement.
