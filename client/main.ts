@@ -582,10 +582,6 @@ let selfPrev: SnapshotBoat | null = null;
 let selfNext: SnapshotBoat | null = null;
 let selfAt = 0;
 
-// Only players within this radius of the local boat get their wake simulated
-// and their hull collided with, so the cost stays flat as the crowd grows.
-const NEAR_RADIUS = 5;
-
 function toSnapshot(b: { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; vx: number; vy: number; vz: number }): SnapshotBoat {
   return { x: b.x, y: b.y, z: b.z, q: new THREE.Quaternion(b.qx, b.qy, b.qz, b.qw), vx: b.vx, vy: b.vy, vz: b.vz };
 }
@@ -692,16 +688,13 @@ function updateRemoteBoats(nowMs: number) {
   }
 }
 
-// Emit wake sources for nearby remote boats into the one shared wake buffer the
-// water shader draws, so their trails show. Only boats within NEAR_RADIUS of the
-// local boat are considered, so the cost stays flat as the crowd grows. Boat
-// collisions are resolved by the server (it owns the poses), so they are not
-// pushed locally here.
-function emitNearbyWakes() {
+// Emit wake sources for every remote boat into the one shared wake buffer the
+// water shader draws, so their trails and foam show. Emission is O(1) and the
+// shader loops all sources regardless, so distance does not save anything; a
+// range gate just hid far boats' wakes. Boat collisions are resolved by the
+// server (it owns the poses), so they are not pushed locally here.
+function emitRemoteWakes() {
   for (const remote of remoteBoats.values()) {
-    const dx = remote.body.pos[0] - boat.pos[0];
-    const dz = remote.body.pos[2] - boat.pos[2];
-    if (Math.hypot(dx, dz) > NEAR_RADIUS) continue;
     const speed = Math.hypot(remote.body.vel[0], remote.body.vel[2]);
     emitWake(wake, remote.body.pos[0], remote.body.pos[2], speed, t, remote.id);
   }
@@ -971,7 +964,7 @@ function frame() {
     updateRemotePoses(nowMs);
     while (acc >= STEP) {
       emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
-      emitNearbyWakes();
+      emitRemoteWakes();
       for (const d of debris) stepBody(d.spec, d.body, STEP, t, debrisWater);
       applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
       t += STEP;
