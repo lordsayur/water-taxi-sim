@@ -187,14 +187,6 @@ const HULL_RADIUS = 0.75;
 const HULL_A: V3 = [0, 0, -4];
 const HULL_B: V3 = [0, 0, 3.6];
 
-/**
- * Roll rate a boat gains per m/s of closing speed in a hull collision. The
- * waterplane rights a hull from an initial roll of roughly 5.6 rad/s on calm
- * water (4.9 on waves), so this makes a broadside at the boat's top speed
- * turtle it while a low-speed bump only heels it.
- */
-const ROLL_PER_CLOSING = 0.7;
-
 export function pushAside(boat: Body, body: Body, radius: number): boolean {
   const a: V3 = [boat.pos[0] + HULL_A[0], 0, boat.pos[2] + HULL_A[2]];
   const b: V3 = [boat.pos[0] + HULL_B[0], 0, boat.pos[2] + HULL_B[2]];
@@ -265,11 +257,12 @@ export interface Pillar {
 }
 
 /**
- * Resolve a collision between two boat hulls and move BOTH, exchanging momentum
- * like two floating hulls bumping, not bouncing one off an immovable rock. The
- * boats have equal mass, so the penetration is split between them and each takes
- * an equal-and-opposite impulse along the contact normal. Returns true on
- * contact.
+ * Resolve a collision between two boat hulls with a rigid-body contact impulse:
+ * the impulse acts along the contact normal at the point the two hull sides
+ * meet, so it moves BOTH hulls and spins them (roll, yaw, pitch) by the lever
+ * arm r x J through each hull's real inertia tensor. That makes a fast
+ * broadside naturally heel a boat over while a gentle nudge only nudges it.
+ * Returns true on contact.
  */
 export function collideBoat(a: Body, b: Body): boolean {
   const ea = hullEnds(a);
@@ -296,42 +289,56 @@ export function collideBoat(a: Body, b: Body): boolean {
   b.pos[0] -= nx * half;
   b.pos[2] -= nz * half;
 
-  // Equal-mass impulse along the normal, with a restitution so a solid hit
-  // shoves hard. Only apply when the hulls are closing.
-  const rvx = a.vel[0] - b.vel[0];
-  const rvz = a.vel[2] - b.vel[2];
-  const vn = rvx * nx + rvz * nz;
-  if (vn < 0) {
-    const RESTITUTION = 0.6;
-    const j = (-(1 + RESTITUTION) * vn) / 2; // equal mass 1
-    a.vel[0] += nx * j;
-    a.vel[2] += nz * j;
-    b.vel[0] -= nx * j;
-    b.vel[2] -= nz * j;
-    // A glancing hit yaws both hulls, each the other way.
-    a.omega[1] += (ea.abx * nz - ea.abz * nx) * vn * 0.012;
-    b.omega[1] -= (eb.abx * nz - eb.abz * nx) * vn * 0.012;
+  // Contact point: the hull sides meet at the waterline, a little below each
+  // centroid. That vertical drop is the lever arm that converts a horizontal
+  // shove into roll, so a broadside heels a boat over.
+  const cx = (hx + wx) / 2;
+  const cz = (hz + wz) / 2;
+  const cy = (a.pos[1] + b.pos[1]) / 2 - CONTACT_DROP;
+  const n: V3 = [nx, 0, nz];
 
-    // A hard hit also rolls the hulls: the impulse lands near the waterline,
-    // below the centre of mass, so boats heel over and a fast broadside can
-    // turtle one, which the waves then finish. The roll rate is a fixed fraction
-    // of the closing speed, capped so a very fast ram does not spin them
-    // absurdly. Each rolls away from the other, so they foul and spin apart
-    // rather than staying upright.
-    // ponytail: roll = closing speed, not a rigid off-centre contact impulse.
-    // Upgrade: a real contact solver with a lever arm and mass.
-    const closing = Math.min(-vn, 12);
-    const tip = (body: Body, impactX: number, impactZ: number) => {
-      const f = rotate(body.q, [0, 0, 1]);
-      // Which side of the hull's forward axis the impact lands on decides the
-      // tip direction: the y of forward x impact.
-      const side = f[2] * impactX - f[0] * impactZ;
-      body.omega = v3.add(body.omega, v3.scale(f, Math.sign(side) * closing * ROLL_PER_CLOSING));
-    };
-    tip(a, nx, nz);
-    tip(b, -nx, -nz);
-  }
+  const ra: V3 = [cx - a.pos[0], cy - a.pos[1], cz - a.pos[2]];
+  const rb: V3 = [cx - b.pos[0], cy - b.pos[1], cz - b.pos[2]];
+
+  // Relative velocity at the contact, including each hull's spin.
+  const va = v3.add(a.vel, v3.cross(a.omega, ra));
+  const vb = v3.add(b.vel, v3.cross(b.omega, rb));
+  const vn = v3.dot(v3.sub(va, vb), n);
+  if (vn >= 0) return true; // separating: overlap resolved, nothing more to do
+
+  // Scalar effective mass: 1/ma + 1/mb + n . ((I^-1 (r x n)) x r) for each hull.
+  const denom = 1 / BOAT.mass + 1 / BOAT.mass + contactMass(a.q, ra, n) + contactMass(b.q, rb, n);
+  const RESTITUTION = 0.4;
+  const j = (-(1 + RESTITUTION) * vn) / denom;
+  const J: V3 = v3.scale(n, j);
+
+  applyImpulse(a, ra, J, 1);
+  applyImpulse(b, rb, J, -1);
   return true;
+}
+
+/** Vertical drop, in metres, from a boat's centroid to the hull-side contact.
+ * The hull sides are near vertical, so this is the lever arm that turns a
+ * horizontal collision impulse into roll. */
+const CONTACT_DROP = 0.6;
+
+/** The angular part of a contact's effective mass: n . ((I^-1 (r x n)) x r). */
+function contactMass(q: Q, r: V3, n: V3): number {
+  const c = rotate(conj(q), v3.cross(r, n));
+  const iLocal: V3 = [c[0] / BOAT.inertia[0], c[1] / BOAT.inertia[1], c[2] / BOAT.inertia[2]];
+  const w = rotate(q, iLocal);
+  return v3.dot(v3.cross(w, r), n);
+}
+
+/** Apply a world impulse J at world offset r to a hull: linear v += J/m and
+ * angular omega += I^-1 (r x J), with the inertia rotated through the hull's
+ * orientation. `sign` flips it for the second body of a pair. */
+function applyImpulse(body: Body, r: V3, J: V3, sign: number): void {
+  body.vel = v3.add(body.vel, v3.scale(J, sign / BOAT.mass));
+  const torque = v3.cross(r, v3.scale(J, sign));
+  const tLocal = rotate(conj(body.q), torque);
+  const wLocal: V3 = [tLocal[0] / BOAT.inertia[0], tLocal[1] / BOAT.inertia[1], tLocal[2] / BOAT.inertia[2]];
+  body.omega = v3.add(body.omega, rotate(body.q, wLocal));
 }
 
 /** A static wall in plan view: a segment the boat's hull stays off by its

@@ -99,9 +99,10 @@ test('distant boats do not touch', () => {
   assert.equal(b.pos[2], 20);
 });
 
-test('a fast broadside collision flips a boat', () => {
-  // A drives +x into B's side at the boat's top speed. The impact rolls the
-  // hulls hard; buoyancy cannot right a roll past ~90 degrees, so one turtles.
+test('a broadside collision flips a boat above the speed threshold', () => {
+  // A drives +x into B's side at the boat's top speed. The real contact impulse
+  // acts at the waterline, below the centroid, so it rolls B hard; buoyancy
+  // rights a gentle roll but cannot recover one past ~90 degrees, so B turtles.
   const wake = createWake();
   const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 1);
   const a = createBoat([-4, 0, 0], Math.PI / 2);
@@ -113,12 +114,12 @@ test('a fast broadside collision flips a boat', () => {
   for (let i = 0; i < 120 * 6; i++) {
     stepBody(boatSpec(), a, dt, i * dt, water);
     stepBody(boatSpec(), b, dt, i * dt, water);
-    minUp = Math.min(minUp, rotate(a.q, [0, 1, 0])[1], rotate(b.q, [0, 1, 0])[1]);
+    minUp = Math.min(minUp, rotate(b.q, [0, 1, 0])[1]);
   }
-  assert.ok(minUp < 0, `a hull rolled past 90 degrees (min up=${minUp.toFixed(2)})`);
+  assert.ok(minUp < 0, `the struck hull rolled past 90 degrees (min up=${minUp.toFixed(2)})`);
 });
 
-test('a slow bump does not flip a boat', () => {
+test('a slow broadside bump only heels, never flips', () => {
   const a = createBoat([-4, 0, 0], Math.PI / 2);
   a.vel = [3, 0, 0];
   const b = createBoat([0, 0, 0]);
@@ -131,4 +132,34 @@ test('a slow bump does not flip a boat', () => {
     minUp = Math.min(minUp, rotate(a.q, [0, 1, 0])[1], rotate(b.q, [0, 1, 0])[1]);
   }
   assert.ok(minUp > 0.5, `both stayed upright through the bump (min up=${minUp.toFixed(2)})`);
+});
+
+test('a head-on collision does not roll either boat', () => {
+  // Bow-to-bow: the normal runs along each hull's centreline, so the contact
+  // impulse has no roll lever and both stay level (they pitch and stop).
+  const a = createBoat([0, 0, -4]);
+  a.vel = [0, 0, 12.4];
+  const b = createBoat([0, 0, 0]);
+  collideBoat(a, b);
+  let minUp = 1;
+  const dt = 1 / 120;
+  for (let i = 0; i < 120 * 4; i++) {
+    stepBody(boatSpec(), a, dt, i * dt, flatWater);
+    stepBody(boatSpec(), b, dt, i * dt, flatWater);
+    minUp = Math.min(minUp, rotate(a.q, [0, 1, 0])[1], rotate(b.q, [0, 1, 0])[1]);
+  }
+  assert.ok(minUp > 0.7, `no hull rolled over in a head-on hit (min up=${minUp.toFixed(2)})`);
+});
+
+test('a hull collision conserves linear momentum', () => {
+  // The contact impulse is equal and opposite, so the pair's total momentum is
+  // unchanged: the property that marks it as real contact, not a positional fudge.
+  const a = createBoat([0, 0, -4], 0);
+  a.vel = [1, 0, 12.4];
+  const b = createBoat([0, 0, 0], Math.PI / 2);
+  b.vel = [-2, 0, 1];
+  const before = [a.vel[0] + b.vel[0], a.vel[1] + b.vel[1], a.vel[2] + b.vel[2]];
+  assert.equal(collideBoat(a, b), true);
+  const after = [a.vel[0] + b.vel[0], a.vel[1] + b.vel[1], a.vel[2] + b.vel[2]];
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(after[i] - before[i]) < 1e-9, `momentum axis ${i} conserved`);
 });
