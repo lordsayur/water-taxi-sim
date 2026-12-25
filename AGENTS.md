@@ -12,7 +12,9 @@ physics and drawn on the GPU, floating debris, and an orbit chase camera.
 Gameplay is built too: customers wait at the Tambing stairs, load and unload
 by docking, and score by fare in B$ (B$1 + B$0.50 per 100 m between Tambings, plus a tip
 for quick rides). Tambings carry real Kampong Ayer names (Kg Lurong Sikuna,
-Kg Sungai Kebun…). **Online multiplayer** is implemented: the
+Kg Sungai Kebun…). The game is **offline by default**;
+**online multiplayer** is a Settings switch, hidden when `VITE_SERVER` is empty (GitHub Pages,
+`.github/workflows/pages.yml`). Online, the
 server owns the world and broadcasts boat snapshots; players share the water
 and see each other's boats (passengers and score stay per-player).
 

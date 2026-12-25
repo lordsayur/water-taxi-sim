@@ -7,6 +7,13 @@ import type { BoatInput } from '../shared/boat';
 // hands every snapshot, and join/leave, to a listener so the renderer can keep
 // its remote boats in sync. No game state is owned here.
 
+/**
+ * The multiplayer server: `/` is whoever served this page, a full URL is a backend
+ * elsewhere, and empty (a static host such as GitHub Pages) means there is none, which
+ * hides every online control. Set at build time.
+ */
+export const SERVER: string = import.meta.env.VITE_SERVER ?? '/';
+
 export interface NetHandlers {
   onWelcome: (id: number) => void;
   onSnapshot: (snap: WorldSnapshot) => void;
@@ -24,7 +31,7 @@ export interface Net {
 }
 
 export function connect(handlers: NetHandlers): Net {
-  const socket: Socket = io();
+  const socket: Socket = io(SERVER);
   socket.on('connect', () => handlers.onStatus(true));
   socket.on('disconnect', () => handlers.onStatus(false));
   socket.on('welcome' satisfies keyof ServerMessages, (msg) => handlers.onWelcome(msg.id));

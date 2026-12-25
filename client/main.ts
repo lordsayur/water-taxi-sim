@@ -27,7 +27,7 @@ import { addLandmarks } from './landmarks';
 import { VILLAGE_MANIFEST, archLift, villageCollision } from '../shared/villageManifest';
 import { villageDocks, villageLayouts } from '../shared/villageManifest';
 import { addMoored, prepareVillage } from './villageScene';
-import { connect } from './net';
+import { SERVER, connect, type Net } from './net';
 import type { WorldSnapshot, SpawnPose } from '../shared/world';
 import { SNAPSHOT_HZ } from '../shared/net';
 
@@ -555,8 +555,8 @@ function updateHud(prompt: string) {
   if (!prompt && near >= 0) {
     prompt = docked !== null ? `Tied up at ${docks[docked].name}` : horizontalSpeed(boat) >= DOCK_MAX_SPEED && away(near) < 2.5 * DOCK_RADIUS ? 'Slow down to tie up' : '';
   }
-  const net = ` · ${connected ? 'online' : 'offline'}${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}`;
-  const key = `${myName}|${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${net}`;
+  const status = !net ? '' : connected ? ` · online${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}` : ' · connecting…';
+  const key = `${myName}|${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${status}`;
   // Speed changes every frame, so it updates outside the change gate; the rest
   // only touches the DOM when a displayed value actually differs.
   if (hud.speed) hud.speed.textContent = String(Math.round(horizontalSpeed(boat) * 3.6));
@@ -579,7 +579,7 @@ function updateHud(prompt: string) {
   hud.score!.textContent = bnd(game.score);
   hud.delivered!.textContent = String(game.delivered);
   hud.time!.textContent = `${Math.floor(game.elapsed)}s`;
-  hud.objective!.textContent = objective + net;
+  hud.objective!.textContent = objective + status;
   hud.prompt!.textContent = prompt;
 }
 
@@ -604,11 +604,12 @@ const orbit = orbitControl.state;
 let camHeading = 0;
 
 // --- Multiplayer -----------------------------------------------------------
-// The server owns the world. This client sends only its input; every boat,
+// Offline by default: the boat is simulated right here. Settings switches to online play
+// when the build has a server. Then the server owns the world: this client sends only its input; every boat,
 // including this player's, is drawn from the snapshots the server broadcasts,
 // interpolated between the SNAPSHOT_HZ updates so motion reads smoothly. Passengers
-// and score stay local (players just share the water). If the server cannot be
-// reached the game falls back to the original single-player local simulation.
+// and score stay local (players just share the water). While the server cannot be
+// reached the game carries on with the local simulation.
 interface SnapshotBoat {
   x: number;
   y: number;
@@ -635,6 +636,8 @@ const SNAPSHOT_MS = 1000 / SNAPSHOT_HZ;
 const remoteBoats = new Map<number, RemoteBoat>();
 let myId = 0;
 let connected = false;
+/** The live connection, or null while playing offline. */
+let net: Net | null = null;
 let selfPrev: SnapshotBoat | null = null;
 let selfNext: SnapshotBoat | null = null;
 let selfAt = 0;
@@ -779,14 +782,15 @@ function setConnected(next: boolean) {
   }
 }
 
-const net = connect({
+const goOnline = () => connect({
   onWelcome: (id) => {
     myId = id;
+    lastInput = ''; // the server has not heard the held throttle yet
     // Re-send a remembered name on every (re)connect.
-    if (myName) net.sendName(myName);
+    if (myName) net?.sendName(myName);
     // Restore the last saved position, or reset to the centre if none. The
     // server owns the boat, so this asks it to place ours.
-    net.sendSpawn(savedPose() ?? CENTER);
+    net?.sendSpawn(savedPose() ?? CENTER);
   },
   onSnapshot,
   onLeft: (id) => {
@@ -802,8 +806,7 @@ const net = connect({
 
 // --- Saved position --------------------------------------------------------
 // The boat's last pose is remembered in localStorage and restored on join, so a
-// page reload drops you back where you left off. The server owns the boat, so
-// the client asks it to place the boat there via the `spawn` message.
+// page reload drops you back where you left off.
 const POSE_KEY = 'water-taxi:pose';
 /** Spawn at the world centre, level and facing +z. */
 const CENTER: SpawnPose = { x: 0, z: 0, yaw: 0 };
@@ -828,6 +831,15 @@ function savePose() {
     // Storage full or blocked: remembering the position is best-effort.
   }
 }
+/** Put this player's boat at a pose: the server does it when online, else right here. */
+function place(p: SpawnPose) {
+  if (connected) net?.sendSpawn(p);
+  else {
+    Object.assign(boat, createBoat([p.x, 0, p.z], p.yaw));
+    containBoat(boat);
+  }
+}
+place(savedPose() ?? CENTER);
 addEventListener('beforeunload', savePose);
 setInterval(savePose, 3000);
 
@@ -896,7 +908,7 @@ function applyName(raw: string): void {
   if (!value) return;
   myName = value;
   localStorage.setItem(NAME_KEY, value);
-  net.sendName(value);
+  net?.sendName(value);
 }
 
 function closePrompt(): void {
@@ -947,7 +959,7 @@ settingsName?.addEventListener('keydown', (e) => {
 const resetPosBtn = document.getElementById('settings-reset-pos');
 resetPosBtn?.addEventListener('click', () => {
   try { localStorage.removeItem(POSE_KEY); } catch { /* best-effort */ }
-  net.sendSpawn(CENTER);
+  place(CENTER);
   toggleSettings(false);
 });
 
@@ -956,7 +968,7 @@ resetPosBtn?.addEventListener('click', () => {
 const resetRotBtn = document.getElementById('settings-reset-rot');
 resetRotBtn?.addEventListener('click', () => {
   const yaw = Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] * boat.q[1] + boat.q[0] * boat.q[0]));
-  net.sendSpawn({ x: boat.pos[0], z: boat.pos[2], yaw });
+  place({ x: boat.pos[0], z: boat.pos[2], yaw });
   toggleSettings(false);
 });
 
@@ -978,6 +990,25 @@ rotBtn?.addEventListener('click', () => {
   localStorage.setItem(ROT_KEY, mapRotates ? '1' : '0');
   paintRot();
 });
+
+// Multiplayer switch, shown only when this build has a server. The choice is remembered.
+const ONLINE_KEY = 'water-taxi:online';
+const onlineBtn = document.getElementById('settings-online');
+function setOnline(on: boolean): void {
+  savePose(); // the server places the boat from the saved pose, so it stays put
+  net?.dispose();
+  setConnected(false);
+  net = on ? goOnline() : null;
+  if (onlineBtn) onlineBtn.textContent = `Multiplayer: ${on ? 'on' : 'off'}`;
+}
+if (SERVER && onlineBtn) {
+  onlineBtn.hidden = false;
+  onlineBtn.addEventListener('click', () => {
+    localStorage.setItem(ONLINE_KEY, net ? '0' : '1');
+    setOnline(!net);
+  });
+  if (localStorage.getItem(ONLINE_KEY) === '1') setOnline(true);
+}
 
 // How to play: the first-visit card, reopened on demand with the name prefilled.
 document.getElementById('settings-howto')?.addEventListener('click', () => {
@@ -1067,7 +1098,7 @@ function pumpInput(input: { throttle: number; steer: number }) {
   const key = `${input.throttle.toFixed(2)}|${input.steer.toFixed(2)}`;
   if (key === lastInput) return;
   lastInput = key;
-  net.sendInput(input);
+  net?.sendInput(input);
 }
 
 function resize() { resizeOcean(innerWidth, innerHeight); }
@@ -1090,9 +1121,9 @@ if (import.meta.env.DEV) {
     },
     renderer,
     scene,
-    /** Ask the server to put the boat at (x, z) facing `yaw` radians, and frame it. */
+    /** Put the boat at (x, z) facing `yaw` radians, and frame it. */
     teleport(x: number, z: number, yaw = 0, view?: { yaw?: number; pitch?: number; distance?: number }) {
-      net.sendSpawn({ x, z, yaw });
+      place({ x, z, yaw });
       Object.assign(orbit, view);
     },
   };
@@ -1136,7 +1167,7 @@ function frame() {
       acc -= STEP;
     }
   } else {
-    // Offline fallback: the original single-player local simulation.
+    // Offline: the whole simulation runs here.
     while (acc >= STEP) {
       stepBoat(boat, STEP, t, { throttle, steer }, boatWater);
       collidePillars(boat, pillarColliders);

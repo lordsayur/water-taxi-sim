@@ -3,7 +3,8 @@
 Browser-based online water taxi game. Pick up customers at a *Tambing* and
 ferry them to another village; fares score by how quickly you deliver. The
 water and boat physics follow `water-physics-recreation-plan.md`, the gameplay
-loop follows `water-taxi-gameplay-plan.md`. **Multiplayer is online**: one
+loop follows `water-taxi-gameplay-plan.md`. The game runs **offline by default**, entirely in
+the browser; Settings has a **Multiplayer** switch when the build has a server. Online, one
 authoritative server owns the shared world and broadcasts boat snapshots, so
 players share the water and see each other's boats (passengers and score stay
 per-player).
@@ -55,6 +56,17 @@ devcontainer exec --workspace-folder . ~/.local/bin/routeup serve water-taxi-sto
 ```
 
 Token-less public URLs are under `try.routeup.dev` and are session-only.
+
+## GitHub Pages
+
+`.github/workflows/pages.yml` tests, builds and publishes the client to
+https://lordsayur.github.io/water-taxi-sim/ on every push to `main`. That build has no server,
+so the Multiplayer switch is hidden. To turn it on once a backend exists:
+
+1. Set the repository variable `VITE_SERVER` to the backend's URL, and re-run the workflow.
+2. Allow the Pages origin with the `cors` option in `server/multiplayer.ts`.
+
+`VITE_SERVER` left undefined (dev, `npm run build`) means "the server that served this page".
 
 ## Commands
 
