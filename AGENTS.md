@@ -73,9 +73,8 @@ dependencies on the host machine — add them to the devcontainer instead.
   devcontainer exec --workspace-folder . npm install
   ```
 - The dev server listens on `0.0.0.0:3000` and is forwarded to the host.
-  Two game routes: `water-taxi` (production build on 3200, refreshed only by the
-  `pre-push` hook on a `main` push) and `water-taxi-dev` (live dev server on
-  3000). See README for the hook and commands.
+  The public dev route is `water-taxi-dev`. The published game is GitHub Pages, deployed by
+  Actions on a `main` push; there is no self-hosted production server to update.
 - **Public exposure is via a named Cloudflare Tunnel, run from inside the devcontainer**
   (not routeup, not Tailscale) — routeup's relay (`edge.routeup.dev`, Fly.io) is
   structurally blocked on this network (TCP handshake completes, payload silently dropped;
@@ -84,14 +83,11 @@ dependencies on the host machine — add them to the devcontainer instead.
   ```bash
   cloudflared tunnel login                                 # one-time browser auth (lordsayur.fyi zone)
   cloudflared tunnel create water-taxi                     # writes ~/.cloudflared/<id>.json
-  cloudflared tunnel route dns water-taxi water-taxi.lordsayur.fyi
   cloudflared tunnel route dns water-taxi water-taxi-dev.lordsayur.fyi
-  # ~/.cloudflared/config.yml ingress: water-taxi.lordsayur.fyi -> :3200 (prod),
-  # water-taxi-dev.lordsayur.fyi -> :3000 (dev)
+  # ~/.cloudflared/config.yml ingress: water-taxi-dev.lordsayur.fyi -> :3000
   cloudflared tunnel run water-taxi &
   ```
-  Public URLs: `https://water-taxi.lordsayur.fyi` (prod) and
-  `https://water-taxi-dev.lordsayur.fyi` (dev — 502 unless the dev server is running).
+  Public URL: `https://water-taxi-dev.lordsayur.fyi` (502 unless the dev server is running).
   Credentials/config currently live in the container's own filesystem (`/home/node/.cloudflared`,
   this container runs as the `node` user) — **not yet on a persisted volume**, so a
   devcontainer rebuild will need `cloudflared tunnel login` re-run once (see

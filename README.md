@@ -37,14 +37,12 @@ view:
 
 | Surface | Port | Public URL |
 | --- | --- | --- |
-| Production build | 3200 | https://water-taxi.try.routeup.dev |
 | Dev server (live source) | 3000 | https://water-taxi-dev.try.routeup.dev |
 | Storybook (live source) | 6006 | https://water-taxi-storybook.try.routeup.dev |
 
-The production route serves a **built** bundle and only refreshes on a push to
-`main`: `scripts/git-hooks/pre-push` (enabled via `git config core.hooksPath
-scripts/git-hooks`) runs `npm run build` when `main` advances, and the prod
-server serves `dist/` statically so the new build is live without a restart.
+The published game is on GitHub Pages (see below); there is no self-hosted production server.
+`scripts/git-hooks/pre-push` (enabled via `git config core.hooksPath scripts/git-hooks`) only
+uploads the git-lfs files.
 The `-dev` route serves the Vite dev server from source, so it picks up edits
 immediately.
 

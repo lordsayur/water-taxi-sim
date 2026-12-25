@@ -1,13 +1,6 @@
 #!/bin/sh
-# Rebuild the production bundle only when pushing to main, so the public
-# production URL (water-taxi.try.routeup.dev, served from dist/ by the running
-# server) updates only on a main push, never on a dev edit. The server serves
-# dist/ statically, so no restart is needed: the new build is live at once.
-#
-# Also pushes .blend/.glb objects through git-lfs. `git lfs update` must not
-# overwrite this hook.
-#
-# The ref list arrives on stdin as: <local-ref> <local-sha> <remote-ref> <remote-sha>
+# Push .blend/.glb objects through git-lfs. `git lfs update` must not overwrite
+# this hook. Publishing is not done here: GitHub Actions deploys `main` to Pages.
 refs=$(mktemp)
 cat >"$refs"
 trap 'rm -f "$refs"' EXIT
@@ -23,16 +16,6 @@ elif git check-attr filter -- client/assets/models/tambing.glb 2>/dev/null | gre
   echo "[pre-push] error: this repo stores .glb/.blend via git-lfs but git-lfs is not installed" >&2
   echo "[pre-push] install git-lfs (git lfs install) before pushing, or the remote gets pointer files" >&2
   exit 1
-fi
-
-pushed_main=0
-while read -r _local_ref _local_sha remote_ref _remote_sha; do
-  [ "$remote_ref" = "refs/heads/main" ] && pushed_main=1
-done <"$refs"
-
-if [ "$pushed_main" = "1" ]; then
-  echo "[pre-push] main advanced: rebuilding production bundle for water-taxi.try.routeup.dev"
-  npm run build || echo "[pre-push] build failed; leaving the previous production build serving"
 fi
 
 exit 0
