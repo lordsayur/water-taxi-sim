@@ -1,5 +1,5 @@
 import villageJson from '../client/village.manifest.json';
-import { BERTH_Z } from './docks';
+import { BERTH_Z, BOW_OVER } from './docks';
 import type { Dock } from './docks';
 import type { Village } from './village';
 import { DECK_Y, measure, modelToWorld, pillarColliders, scaleFor, stairFor, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
@@ -95,7 +95,11 @@ export function villageCollision(m: VillageManifest = VILLAGE_MANIFEST): {
     colliders.push(...pillarColliders(inst.model, inst.x, inst.z, inst.yaw));
     if (inst.model === 'tambing') {
       const wall = stairWall('tambing', inst.x, inst.z, inst.yaw);
-      if (wall) walls.push(wall);
+      if (!wall) continue;
+      // The wall is round-nosed: start it back from the foot so the nose, not its centre,
+      // stands where the bow should stop.
+      const k = (wall.r + BOW_OVER) / Math.hypot(wall.x2 - wall.x1, wall.z2 - wall.z1);
+      walls.push({ ...wall, x1: wall.x1 + (wall.x2 - wall.x1) * k, z1: wall.z1 + (wall.z2 - wall.z1) * k });
     }
   }
   for (const b of m.moored) {

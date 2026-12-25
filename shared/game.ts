@@ -1,8 +1,15 @@
 import type { Dock } from './docks';
 
 export const MAX_ABOARD = 4;
-/** Seconds a passenger takes to walk the stair on or off the boat. */
-export const TRANSFER_TIME = 1.2;
+/** Seconds a passenger takes over the bow and the stair, on or off the boat. */
+export const TRANSFER_TIME = 3;
+/** Seconds between one passenger setting off and the next: they go in single file. */
+export const TRANSFER_GAP = 1;
+/** Share of the way off at which a passenger's feet are on the stair (boarding runs it in
+ * reverse). The client paces the walk to it, so what is seen and what counts agree. */
+export const ON_STAIR = 0.6;
+/** Share of the way on by which they are over the bow and in the boat. */
+const IN_BOAT = 0.55;
 /** Metres per second a customer walks through the village. A brisk pace, so
  * even a building at the far end of a village spine reaches the Tambing in a
  * reasonable time. */
@@ -43,6 +50,8 @@ export interface Customer {
   legBuilding: number;
   /** When the customer reached the Tambing and started waiting. */
   waitSince: number;
+  /** Seat on the boat, theirs from the moment they start to board. */
+  seat: number;
   /** Shirt hue in [0, 1), randomised at spawn. */
   shirt: number;
 }
@@ -74,7 +83,8 @@ export interface GameState {
   /** Customers settled on the boat. */
   aboard: Customer[];
   nextId: number;
-  lastDocked: number | null;
+  /** The dock whose stair the bow is on, or null. */
+  docked: number | null;
   /** Time the next customer arrives at each dock, parallel to `docks`. */
   spawnAt: number[];
 }
@@ -164,6 +174,7 @@ function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockL
     legDock: from,
     legBuilding: building,
     waitSince: now,
+    seat: 0,
     shirt: Math.random(),
   };
   g.moving.push(c);
@@ -184,16 +195,45 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
     moving: [],
     aboard: [],
     nextId: 1,
-    lastDocked: null,
+    docked: null,
     spawnAt: [],
   };
   for (let i = 0; i < docks.length; i++) scheduleSpawn(g, i, now + i * 1.5);
   return g;
 }
 
-/** Customers committed to the boat: settled plus those still walking on. */
-function load(g: GameState): number {
-  return g.aboard.length + g.moving.filter((c) => c.phase === 'boarding').length;
+/** Customers with a seat: settled, or walking on or off. */
+const seated = (g: GameState): Customer[] => [...g.aboard, ...g.moving.filter((c) => c.phase === 'boarding' || c.phase === 'unloading')];
+
+export const seatsFree = (g: GameState): number => MAX_ABOARD - seated(g).length;
+
+/** Who the player may take aboard now: those waiting at this stair, once it is clear of
+ * passengers getting off. */
+export function choices(g: GameState): Customer[] {
+  if (g.docked === null || g.moving.some((c) => c.phase === 'unloading') || g.aboard.some((c) => c.to === g.docked)) return [];
+  return g.waiting.filter((c) => c.from === g.docked);
+}
+
+/** Set a customer walking over the stair, behind anyone already on it. */
+function transfer(g: GameState, c: Customer, phase: 'boarding' | 'unloading', dock: number, now: number): void {
+  const ahead = g.moving.filter((m) => m.phase === phase).map((m) => m.moveAt + TRANSFER_GAP);
+  c.phase = phase;
+  c.legDock = dock;
+  c.moveAt = Math.max(now, ...ahead);
+  c.moveDur = TRANSFER_TIME;
+  g.moving.push(c);
+}
+
+/** Take the chosen waiting customer aboard. False if they cannot come (gone, or no seat). */
+export function board(g: GameState, id: number, now: number): boolean {
+  const c = choices(g).find((w) => w.id === id);
+  if (!c || g.docked === null || seatsFree(g) <= 0) return false;
+  const taken = new Set(seated(g).map((s) => s.seat));
+  c.seat = 0;
+  while (taken.has(c.seat)) c.seat++;
+  g.waiting.splice(g.waiting.indexOf(c), 1);
+  transfer(g, c, 'boarding', g.docked, now);
+  return true;
 }
 
 /** Begin a departing walk from the Tambing back into a village building. */
@@ -216,6 +256,23 @@ export function stepGame(
 ): GameEvent[] {
   g.elapsed += dt;
   const events: GameEvent[] = [];
+  g.docked = docked;
+
+  // The boat left the stair mid-transfer. Whoever is already across, on the stair getting off
+  // or in the boat getting on, carries on; the rest step back to where they were.
+  for (let i = g.moving.length - 1; i >= 0; i--) {
+    const c = g.moving[i];
+    if ((c.phase !== 'boarding' && c.phase !== 'unloading') || c.legDock === docked) continue;
+    if (transferProgress(c, now) >= (c.phase === 'unloading' ? ON_STAIR : IN_BOAT)) continue;
+    g.moving.splice(i, 1);
+    if (c.phase === 'boarding') {
+      c.phase = 'waiting';
+      g.waiting.push(c);
+    } else {
+      c.phase = 'aboard';
+      g.aboard.push(c);
+    }
+  }
 
   // Finish any walk that is due. Boarding settles the customer aboard; unloading
   // scores the fare and sends them walking back into the village.
@@ -248,9 +305,11 @@ export function stepGame(
     }
   }
 
-  // A waiting customer who has stood too long gives up and heads home.
+  // A waiting customer who has stood too long gives up and heads home. Their patience
+  // holds while a boat is at the stair.
   for (let i = g.waiting.length - 1; i >= 0; i--) {
     const c = g.waiting[i];
+    if (c.from === docked) c.waitSince += dt;
     if (now - c.waitSince < WAIT_TIMEOUT) continue;
     g.waiting.splice(i, 1);
     events.push({ type: 'gaveup', customer: c });
@@ -271,47 +330,11 @@ export function stepGame(
     scheduleSpawn(g, i, now);
   }
 
-  // A berth only changes when the boat arrives or leaves; act on the edge.
-  if (docked !== g.lastDocked) {
-    g.lastDocked = docked;
-
-    // Start unloading everyone bound for this dock, in one walk.
-    if (docked !== null) {
-      for (let i = g.aboard.length - 1; i >= 0; i--) {
-        const c = g.aboard[i];
-        if (c.to !== docked) continue;
-        g.aboard.splice(i, 1);
-        c.phase = 'unloading';
-        c.legDock = docked;
-        c.legBuilding = c.destBuilding;
-        c.moveAt = now;
-        c.moveDur = TRANSFER_TIME;
-        g.moving.push(c);
-      }
-    }
-  } else {
-    g.lastDocked = docked;
-  }
-
-  // Boarding waits until the stair is clear (unload first) and respects
-  // capacity. It is not gated to once per visit: customers keep walking in from
-  // the village, so while the boat is docked anyone waiting steps aboard. Each
-  // customer is removed from `waiting` when they board, so no one boards twice.
-  // `waiting` is in arrival order, so the longest-waiting customer boards first.
-  const unloading = g.moving.some((c) => c.phase === 'unloading');
-  if (docked !== null && !unloading) {
-    for (let i = 0; i < g.waiting.length && load(g) < MAX_ABOARD; ) {
-      const c = g.waiting[i];
-      if (c.from !== docked) {
-        i++;
-        continue;
-      }
-      g.waiting.splice(i, 1);
-      c.phase = 'boarding';
-      c.legDock = docked;
-      c.moveAt = now;
-      c.moveDur = TRANSFER_TIME;
-      g.moving.push(c);
+  // At their stop, passengers get off by themselves. Getting on is the player's call: board().
+  if (docked !== null) {
+    for (const c of g.aboard.filter((a) => a.to === docked)) {
+      g.aboard.splice(g.aboard.indexOf(c), 1);
+      transfer(g, c, 'unloading', docked, now);
     }
   }
 

@@ -1,17 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBoat, horizontalSpeed, stepBoat } from '../shared/boat';
-import { createWake, waterAt } from '../shared/waves';
-import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
+import { collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBoat } from '../shared/boat';
+import { createWake, flatWater, waterAt } from '../shared/waves';
+import { DOCKS, approach, berthPoint, dockedAt, holdStair, type Dock } from '../shared/docks';
+import { villageCollision, villageDocks } from '../shared/villageManifest';
 import {
   MAX_ABOARD,
   MAX_WAITING,
+  TRANSFER_GAP,
   TRANSFER_TIME,
   WALK_SPEED,
   WAIT_TIMEOUT,
+  board,
+  choices,
   createGame,
   fareFor,
   quoteFor,
+  seatsFree,
   stepGame,
   transferProgress,
   type Customer,
@@ -69,41 +74,77 @@ test('berthPoint honours an on-axis offset', () => {
   assert.deepEqual(b, [7, 0, 6]);
 });
 
-test('dockedAt gates on distance and speed', () => {
-  const atBerth = createBoat(berthPoint(DOCKS[0]));
-  assert.equal(dockedAt(atBerth), 0, 'slow at berth docks');
+/** A boat lying with its bow `gap` m off a dock's stair, `off` radians from straight in. */
+function noseIn(dock: Dock, gap = 0, off = 0) {
+  const heading = dock.yaw + Math.PI + off;
+  const at = (d: number) => {
+    // Step back from the stair foot along the dock's axis; the bow end is 3.6 m ahead of centre.
+    const [x, z] = [dock.pos[0] + Math.sin(dock.yaw) * d, dock.pos[2] + Math.cos(dock.yaw) * d];
+    return createBoat([x - Math.sin(heading) * 3.6, 0, z - Math.cos(heading) * 3.6], heading);
+  };
+  const zero = approach(at(10), dock).gap;
+  return at(10 - zero + gap);
+}
 
-  const berth = berthPoint(DOCKS[0]);
-  const fast = createBoat([berth[0], 0, berth[2]]);
-  fast.vel = [6, 0, 0];
-  assert.equal(dockedAt(fast), null, 'too fast does not dock');
-
-  const far = createBoat([0, 0, 20]);
-  assert.equal(dockedAt(far), null, 'far does not dock');
-});
-
-test('dockedAt picks the nearer dock when two are in range', () => {
-  const docks = [
-    { name: 'a', pos: [0, 0, 0], yaw: 0, size: [1, 1, 1], berth: [3, 0] },
-    { name: 'b', pos: [0, 0, 0], yaw: 0, size: [1, 1, 1], berth: [0, 0] },
-  ];
-  const boat = createBoat([1, 0, 0]);
-  assert.equal(dockedAt(boat, docks), 1, 'berth at (0,0) is nearer to (1,0)');
-});
-
-test('a scripted throttle-in approach reaches a berth inside the gate', () => {
-  const wake = createWake();
-  const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 1);
-  const berth = berthPoint(DOCKS[0]);
-  const boat = createBoat([berth[0], 0, berth[2] - 18]);
-  let dockedSteps = 0;
-  for (let i = 0; i < 12 * 120; i++) {
-    const t = i / 120;
-    const d = Math.hypot(boat.pos[0] - berth[0], boat.pos[2] - berth[2]);
-    stepBoat(boat, 1 / 120, t, { throttle: d > 6 ? 0.35 : -0.3, steer: 0 }, water);
-    if (dockedAt(boat) === 0) dockedSteps++;
+test('landing needs the bow touching the stair, pointing at it, and slow', () => {
+  for (const [i, d] of DOCKS.entries()) {
+    assert.equal(dockedAt(noseIn(d)), i, 'bow on the stair lands');
+    assert.equal(dockedAt(noseIn(d, 0, 0.4)), i, 'a little off square still lands');
+    assert.equal(dockedAt(noseIn(d, 0.6)), null, 'short of the stair does not');
+    assert.equal(dockedAt(noseIn(d, 0, 1.2)), null, 'lying across it does not');
+    const fast = noseIn(d);
+    fast.vel = [2, 0, 0];
+    assert.equal(dockedAt(fast), null, 'too fast does not');
+    // Stern first, with the bow pointing away.
+    const b = berthPoint(d);
+    assert.equal(dockedAt(createBoat([b[0], 0, b[2]], d.yaw)), null, 'stern to the stair does not');
   }
-  assert.ok(dockedSteps > 0, `never docked; end ${boat.pos.map((n) => n.toFixed(1))} speed ${horizontalSpeed(boat).toFixed(2)}`);
+});
+
+test('once landed, a small slip off the stair does not cast off', () => {
+  const slipped = noseIn(DOCKS[1], 0.8);
+  assert.equal(dockedAt(slipped, DOCKS, null), null);
+  assert.equal(dockedAt(slipped, DOCKS, 1), 1);
+  assert.equal(dockedAt(noseIn(DOCKS[1], 1.5), DOCKS, 1), null, 'backing off does');
+});
+
+test('gliding in lands at every Tambing, and the boat stays through a visit', () => {
+  const docks = villageDocks();
+  const { colliders, walls } = villageCollision();
+  docks.forEach((dock, i) => {
+    const wake = createWake();
+    const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 1);
+    const boat = noseIn(dock, 1.2);
+    boat.vel = rotate(boat.q, [0, 0, 1.4]);
+    let [held, landed]: [number | null, number] = [null, -1];
+    for (let k = 0; k < 65 * 120; k++) {
+      const t = k / 120;
+      stepBoat(boat, 1 / 120, t, { throttle: 0, steer: 0 }, water);
+      collidePillars(boat, colliders);
+      collideWalls(boat, walls);
+      holdStair(boat, docks, 0, 1 / 120);
+      held = dockedAt(boat, docks, held);
+      if (landed < 0 && held === i) landed = t;
+      if (landed >= 0 && t < landed + 60) assert.equal(held, i, `${dock.name}: slipped off ${(t - landed).toFixed(1)} s after landing, ${JSON.stringify(approach(boat, dock))}`);
+    }
+    assert.ok(landed >= 0, `${dock.name}: never landed, ${JSON.stringify(approach(boat, dock))}`);
+  });
+});
+
+test('the helm answers with the throttle shut: well when gliding, very slowly when still', () => {
+  const turned = (speed: number, steer: number, seconds: number) => {
+    const boat = createBoat([0, 0, 0]);
+    boat.vel = [0, 0, speed];
+    for (let k = 0; k < seconds * 120; k++) stepBoat(boat, 1 / 120, k / 120, { throttle: 0, steer }, flatWater);
+    const f = rotate(boat.q, [0, 0, 1]);
+    return { deg: (Math.atan2(f[0], f[2]) * 180) / Math.PI, moved: Math.hypot(boat.pos[0], boat.pos[2]) };
+  };
+  const [glide, still] = [turned(5, 1, 3), turned(0, 1, 3)];
+  // Steering right (+1) turns the bow to -x, as under power.
+  assert.ok(glide.deg < -12, `gliding turned ${glide.deg.toFixed(1)}`);
+  assert.ok(still.deg < -3 && still.deg > glide.deg / 2, `still turned ${still.deg.toFixed(1)}`);
+  assert.ok(still.moved < 0.2, 'turning on the spot stays on the spot');
+  near(turned(5, 0, 3).deg, 0, 0.5);
 });
 
 test('createGame starts empty with a scheduled arrival per dock', () => {
@@ -141,33 +182,74 @@ test('a customer walks in from a building before it can board', () => {
   void t2;
 });
 
-test('pickup walks the waiting customer aboard, then settles them', () => {
+test('pickup: nobody boards until chosen, then they walk aboard and settle', () => {
   const g = createGame(DOCKS, LAYOUTS, 0);
-  const t = runUntilWaiting(g, 0);
-  const c = g.waiting.find((w) => w.from === 0)!;
-  assert.ok(c, 'someone waits at dock 0');
+  const c = freshWaiting(g, 0);
+  const other = freshWaiting(g, 0);
+  g.waiting = [c, other];
+  tick(g, 0, 0, 5);
+  assert.equal(g.aboard.length + g.moving.filter((m) => m.phase === 'boarding').length, 0, 'nobody boards by themselves');
+  assert.deepEqual(choices(g).slice(0, 2).map((w) => w.id), [c.id, other.id]);
 
-  const arrived = tick(g, 0, t, 1 / 120);
-  assert.equal(arrived.length, 0, 'boarding takes time, no event yet');
-  assert.equal(g.moving.filter((m) => m.phase === 'boarding').length, 1);
-  assert.equal(g.aboard.length, 0);
-
-  const done = tick(g, 0, t, TRANSFER_TIME + 0.1);
+  assert.equal(board(g, other.id, 5), true);
+  assert.equal(board(g, other.id, 5), false, 'not twice');
+  assert.equal(tick(g, 0, 5, 1 / 120).length, 0, 'boarding takes time, no event yet');
+  const done = tick(g, 0, 5, TRANSFER_TIME + 0.1);
   assert.equal(done.filter((e) => e.type === 'pickup').length, 1);
-  assert.equal(g.aboard.length, 1);
-  assert.equal(g.aboard[0].id, c.id, 'the waiting customer boarded');
-  assert.ok(g.aboard[0].boardedAt >= t, 'the fare clock starts at boarding, not at the spawn');
+  assert.deepEqual(g.aboard.map((a) => a.id), [other.id], 'only the chosen one');
+  assert.ok(g.aboard[0].boardedAt >= 5 + TRANSFER_TIME - 0.01, 'the fare clock starts once aboard');
+  assert.ok(g.waiting.some((w) => w.id === c.id), 'the other still waits');
 });
 
-test('boarding takes the longest-waiting customer first', () => {
+test('only a customer at this stair can be chosen', () => {
   const g = createGame(DOCKS, LAYOUTS, 0);
-  const first = freshWaiting(g, 0);
-  const second = freshWaiting(g, 0);
-  g.waiting = [first, second];
-  for (let i = 0; i < MAX_ABOARD - 1; i++) g.aboard.push(freshWaiting(g, 1)); // one seat left
+  g.waiting = [freshWaiting(g, 0), freshWaiting(g, 1)];
+  assert.equal(board(g, g.waiting[0].id, 0), false, 'not landed');
   stepGame(g, 0, DOCKS, LAYOUTS, 0, 1 / 120);
-  assert.deepEqual(g.moving.filter((m) => m.phase === 'boarding').map((m) => m.id), [first.id]);
-  assert.deepEqual(g.waiting.map((w) => w.id), [second.id]);
+  assert.equal(board(g, g.waiting[1].id, 0), false, 'waiting elsewhere');
+  assert.equal(board(g, 999, 0), false);
+});
+
+test('leaving mid-transfer puts everyone back where they were', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  g.waiting = [freshWaiting(g, 0)];
+  stepGame(g, 0, DOCKS, LAYOUTS, 0, 1 / 120);
+  board(g, g.waiting[0].id, 0);
+  stepGame(g, null, DOCKS, LAYOUTS, 1, 1 / 120);
+  assert.equal(g.waiting.length, 1, 'back on the Tambing');
+
+  g.aboard = [{ ...freshWaiting(g, 0), to: 2, phase: 'aboard' }];
+  stepGame(g, 2, DOCKS, LAYOUTS, 2, 1 / 120);
+  assert.equal(g.aboard.length, 0, 'getting off');
+  stepGame(g, null, DOCKS, LAYOUTS, 3, 1 / 120);
+  assert.equal(g.aboard.length, 1, 'back in the seat');
+  assert.equal(g.delivered, 0);
+});
+
+test('leaving once they are across counts: on the stair is off, over the bow is on', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  g.aboard = [0, 1].map((seat) => ({ ...freshWaiting(g, 1), to: 0, phase: 'aboard' as const, seat }));
+  tick(g, 0, 0, TRANSFER_TIME * 0.65); // the first is on the stair, the second still in the boat
+  const events = tick(g, null, TRANSFER_TIME * 0.65, TRANSFER_TIME);
+  assert.equal(events.filter((e) => e.type === 'delivery').length, 1, 'the first is delivered and pays');
+  assert.deepEqual(g.aboard.map((c) => c.seat), [1], 'the second stays aboard');
+
+  const h = createGame(DOCKS, LAYOUTS, 0);
+  const c = freshWaiting(h, 0);
+  h.waiting = [c];
+  stepGame(h, 0, DOCKS, LAYOUTS, 0, 1 / 120);
+  board(h, c.id, 0);
+  tick(h, 0, 0, TRANSFER_TIME * 0.7);
+  tick(h, null, TRANSFER_TIME * 0.7, TRANSFER_TIME);
+  assert.deepEqual(h.aboard.map((a) => a.id), [c.id], 'in the boat already: comes along');
+});
+
+test('patience holds while a boat is at the stair', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  const c = freshWaiting(g, 0);
+  g.waiting = [c];
+  tick(g, 0, 0, WAIT_TIMEOUT + 5);
+  assert.ok(g.waiting.includes(c), 'does not walk off mid-choice');
 });
 
 test('a full queue counts customers still walking in', () => {
@@ -180,46 +262,33 @@ test('a full queue counts customers still walking in', () => {
 
 test('delivery scores the fare then the customer walks into the village', () => {
   const g = createGame(DOCKS, LAYOUTS, 0);
-  let t = runUntilWaiting(g, 0);
-  tick(g, 0, t, TRANSFER_TIME + 0.1);
-  assert.equal(g.aboard.length, 1);
-  const rider = g.aboard[0];
-  const dest = rider.to;
-
-  // Arriving at the destination starts the unload walk; no fare yet.
-  stepGame(g, null, DOCKS, LAYOUTS, t, 1 / 120); // leave so arrival is an edge
-  const arrive = tick(g, dest, t, 1 / 120);
-  assert.equal(arrive.length, 0);
+  const rider: Customer = { ...freshWaiting(g, 0), phase: 'aboard' };
+  g.aboard = [rider];
+  const arrive = tick(g, rider.to, 0, 1 / 120);
+  assert.equal(arrive.length, 0, 'no fare yet');
   assert.equal(g.moving.filter((m) => m.phase === 'unloading').length, 1);
 
-  // The fare lands when the unload walk finishes, and the customer then heads
-  // for a building (departing).
-  const done = tick(g, dest, t, TRANSFER_TIME + 0.1);
+  const done = tick(g, rider.to, 0, TRANSFER_TIME + 0.1);
   const delivery = done.find((e) => e.type === 'delivery');
   assert.ok(delivery && delivery.type === 'delivery');
   assert.equal(delivery.customer.id, rider.id);
   assert.equal(g.score, delivery.fare);
   assert.equal(g.delivered, 1);
-  assert.equal(g.moving.filter((m) => m.phase === 'departing').length, 1, 'walking to a building');
+  assert.ok(g.moving.some((m) => m.id === rider.id && m.phase === 'departing'), 'walking to a building');
 });
 
-test('unload completes before anyone boards', () => {
+test('the choice opens only when everyone for this stop is off, in single file', () => {
   const g = createGame(DOCKS, LAYOUTS, 0);
-  let t = runUntilWaiting(g, 0);
-  tick(g, 0, t, TRANSFER_TIME + 0.1);
-  assert.equal(g.aboard.length, 1);
-  g.aboard[0].to = 0; // make the boat's own dock the destination
-  // Keep a waiter at dock 0 too.
-  const c = g.waiting.find((w) => w.from === 0);
-  if (!c) g.waiting.push(freshWaiting(g, 0));
-
-  stepGame(g, null, DOCKS, LAYOUTS, t, 1 / 120);
-  tick(g, 0, t, 1 / 120);
-  assert.equal(g.moving.filter((m) => m.phase === 'unloading').length, 1, 'rider unloading');
-  assert.equal(g.moving.filter((m) => m.phase === 'boarding').length, 0, 'boarding held while unloading');
-
-  tick(g, 0, t, TRANSFER_TIME + 0.2);
-  assert.ok(g.moving.some((m) => m.phase === 'boarding'), 'boarding starts once the stair clears');
+  g.aboard = [0, 1].map((seat) => ({ ...freshWaiting(g, 1), to: 0, phase: 'aboard' as const, seat }));
+  const c = freshWaiting(g, 0);
+  g.waiting = [c];
+  tick(g, 0, 0, TRANSFER_TIME + 0.1);
+  assert.equal(g.delivered, 1, 'the first is off, the second still on the stair');
+  assert.deepEqual(choices(g), []);
+  assert.equal(board(g, c.id, TRANSFER_TIME), false);
+  tick(g, 0, TRANSFER_TIME + 0.1, TRANSFER_GAP);
+  assert.equal(g.delivered, 2);
+  assert.ok(choices(g).includes(c));
 });
 
 test('a customer who waits too long gives up and leaves', () => {
@@ -249,24 +318,24 @@ test('fares are quoted by distance, with a tip for a quick ride', () => {
   assert.equal(fareFor(near, DOCKS, 9999), q);
 });
 
-test('boarding respects MAX_ABOARD', () => {
+test('boarding respects MAX_ABOARD, a seat each', () => {
   const g = createGame(DOCKS, LAYOUTS, 0);
-  g.waiting = [];
-  for (let i = 0; i < 6; i++) g.waiting.push(freshWaiting(g, 0));
+  g.waiting = Array.from({ length: 6 }, () => freshWaiting(g, 0));
   stepGame(g, 0, DOCKS, LAYOUTS, 0, 1 / 120);
-  stepGame(g, 0, DOCKS, LAYOUTS, TRANSFER_TIME, 1 / 120);
-  assert.equal(g.aboard.length, MAX_ABOARD);
-  assert.equal(g.waiting.filter((w) => w.from === 0).length, 2, 'the rest stay waiting');
+  const took = [...g.waiting].filter((c) => board(g, c.id, 0));
+  assert.equal(took.length, MAX_ABOARD);
+  assert.equal(seatsFree(g), 0);
+  assert.deepEqual(took.map((c) => c.seat), [0, 1, 2, 3]);
+  assert.equal(g.waiting.length, 2, 'the rest stay waiting');
 });
 
 test('transferProgress is partial for a customer mid-walk', () => {
   const g = createGame(DOCKS, LAYOUTS, 0);
-  g.waiting = [freshWaiting(g, 0)];
+  const c = freshWaiting(g, 0);
+  g.waiting = [c];
   stepGame(g, 0, DOCKS, LAYOUTS, 1, 1 / 120);
-  const b = g.moving.find((m) => m.phase === 'boarding')!;
-  const half = 1 + TRANSFER_TIME / 2;
-  stepGame(g, 0, DOCKS, LAYOUTS, half, 1 / 120);
-  near(transferProgress(b, half), 0.5, 1e-9);
+  board(g, c.id, 1);
+  near(transferProgress(c, 1 + TRANSFER_TIME / 2), 0.5, 1e-9);
 });
 
 test('integrated loop order scores a full trip exactly once', () => {
@@ -276,30 +345,29 @@ test('integrated loop order scores a full trip exactly once', () => {
   const g = createGame(DOCKS, LAYOUTS, 0);
   // Seed a waiting customer so the test does not depend on random arrival
   // timing; the loop itself is what is under test.
-  g.waiting = [freshWaiting(g, 0)];
+  const seeded = freshWaiting(g, 0);
+  g.waiting = [seeded];
 
-  const atRestAt = (dockIndex: number) => {
-    const b = berthPoint(DOCKS[dockIndex]);
-    return createBoat([b[0], 0, b[2]]);
-  };
+  const atRestAt = (dockIndex: number) => noseIn(DOCKS[dockIndex]);
   const run = (boat: ReturnType<typeof createBoat>, seconds: number, from: number) => {
     for (let i = 0; i < seconds * 120; i++) {
       const t = from + i / 120;
       stepBoat(boat, 1 / 120, t, { throttle: 0, steer: 0 }, water);
-      stepGame(g, dockedAt(boat), DOCKS, LAYOUTS, t, 1 / 120);
+      stepGame(g, dockedAt(boat, DOCKS, g.docked), DOCKS, LAYOUTS, t, 1 / 120);
+      if (g.aboard.length + g.delivered === 0) for (const c of choices(g)) if (c.id === seeded.id) board(g, c.id, t);
     }
     return from + seconds;
   };
 
-  let t = run(atRestAt(0), 3, 0); // board the seeded customer
+  let t = run(atRestAt(0), 5, 0); // board the seeded customer
   assert.equal(g.aboard.length, 1, 'picked up at dock 0');
   const dest = g.aboard[0].to;
 
-  t = run(atRestAt(dest), 3, t);
+  t = run(atRestAt(dest), 5, t);
   assert.equal(g.delivered, 1, 'delivered at the destination');
   assert.ok(g.score > 0);
 
-  run(atRestAt(dest), 3, t);
+  run(atRestAt(dest), 5, t);
   assert.equal(g.delivered, 1, 'no double delivery while parked');
 });
 
@@ -319,6 +387,7 @@ function freshWaiting(g: { nextId: number }, dock: number): Customer {
     legDock: dock,
     legBuilding: 0,
     waitSince: 0,
+    seat: 0,
     shirt: 0.5,
   };
 }

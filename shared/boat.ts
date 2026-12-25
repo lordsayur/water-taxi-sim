@@ -135,6 +135,11 @@ export const BOAT = {
   reverse: -0.5,
   maxSteer: 0.5,
   prop: [0, -0.45, -4.1] as V3,
+  /** Turning force with the throttle shut, newtons at full helm: `scull` at a standstill (the
+   * boatman poles her round, very slowly) plus `rudder` per m/s of way, up to `rudderTop` m/s. */
+  scull: 450,
+  rudder: 300,
+  rudderTop: 6,
 };
 
 export function boatSpec(): FloaterSpec {
@@ -175,6 +180,15 @@ export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, wa
     const mag = BOAT.thrust * input.throttle;
     const dir = rotate(boat.q, [Math.sin(input.steer * BOAT.maxSteer), 0, Math.cos(input.steer * BOAT.maxSteer)]);
     extra.push([rProp, v3.scale(dir, mag)]);
+    // Gliding: the leg still bites as a rudder, fading out as the propeller takes over. Equal and
+    // opposite at bow and stern, so it turns the boat without shoving it sideways. Going astern
+    // the rudder works the other way round, as it does on a real boat.
+    const way = v3.dot(boat.vel, rotate(boat.q, [0, 0, 1]));
+    const top = BOAT.rudderTop;
+    const turn = (BOAT.scull + BOAT.rudder * Math.max(-top, Math.min(top, way))) * input.steer * (1 - Math.abs(input.throttle));
+    const side = rotate(boat.q, [turn / 2, 0, 0]);
+    const arm = rotate(boat.q, [0, 0, prop[2]]);
+    extra.push([arm, side], [v3.scale(arm, -1), v3.scale(side, -1)]);
   }
   stepBody(boatSpec(), boat, dt, t, water, extra);
 }
@@ -185,7 +199,8 @@ export function horizontalSpeed(boat: Body): number {
 
 export const HULL_RADIUS = 0.75;
 const HULL_A: V3 = [0, 0, -4];
-const HULL_B: V3 = [0, 0, 3.6];
+/** The bow end of the hull capsule, in the boat's frame. */
+export const HULL_B: V3 = [0, 0, 3.6];
 
 export function pushAside(boat: Body, body: Body, radius: number): boolean {
   const a: V3 = [boat.pos[0] + HULL_A[0], 0, boat.pos[2] + HULL_A[2]];
@@ -374,8 +389,9 @@ function hullEnds(boat: Body): { ax: number; az: number; bx: number; bz: number;
  * Push the boat's hull capsule out of a static circle and reflect its velocity,
  * once. `min` is the sum of the hull radius and the obstacle's. Returns true on
  * a hit. Shared by pillar and wall collision so the push behaves identically.
+ * Slower than `softBelow` it stops dead instead of bouncing.
  */
-function pushHull(boat: Body, hx: number, hz: number, px: number, pz: number, min: number): boolean {
+function pushHull(boat: Body, hx: number, hz: number, px: number, pz: number, min: number, softBelow = 0): boolean {
   const { abx, abz } = hullEnds(boat);
   let nx = hx - px;
   let nz = hz - pz;
@@ -396,8 +412,9 @@ function pushHull(boat: Body, hx: number, hz: number, px: number, pz: number, mi
   // Kill the inward velocity component and bounce a little.
   const vn = boat.vel[0] * nx + boat.vel[2] * nz;
   if (vn < 0) {
-    boat.vel[0] -= nx * 1.3 * vn;
-    boat.vel[2] -= nz * 1.3 * vn;
+    const k = -vn < softBelow ? 1 : 1.3;
+    boat.vel[0] -= nx * k * vn;
+    boat.vel[2] -= nz * k * vn;
     // A glancing hit also spins the hull a touch.
     boat.omega[1] += (abx * nz - abz * nx) * vn * 0.02;
   }
@@ -468,6 +485,9 @@ function closestBetweenSegments(
   return { hx: ax + ux * s, hz: az + uz * s, wx: cx + vx * t, wz: cz + vz * t };
 }
 
+/** A bow nudged up to a stair slower than this (m/s) stays there, not bounced off. */
+const SOFT_TOUCH = 1.5;
+
 /**
  * Push the boat off any static wall (a stair's inclined rectangle in plan) it
  * overlaps, reflecting velocity once per wall. Returns the number of walls hit.
@@ -478,7 +498,7 @@ export function collideWalls(boat: Body, walls: Wall[]): number {
     // Recompute the hull each wall since a hit moves the boat under us.
     const { ax, az, bx, bz } = hullEnds(boat);
     const { hx, hz, wx, wz } = closestBetweenSegments(ax, az, bx, bz, w.x1, w.z1, w.x2, w.z2);
-    if (pushHull(boat, hx, hz, wx, wz, HULL_RADIUS + w.r)) hits++;
+    if (pushHull(boat, hx, hz, wx, wz, HULL_RADIUS + w.r, SOFT_TOUCH)) hits++;
   }
   return hits;
 }

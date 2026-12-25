@@ -17,11 +17,11 @@ import {
   type FloaterSpec,
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
-import { DOCK_MAX_SPEED, DOCK_RADIUS, berthPoint, dockedAt } from '../shared/docks';
-import { WAIT_TIMEOUT, createGame, quoteFor, stepGame, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
+import { DOCK_MAX_SPEED, approach, berthPoint, dockedAt, holdStair } from '../shared/docks';
+import { ON_STAIR, WAIT_TIMEOUT, board, choices, createGame, seatsFree, quoteFor, stepGame, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
-import { HELM, LIVERIES, SEATS, buildBoat } from './boatModel';
+import { HELM, LIVERIES, SEATS, buildBoat, lines } from './boatModel';
 import { buildPerson, type Look, type Person } from './people';
 import { addLandmarks } from './landmarks';
 import { VILLAGE_MANIFEST, archLift, villageCollision } from '../shared/villageManifest';
@@ -141,8 +141,7 @@ function sitDown(r: Rider, seated: boolean): void {
   r.sit.root.visible = seated;
 }
 
-// One reusable destination marker: a translucent beacon at the target berth.
-// Beacons: tall light columns, yellow at each destination aboard, green where
+// Beacons: tall light columns on the stair foot, where the bow has to go, yellow at each destination aboard, green where
 // someone waits. Tall enough to see across the river; pooled and grown on demand.
 const beaconGeo = new THREE.CylinderGeometry(0.5, 0.5, 90, 12, 1, true);
 const beaconMats = [0xffd24a, 0x6ee27a].map((color) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
@@ -157,9 +156,9 @@ function placeBeacons(list: { dock: number; kind: 0 | 1 }[]) {
   beacons.forEach((m, i) => {
     m.visible = i < list.length;
     if (!m.visible) return;
-    const b = berthPoint(docks[list[i].dock]);
+    const s = onStair(list[i].dock, 0);
     m.material = beaconMats[list[i].kind];
-    m.position.set(b[0], 45, b[2]);
+    m.position.set(s.x, 45, s.z);
   });
 }
 
@@ -180,50 +179,50 @@ function waitPoint(dock: number): THREE.Vector3 {
 
 // The world-space nodes of a customer's current walk. Village legs follow the
 // building's bridge path so the walk stays on the bridges; stair legs run the
-// wait spot and the waterline foot. `attach` says where a boat seat joins the
-// path (boarding ends on it, unloading starts on it).
-function walkNodes(customer: Customer): { nodes: THREE.Vector3[]; attach: 'none' | 'start' | 'end' } {
+// wait spot, the steps, over the bow and down to the customer's seat.
+function walkNodes(customer: Customer): THREE.Vector3[] {
   switch (customer.phase) {
     case 'arriving':
-      return { nodes: villageWalk(layoutOf(customer.from), customer.building, true).map((p) => toVec(p, DECK_Y)), attach: 'none' };
+      return villageWalk(layoutOf(customer.from), customer.building, true).map((p) => toVec(p, DECK_Y));
     case 'departing':
-      return { nodes: villageWalk(layoutOf(customer.legDock), customer.legBuilding, false).map((p) => toVec(p, DECK_Y)), attach: 'none' };
+      return villageWalk(layoutOf(customer.legDock), customer.legBuilding, false).map((p) => toVec(p, DECK_Y));
     case 'boarding':
-      return { nodes: [waitPoint(customer.legDock), stairFoot(customer.legDock)], attach: 'end' };
+      return stairWalk(customer);
     case 'unloading':
-      return { nodes: [stairFoot(customer.legDock), waitPoint(customer.legDock)], attach: 'start' };
+      return stairWalk(customer).reverse();
     default:
-      return { nodes: [waitPoint(customer.from)], attach: 'none' };
+      return [waitPoint(customer.from)];
   }
 }
 
-// The stair's waterline foot for a dock, where the boat ties up.
-function stairFoot(dock: number): THREE.Vector3 {
+// A point on a dock's stair at height y above the water.
+function onStair(dock: number, y: number): THREE.Vector3 {
   const s = stairs[dock];
-  if (!s) return new THREE.Vector3(docks[dock].pos[0], 0.6, docks[dock].pos[2]);
-  return new THREE.Vector3(s.lo[0], 0.6, s.lo[1]);
+  if (!s) return new THREE.Vector3(docks[dock].pos[0], y, docks[dock].pos[2]);
+  const k = y / s.hiY;
+  return new THREE.Vector3(s.lo[0] + (s.hi[0] - s.lo[0]) * k, y, s.lo[1] + (s.hi[1] - s.lo[1]) * k);
 }
 
-const seatWorld = new THREE.Vector3();
-const seatQuat = new THREE.Quaternion();
-// The world position of a boat seat, so a walking passenger meets the deck.
-function seatPosition(seat: number, out: THREE.Vector3): THREE.Vector3 {
-  const [sx, , sz] = SEATS[Math.min(seat, SEATS.length - 1)];
-  seatQuat.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
-  return out.set(sx, -0.2, sz) // on the floorboards, about to sit
-    .applyQuaternion(seatQuat).add(new THREE.Vector3(boat.pos[0], boat.pos[1], boat.pos[2]));
+// From the Tambing deck down the steps, onto the foredeck and to the seat. The boat's end
+// follows the hull, so nobody walks on air while she heaves.
+const [stem, coaming] = [lines(0.97), lines(0.78)];
+function stairWalk(c: Customer): THREE.Vector3[] {
+  const [sx, , sz] = SEATS[c.seat];
+  const aboard = [[0, stem.top, stem.z], [0, coaming.top, coaming.z], [sx, -0.2, sz]].map(([x, y, z]) =>
+    new THREE.Vector3(x, y, z).applyQuaternion(boatGroup.quaternion).add(boatGroup.position));
+  return [waitPoint(c.legDock), onStair(c.legDock, stem.top), ...aboard];
 }
 
 // Put a customer's character where it should be at `now`: a walk along its
 // node list (a bridge polyline, or the stair plus a boat seat), weighted by
 // segment length so the speed reads even, with a light bob.
-function placeCustomer(rider: Rider, customer: Customer, now: number, seat: number) {
-  const obj = rider.root;
-  sitDown(rider, false);
+function placeCustomer(rider: Rider, customer: Customer, now: number) {
   const p = transferProgress(customer, now);
-  const { nodes, attach } = walkNodes(customer);
-  const seatW = attach === 'none' ? null : seatPosition(seat, seatWorld).clone();
-  const path = attach === 'end' ? [...nodes, seatW!] : attach === 'start' ? [seatW!, ...nodes] : nodes;
+  if (customer.phase === 'unloading' && p === 0) return seatDown(rider, customer); // waiting their turn to get off
+  const obj = rider.root;
+  if (obj.parent !== scene) scene.add(obj);
+  sitDown(rider, false);
+  const path = walkNodes(customer);
 
   // A standing customer (waiting) has a single-node path: place them there, fanned
 // out along the Tambing deck so a queue reads as distinct people, not a stack.
@@ -245,7 +244,15 @@ function placeCustomer(rider: Rider, customer: Customer, now: number, seat: numb
     seg.push(d);
     total += d;
   }
-  const target = p * total;
+  let target = p * total;
+  // Over the bow: the boat's part and the stair's part each take their set share of the time,
+  // so feet touch the stair at ON_STAIR whichever seat they came from.
+  if (customer.phase === 'boarding' || customer.phase === 'unloading') {
+    const off = customer.phase === 'unloading';
+    const k = off ? ON_STAIR : 1 - ON_STAIR;
+    const first = off ? total - seg[seg.length - 1] : seg[0];
+    target = p < k ? (p / k) * first : first + ((p - k) / (1 - k)) * (total - first);
+  }
   let acc = 0;
   let i = 0;
   while (i < seg.length - 1 && acc + seg[i] < target) {
@@ -256,7 +263,7 @@ function placeCustomer(rider: Rider, customer: Customer, now: number, seat: numb
   obj.position.lerpVectors(path[i], path[i + 1], Math.max(0, Math.min(1, t)));
   // Village legs climb an arch bridge: height comes from where they stand.
   if (customer.phase === 'arriving' || customer.phase === 'departing') obj.position.y += archLift(obj.position.x, obj.position.z);
-  rider.stand.stride(target);
+  rider.stand.stride(p > 0 ? target : null);
   const toward = path[Math.min(i + 1, path.length - 1)];
   obj.rotation.y = Math.atan2(toward.x - obj.position.x, toward.z - obj.position.z);
 }
@@ -370,12 +377,13 @@ const hud = {
 let lastHud = '';
 const camDir = new THREE.Vector3();
 
-// Which seat a customer sits in: settled ones take seats in order, and walkers
-// aim at the seat they will fill so the walk lands on the deck.
-function seatOf(customer: Customer): number {
-  const ordered = [...game.aboard, ...game.moving.filter((c) => c.phase === 'boarding')];
-  const i = ordered.findIndex((c) => c.id === customer.id);
-  return i < 0 ? 0 : i;
+// A settled passenger: parented to the boat, so they heave with the hull, facing the bow
+// (+z), the direction the hull travels.
+function seatDown(rider: Rider, c: Customer) {
+  if (rider.root.parent !== boatGroup) boatGroup.add(rider.root);
+  sitDown(rider, true);
+  rider.root.position.set(...SEATS[c.seat]);
+  rider.root.rotation.y = 0;
 }
 
 function syncPassengers() {
@@ -397,25 +405,8 @@ function syncPassengers() {
   // Everyone not settled on the boat is somewhere in the world: standing at the
   // Tambing or walking a village/stair path. Parented to the scene so paths stay
   // straight.
-  const ground = [...game.waiting, ...game.moving];
-  for (const c of ground) {
-    const rider = ensure(c);
-    if (rider.root.parent !== scene) scene.add(rider.root);
-    const boarding = c.phase === 'boarding' || c.phase === 'unloading';
-    placeCustomer(rider, c, game.elapsed, boarding ? seatOf(c) : -1);
-  }
-
-  // Settled passengers: parented to the boat so they heave with the hull.
-  let seat = 0;
-  for (const c of game.aboard) {
-    const rider = ensure(c);
-    if (rider.root.parent !== boatGroup) boatGroup.add(rider.root);
-    sitDown(rider, true);
-    // Face the bow (+z), the direction the hull travels.
-    rider.root.position.set(...SEATS[Math.min(seat, SEATS.length - 1)]);
-    rider.root.rotation.y = 0;
-    seat++;
-  }
+  for (const c of [...game.waiting, ...game.moving]) placeCustomer(ensure(c), c, game.elapsed);
+  for (const c of game.aboard) seatDown(ensure(c), c);
 
   const g = goals();
   placeBeacons([...[...g.deliver].map((dock) => ({ dock, kind: 0 as const })), ...[...g.pickup].filter((d) => !g.deliver.has(d)).map((dock) => ({ dock, kind: 1 as const }))]);
@@ -536,8 +527,59 @@ function drawMinimap() {
 
 const bnd = (sen: number) => `B$${(sen / 100).toFixed(2)}`;
 
+// What is still missing for a landing at the Tambing close by (-1: none).
+function landingHint(near: number): string {
+  if (game.docked !== null) {
+    const off = game.moving.some((c) => c.phase === 'unloading');
+    return `At the stairs of ${docks[game.docked].name}${off ? ' · passengers getting off' : ''}`;
+  }
+  if (near < 0) return '';
+  if (horizontalSpeed(boat) >= DOCK_MAX_SPEED) return 'Slow down to land';
+  const a = approach(boat, docks[near]);
+  if (a.off > Math.PI / 6) return 'Turn the bow to the stairs';
+  return a.inFront ? 'Ease the bow up to the stairs' : 'Line the bow up with the stairs';
+}
+
+// Who to take: one button per customer waiting at this stair, with where they are going and
+// the fare. Taps board them one by one until the seats run out; sailing off closes it.
+const picker = document.getElementById('picker')!;
+const pickerSeats = document.getElementById('picker-seats')!;
+const pickerList = document.getElementById('picker-list')!;
+let pickerKey = '';
+function updatePicker() {
+  const list = choices(game);
+  const free = seatsFree(game);
+  // Rebuilt only when it changes, so a tap never lands on a button being replaced.
+  const key = list.length ? `${free}|${list.map((c) => c.id)}` : '';
+  if (key === pickerKey) return;
+  pickerKey = key;
+  picker.hidden = !key;
+  document.body.classList.toggle('picking', !!key);
+  pickerSeats.textContent = free ? `${free} seat${free > 1 ? 's' : ''} free` : 'boat full';
+  pickerList.replaceChildren(...list.map((c, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.disabled = !free;
+    const [to, fare] = [document.createElement('span'), document.createElement('b')];
+    to.textContent = `${isTouch ? '' : `${i + 1}. `}${docks[c.to].name}`;
+    fare.textContent = bnd(quoteFor(c, docks));
+    b.append(to, fare);
+    b.addEventListener('click', () => {
+      board(game, c.id, t);
+      canvas.focus();
+    });
+    return b;
+  }));
+}
+addEventListener('keydown', (e) => {
+  if (promptOpen || e.repeat || document.activeElement?.tagName === 'INPUT') return;
+  const c = choices(game)[Number(/^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1]) - 1];
+  if (c) board(game, c.id, t);
+});
+
 function updateHud(prompt: string) {
   drawMinimap();
+  updatePicker();
   if (!hud.score) return;
   const away = (i: number) => {
     const b = berthPoint(docks[i]);
@@ -557,11 +599,7 @@ function updateHud(prompt: string) {
     const oldest = Math.min(...game.waiting.filter((c) => c.from === from).map((c) => c.waitSince));
     objective = `Pick up at ${docks[from].name} · ${metres(from)} · leaves in ${Math.max(0, Math.ceil(WAIT_TIMEOUT - (t - oldest)))}s`;
   }
-  const near = docks.findIndex((_, i) => away(i) < 2.5 * DOCK_RADIUS);
-  const docked = dockedAt(boat, docks);
-  if (!prompt && near >= 0) {
-    prompt = docked !== null ? `Tied up at ${docks[docked].name}` : horizontalSpeed(boat) >= DOCK_MAX_SPEED && away(near) < 2.5 * DOCK_RADIUS ? 'Slow down to tie up' : '';
-  }
+  if (!prompt) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
   const status = !net ? '' : connected ? ` · online${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}` : ' · connecting…';
   const key = `${myName}|${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${status}`;
   // Speed changes every frame, so it updates outside the change gate; the rest
@@ -1065,7 +1103,7 @@ if (import.meta.env.DEV) {
     game,
     boat,
     fastForward(sec: number) {
-      for (let i = 0; i < sec / STEP; i++, t += STEP, sea += STEP) applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
+      for (let i = 0; i < sec / STEP; i++, t += STEP, sea += STEP) applyEvents(stepGame(game, dockedAt(boat, docks, game.docked), docks, layouts, t, STEP));
     },
     look(eye: [number, number, number] | null, at: [number, number, number] = [0, 0, 0]) {
       devEye = eye && [eye, at];
@@ -1106,13 +1144,14 @@ function frame() {
     stepBoat(boat, STEP, sea, { throttle, steer }, boatWater);
     collidePillars(boat, pillarColliders);
     collideWalls(boat, stairWalls);
+    holdStair(boat, docks, throttle, STEP);
     containBoat(boat);
     emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
     for (const d of debris) {
       stepBody(d.spec, d.body, STEP, sea, debrisWater);
       pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2);
     }
-    applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
+    applyEvents(stepGame(game, dockedAt(boat, docks, game.docked), docks, layouts, t, STEP));
     t += STEP;
     sea += STEP;
     acc -= STEP;

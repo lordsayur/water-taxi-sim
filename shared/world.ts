@@ -1,4 +1,4 @@
-import { DOCKS, berthPoint, dockedAt, type Dock } from './docks';
+import { DOCKS, berthPoint, dockedAt, holdStair, type Dock } from './docks';
 import { createGame, stepGame, transferProgress, type DockLayout, type GameEvent, type GameState } from './game';
 import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, stepBoat, type Body, type BoatInput } from './boat';
 import { DECK_Y, type Collider, type Wall } from './prefabs';
@@ -195,10 +195,11 @@ export class World {
       stepBoat(p.boat, dt, this.t, input, water);
       collidePillars(p.boat, this.geometry.pillars);
       collideWalls(p.boat, this.geometry.walls);
+      holdStair(p.boat, this.geometry.docks, input.throttle, dt);
       containBoat(p.boat);
       emitWake(p.wake, p.boat.pos[0], p.boat.pos[2], horizontalSpeed(p.boat), this.t);
       if (!this.passengers) continue;
-      p.events = stepGame(p.game, dockedAt(p.boat, this.geometry.docks), this.geometry.docks, this.layouts, this.t, dt);
+      p.events = stepGame(p.game, dockedAt(p.boat, this.geometry.docks, p.game.docked), this.geometry.docks, this.layouts, this.t, dt);
       events.set(p.id, p.events);
     }
 

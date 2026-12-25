@@ -30,7 +30,7 @@
     />
     <meta name="twitter:image" content="https://lordsayur.github.io/water-taxi-sim/preview.jpg" />
     <meta name="theme-color" content="#0b1b2b" />
-    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./style.css?v=2" />
   </head>
   <body>
     <canvas id="app"></canvas>
@@ -48,6 +48,10 @@
       <span id="hud-speed-value">0</span><span id="hud-speed-unit">km/h</span>
     </div>
     <div id="guide"><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span></div>
+    <div id="picker" role="group" aria-label="Choose who to take" hidden>
+      <div class="picker-head"><span>Who to take?</span><span id="picker-seats"></span></div>
+      <div id="picker-list"></div>
+    </div>
     <canvas id="minimap" width="160" height="160" title="Tap or press M for the big map"></canvas>
     <div id="bigmap">
       <canvas id="bigmap-canvas" width="760" height="760"></canvas>
@@ -61,8 +65,8 @@
       <div id="howto">
         <b>Be a penambang</b> on the Brunei River.
         <ul>
-          <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). Drag to look, wheel to zoom.</li>
-          <li>Ease below 5 km/h within 4.5 m of a Tambing's stair to tie up. Passengers board and leave by themselves.</li>
+          <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
+          <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
           <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute.</li>
           <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>
         </ul>

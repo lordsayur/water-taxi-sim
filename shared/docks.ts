@@ -1,4 +1,4 @@
-import { horizontalSpeed, rotate, type Body, type V3 } from './boat';
+import { HULL_B, HULL_RADIUS, horizontalSpeed, rotate, type Body, type V3 } from './boat';
 
 export interface Dock {
   name: string;
@@ -6,25 +6,34 @@ export interface Dock {
   yaw: number;
   size: [number, number, number];
   /**
-   * The berth's local offset from the dock centre, [x, z] metres. The boat ties
-   * up here, which is the waterline foot of the Tambing's stair (its stairs are
+   * The berth's local offset from the dock centre, [x, z] metres: the approach
+   * to the waterline foot of the Tambing's stair (its stairs are
    * on the dock's local +z side).
    */
   berth: [number, number];
 }
 
-export const DOCK_RADIUS = 4.5;
 export const DOCK_MAX_SPEED = 1.5;
+/** How square to the stair the bow must point to land, and to stay, radians. */
+const FACING = (35 * Math.PI) / 180;
+const FACING_HELD = (50 * Math.PI) / 180;
+/** Gap from bow to stair that counts as touching, and that lets go again once alongside, so
+ * a wave does not end a landing. Metres. */
+const TOUCH = 0.3;
+const TOUCH_HELD = 1.2;
+/** How far the boatman can reach to hold on to the stair, metres. */
+const GRIP = 0.5;
 
 // The Tambing stair's waterline foot, in the dock's local frame: the steps cross
 // y=0 about 4.09 m out on local +z (tools/build_kampong.py `tambing`).
 // tests/prefabs.test.ts asserts this against the measured stair, so the two
 // cannot drift.
 export const STAIR_FOOT = 4.09;
-// The berth is on the stair's centreline (local x = 0), just out from the foot,
-// so the boat ties up AT the stair and passengers board there. The standoff
-// clears the stair's collision wall (hull radius 0.75 + stair half-width
-// 1.1), so the docked hull rests against the stair's edge, not on it.
+/** The stair's half-width, metres. */
+export const STAIR_HALF = 1.1;
+/** The raked bow rides this far in over the bottom steps before it touches, metres. */
+export const BOW_OVER = 0.8;
+// The berth marks the approach, on the stair's centreline just out from the foot.
 export const BERTH_Z = STAIR_FOOT + 1.9;
 
 export const DOCKS: Dock[] = [
@@ -38,21 +47,58 @@ export function berthPoint(dock: Dock): V3 {
   return [dock.pos[0] + r[0], dock.pos[1] + r[1], dock.pos[2] + r[2]];
 }
 
-export function dockedAt(
-  boat: Body,
-  docks: Dock[] = DOCKS,
-  radius = DOCK_RADIUS,
-  maxSpeed = DOCK_MAX_SPEED,
-): number | null {
-  if (horizontalSpeed(boat) >= maxSpeed) return null;
-  let best: number | null = null;
-  let bestDist = Infinity;
-  for (let i = 0; i < docks.length; i++) {
-    const b = berthPoint(docks[i]);
-    const d = Math.hypot(boat.pos[0] - b[0], boat.pos[2] - b[2]);
-    if (d >= radius || d >= bestDist) continue;
-    bestDist = d;
-    best = i;
-  }
-  return best;
+/** How a boat lies to a dock's stair: what a landing is judged on. */
+export interface Approach {
+  /** Bow to stair, metres; about 0 when touching. */
+  gap: number;
+  /** The bow is in front of the steps, not beside or under them. */
+  inFront: boolean;
+  /** Angle between the bow and straight in at the stair, radians, 0 .. PI. */
+  off: number;
+}
+
+export function approach(boat: Body, dock: Dock): Approach {
+  // The stair runs out from the dock centre towards the berth.
+  const berth = berthPoint(dock);
+  const len = Math.hypot(berth[0] - dock.pos[0], berth[2] - dock.pos[2]) || 1;
+  const [ox, oz] = [(berth[0] - dock.pos[0]) / len, (berth[2] - dock.pos[2]) / len];
+  const bow = rotate(boat.q, HULL_B);
+  const [dx, dz] = [boat.pos[0] + bow[0] - dock.pos[0], boat.pos[2] + bow[2] - dock.pos[2]];
+  const out = dx * ox + dz * oz;
+  const across = Math.abs(dx * oz - dz * ox);
+  // The nose of the stair's collision wall (villageCollision) is round, centred here.
+  const nose = STAIR_FOOT - BOW_OVER;
+  const gap = Math.hypot(out - (nose - STAIR_HALF), across) - STAIR_HALF - HULL_RADIUS;
+  const facing = -(bow[0] * ox + bow[2] * oz) / (Math.hypot(bow[0], bow[2]) || 1);
+  return { gap, inFront: out > nose && across <= STAIR_HALF, off: Math.acos(Math.max(-1, Math.min(1, facing))) };
+}
+
+/** The dock whose stair the bow is touching, pointing at it and slow; null if none.
+ * `held` is the dock it was already at, which takes a bigger slip to lose. */
+export function dockedAt(boat: Body, docks: Dock[] = DOCKS, held: number | null = null): number | null {
+  if (horizontalSpeed(boat) >= DOCK_MAX_SPEED) return null;
+  const i = docks.findIndex((d, k) => {
+    const a = approach(boat, d);
+    return a.inFront && a.gap <= (k === held ? TOUCH_HELD : TOUCH) && a.off <= (k === held ? FACING_HELD : FACING);
+  });
+  return i < 0 ? null : i;
+}
+
+/** With the bow on a stair and the throttle shut, the boatman holds on: waves and current no
+ * longer carry her off. Any throttle lets go. Part of the simulation, so the server and the
+ * client's prediction both run it. */
+export function holdStair(boat: Body, docks: Dock[], throttle: number, dt: number): void {
+  if (throttle !== 0) return;
+  // Judged as if already landed, so one wave does not break the grip.
+  const i = docks.findIndex((_, k) => dockedAt(boat, docks, k) === k);
+  if (i < 0 || approach(boat, docks[i]).gap > GRIP) return;
+  const keep = Math.exp(-3 * dt);
+  // Pull the bow towards the middle of the steps, gently: GRIP caps how hard.
+  const bow = rotate(boat.q, HULL_B);
+  const { pos, yaw } = docks[i];
+  const reach = STAIR_FOOT - BOW_OVER + HULL_RADIUS;
+  const dx = pos[0] + Math.sin(yaw) * reach - boat.pos[0] - bow[0];
+  const dz = pos[2] + Math.cos(yaw) * reach - boat.pos[2] - bow[2];
+  const pull = 3 * dt * Math.min(1, GRIP / (Math.hypot(dx, dz) || 1));
+  boat.vel = [boat.vel[0] * keep + dx * pull, boat.vel[1], boat.vel[2] * keep + dz * pull];
 }

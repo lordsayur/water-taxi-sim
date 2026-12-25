@@ -9,8 +9,8 @@ physics**, built from `water-physics-recreation-plan.md`.
 Phases 1–7 of the plan are implemented: Gerstner waves, point-sampled
 buoyancy, the outboard boat with thrust, a Kelvin-style wake felt by the
 physics and drawn on the GPU, floating debris, and an orbit chase camera.
-Gameplay is built too: customers wait at the Tambing stairs, load and unload
-by docking, and score by fare in B$ (B$1 + B$0.50 per 100 m between Tambings, plus a tip
+Gameplay is built too: customers wait at the Tambing stairs, get off when
+the bow lands, board when picked, and score by fare in B$ (B$1 + B$0.50 per 100 m between Tambings, plus a tip
 for quick rides). Tambings carry real Kampong Ayer names (Kg Lurong Sikuna,
 Kg Sungai Kebun…). The game is **offline by default**;
 **online multiplayer** is a Settings switch, hidden when `VITE_SERVER` is empty (GitHub Pages,
@@ -63,8 +63,10 @@ Models: `tools/build_kampong.py` generates every atom/molecule `.blend`; edit it
 README "Assets & Blender". The boat is modular three.js: `PARTS` slots in `client/boatModel.ts`.
 
 Controls: `W`/`S` throttle, `A`/`D` steer; drag to orbit, wheel to zoom,
-double-click to reset the camera. To dock, slow below 5 km/h within 4.5 m of a
-Tambing's stair foot. `M` (or a tap on the minimap) opens the big map; Settings
+double-click to reset the camera. The helm also works while gliding, very slowly at a
+standstill. To land, slow below 5 km/h and touch a Tambing's stair with the bow pointing at it
+(`approach`/`dockedAt` in `shared/docks.ts`); passengers get off, then the player picks who
+boards (`choices`/`board` in `shared/game.ts`). `M` (or a tap on the minimap) opens the big map; Settings
 toggles a minimap that rotates with the boat, reopens how-to-play and mutes the engine sound.
 
 ## Development environment
