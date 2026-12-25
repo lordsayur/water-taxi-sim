@@ -1,17 +1,8 @@
 {
   "mcpServers": {
     "graphify": {
-      "command": "uv",
-      "args": [
-        "tool",
-        "run",
-        "--from",
-        "graphifyy[mcp]",
-        "python",
-        "-m",
-        "graphify.serve",
-        "graphify-out/graph.json"
-      ]
+      "command": "uvx",
+      "args": ["--from", "graphifyy[mcp]", "graphify-mcp", "graphify-out/graph.json"]
     }
   }
 }

@@ -1,6 +1,7 @@
-"""Bake the molecule .blend files (bridge, flyover_bridge) from the pier kit.
+"""Bake the molecule .blend files (bridge, flyover_bridge, arch_bridge) from the pier kit.
 
 Run:  blender --background --factory-startup --python tools/molecules_blend.py
+      [-- arch_bridge]     (bake only the named molecule; default bakes all)
 
 Molecules replace the code-only COMPOSITES in shared/prefabs.ts. Each File->Links
 the pier-kit atom meshes (Pier.blend -> pier_ramp/rail/shield/pillar_a/pillar_b)
@@ -20,6 +21,7 @@ import json
 import math
 import mathutils
 import os
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ATOMS = os.path.join(ROOT, "assets", "blender", "atoms")
@@ -126,6 +128,58 @@ def flyover_parts():
     return parts
 
 
+def arch_parts():
+    """A humpback footbridge over a narrow water lane: one 30 degree ramp up and one
+    down, deck at the bridge deck height at both ends. Only the two bank pillars
+    collide, so nothing stands in the lane (unlike the flyover, whose legs run its
+    whole length). ~8.8 m long in the game, apex ~2.55 m above the deck."""
+    SPAN, ANGLE = 6.0, 30.0
+    RUN = SPAN * math.cos(ANGLE * DEG)
+    RISE = SPAN * math.sin(ANGLE * DEG)
+    parts = []
+    railed_span(parts, RUN / 2, BASE + RISE / 2, -ANGLE)
+    railed_span(parts, RUN * 1.5, BASE + RISE / 2, ANGLE)
+    for zc in (0.4, 2 * RUN - 0.4):
+        parts.append({"name": "pier_pillar_a", "offset": (0, 0, zc), "rot": (0, 0, 0), "scale": (1, 1, 1), "collide": True})
+    cz = RUN
+    for p in parts:
+        p["offset"] = (p["offset"][0], p["offset"][1], p["offset"][2] - cz)
+    return parts
+
+
+def arch_from_flyover(insts):
+    """Place the arch's sloped spans exactly as the committed flyover has them.
+
+    The flyover's ramps, rails and shields were baked with an orientation this
+    script's own composition does not reproduce under Blender 5 (matrix_world of an
+    unevaluated library object is the identity), so the arch borrows its two spans
+    straight from flyover_bridge.blend: the first rising span and the last falling
+    span, slid together so they meet at the apex. Parts are in `railed_span` order
+    (ramp, rail, shield, shield, rail, shield, shield), so they map one to one."""
+    with bpy.data.libraries.load(os.path.join(MOLS, "flyover_bridge.blend"), link=False) as (df, dt):
+        dt.objects = [n for n in df.objects if n.startswith(("pier_ramp_", "pier_rail_", "pier_shield_", "pier_pillar_a_07"))]
+    # Blender suffixes a loaded name that clashes with one already in the file.
+    fly = {o.name.split(".")[0]: o.matrix_basis.copy() for o in dt.objects if o}
+    for o in dt.objects:
+        if o:
+            bpy.data.objects.remove(o, do_unlink=True)
+    names = lambda first: [n for i, n in enumerate(sorted(fly, key=lambda k: int(k.rsplit("_", 1)[1]))) if first <= int(n.rsplit("_", 1)[1]) < first + 7]
+    up, down = names(9), names(52)
+    assert len(up) == 7 and len(down) == 7, (up, down)
+    # Rising span's high end is at z=-11.08, falling span's at +11.08 (glTF): slide
+    # the falling one by -22.16 in z, i.e. +22.16 in Blender y.
+    slide = mathutils.Matrix.Translation((0, 2 * (13.68 - 2.598), 0))
+    for k, (_, o) in enumerate(insts[:14]):
+        o.matrix_basis = fly[up[k]] if k < 7 else slide @ fly[down[k - 7]]
+    # Bank pillars: the flyover's end pillar slid under each low end (z=-16.28, -5.88),
+    # 0.4 m inside it. Pillar A's mesh sits 1.5 m behind its origin, hence the +1.5.
+    base = fly["pier_pillar_a_07"]
+    for (_, o), zc in zip(insts[14:], (-16.28 + 0.4 + 1.5, -5.88 - 0.4 + 1.5)):
+        m = base.copy()
+        m.translation = (m.translation.x, -zc, m.translation.z)
+        o.matrix_basis = m
+
+
 def bridge_parts():
     return [
         {"name": "pier_pillar_a", "offset": (0, 0, -1.5), "rot": (0, 0, 0), "collide": True},
@@ -140,7 +194,7 @@ def obj_bounds(o):
     mn = [1e9] * 3
     mx = [-1e9] * 3
     for v in o.data.vertices:
-        w = o.matrix_world @ v.co
+        w = o.matrix_basis @ v.co
         for i in range(3):
             mn[i] = min(mn[i], w[i]); mx[i] = max(mx[i], w[i])
     return mn, mx
@@ -170,13 +224,21 @@ def link_atoms():
         if o is None:
             continue
         dup = o.copy()  # linked-data duplicate: same (linked) mesh, own transform
-        if dup.parent is not None:
-            mw = dup.matrix_world.copy()
-            dup.parent = None
-            dup.matrix_world = mw
+        # matrix_basis, not matrix_world: Blender 5 leaves an unevaluated library
+        # object's matrix_world at the identity, so the atom's authored 90 degree
+        # lay-flat turn would be lost. Fold the parent chain in by hand.
+        world = dup.matrix_basis.copy()
+        par = dup.parent
+        pinv = dup.matrix_parent_inverse.copy()
+        while par is not None:
+            world = par.matrix_basis @ pinv @ world
+            pinv = par.matrix_parent_inverse.copy()
+            par = par.parent
+        dup.parent = None
+        dup.matrix_basis = world
         mn, mx = obj_bounds(dup)
         T = mathutils.Matrix.Translation((-(mn[0] + mx[0]) / 2, -(mn[1] + mx[1]) / 2, -mn[2]))
-        dup.matrix_world = T @ dup.matrix_world
+        dup.matrix_basis = T @ dup.matrix_basis
         by_name[o.name] = dup
     return by_name
 
@@ -206,7 +268,7 @@ ATOM_FILE = {
 }
 
 
-def build(name, parts):
+def build(name, parts, post=None):
     # Start from a clean slate: both objects and collections, or a second build
     # in the same session keeps the previous molecule's collections (and Blender
     # renames a repeated `ref` to ref.001).
@@ -219,7 +281,9 @@ def build(name, parts):
     for m in list(bpy.data.meshes):
         if m.users == 0:
             bpy.data.meshes.remove(m)
-    world = bpy.data.collections.new(name)
+    # Rule 1: exactly one asset root, named after the asset (Molecule_Bridge).
+    root_coll = "Molecule_" + "".join(w.capitalize() for w in name.split("_"))
+    world = bpy.data.collections.new(root_coll)
     bpy.context.scene.collection.children.link(world)
     # Every intended/excluded mesh goes in one folder...
     visual = bpy.data.collections.new("visual")
@@ -238,8 +302,10 @@ def build(name, parts):
         visual.objects.link(clone)
         # Compose the part placement over the atom's own (bottom-centre-baked)
         # transform, so the atom keeps its authored orientation.
-        clone.matrix_world = part_matrix(part) @ src.matrix_world
+        clone.matrix_basis = part_matrix(part) @ src.matrix_basis
         insts.append((part, clone))
+    if post:
+        post(insts)
     bpy.context.view_layer.update()
 
     # Re-centre x/z on the bounds, bottom to z=0, so the molecule origin matches
@@ -250,7 +316,7 @@ def build(name, parts):
         xs += [mn[0], mx[0]]; zs += [mn[1], mx[1]]; lows.append(mn[2])
     T = mathutils.Matrix.Translation((-(min(xs) + max(xs)) / 2, -(min(zs) + max(zs)) / 2, -min(lows)))
     for _, o in insts:
-        o.matrix_world = T @ o.matrix_world
+        o.matrix_basis = T @ o.matrix_basis
     bpy.context.view_layer.update()
 
     # Collision is authored, not derived: the pier kit's 3 m pillar is a flat
@@ -294,14 +360,19 @@ def build(name, parts):
     # game (the client reads them for colliders only) and not silhouette-measured.
     collision.hide_render = True
 
+    # Keep the linked atom paths relative, or opening the repo elsewhere (the
+    # devcontainer mounts it at a different path) cannot resolve the atoms.
+    bpy.ops.file.make_paths_relative()
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(MOLS, name + ".blend"))
     print(f"{name}: {len(insts)} parts, {len(collision.objects)} colliders, deck={deck}", flush=True)
 
 
 def main():
     os.makedirs(MOLS, exist_ok=True)
-    build("bridge", bridge_parts())
-    build("flyover_bridge", flyover_parts())
+    only = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    for name, parts, post in (("bridge", bridge_parts, None), ("flyover_bridge", flyover_parts, None), ("arch_bridge", arch_parts, arch_from_flyover)):
+        if not only or name in only:
+            build(name, parts(), post)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ export interface ModelMeasure {
   pillars: { x: number; z: number; r: number }[];
   /** The external stair's simple inclined rectangle, or null (see the tool). */
   stair: StairMeasure | null;
+  /** Where a walkway meets the model, [x, z], or null (see shared/receivers.ts). */
+  receiver?: [number, number] | null;
 }
 
 /** A model's stair as one inclined rectangle, in model units. */
@@ -87,7 +89,7 @@ export function measure(name: string): ModelMeasure {
 }
 
 /** Map a point from a model's own space to world, matching placePrefab. */
-function modelToWorld(
+export function modelToWorld(
   x: number,
   z: number,
   cx: number,

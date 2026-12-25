@@ -215,7 +215,10 @@ def measure(path):
         for c in col_objs
         if c["r"] <= 0.9
     ]
-    measured_pillars = col_pillars or pillars(tris, foot, deck if deck is not None else top)
+    # A model that declares its deck (tools/build_kampong.py) is fully authored: what it
+    # does not mark, it does not have. The silhouette heuristics are for packs without anchors.
+    authored = baked_deck is not None
+    measured_pillars = col_pillars or ([] if authored else pillars(tris, foot, deck if deck is not None else top))
     return {
         "foot": round(foot, 3),
         "top": round(top, 3),
@@ -225,7 +228,9 @@ def measure(path):
         "pillars": measured_pillars,
         # Prefer the author's STAIR anchor; fall back to the silhouette heuristic
         # for the packs that carry no anchor yet.
-        "stair": anchor_stair(extras) or stair(tris, deck if deck is not None else top),
+        "stair": anchor_stair(extras) or (None if authored else stair(tris, deck if deck is not None else top)),
+        # Where a walkway meets the model: the edge of its verandah, [x, z].
+        "receiver": [round(extras["RECEIVER"]["at"][0], 3), round(extras["RECEIVER"]["at"][2], 3)] if "RECEIVER" in extras else None,
     }
 
 

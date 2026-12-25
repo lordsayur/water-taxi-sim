@@ -162,6 +162,12 @@ def build_material(name, colour, image):
 
 def relink_and_convert(texmap):
     for mat in list(bpy.data.materials):
+        # A material File->Linked from an atom library is read-only: a fresh
+        # local replacement is still built and the baked copies are repointed to
+        # it, but the linked original cannot be removed (Blender crashes). The
+        # template/organism sources keep their linked materials; only the export
+        # collection's baked copies are converted.
+        linked = mat.library is not None
         image = colour_texture_node(mat.node_tree.nodes, texmap) if mat.use_nodes and mat.node_tree else None
         colour = read_colour(mat)
         replacement = build_material(mat.name, colour, image)
@@ -170,6 +176,11 @@ def relink_and_convert(texmap):
         old_name = mat.name
         for obj in bpy.data.objects:
             if obj.type != "MESH":
+                continue
+            # A mesh File->Linked from another .blend (the template's instance
+            # sources) has read-only slots; only the baked local copies in the
+            # export collection can be repointed.
+            if obj.data is not None and obj.data.library is not None:
                 continue
             for slot in obj.material_slots:
                 if slot.material is mat:
@@ -183,8 +194,13 @@ def relink_and_convert(texmap):
                         except Exception:
                             pass
                     slot.material = replacement
-        bpy.data.materials.remove(mat)
-        replacement.name = old_name
+        if linked:
+            # Original stays; keep the replacement name distinct so it does not
+            # fight the linked datablock for the base name.
+            replacement.name = old_name + "_baked"
+        else:
+            bpy.data.materials.remove(mat)
+            replacement.name = old_name
 
 
 def prep(o):
@@ -240,6 +256,7 @@ def export(texmap, blend_file, include, out_name, base=None):
         dt.objects = [
             n for n in df.objects
             if include is None or n in include or n.startswith("Armature") or n in ANCHOR_NAMES
+            or (is_collision(n) and any(n.startswith(i + "_") for i in include))
         ]
         dt.materials = [m for m in df.materials]
     # Filter by name before linking (a freshly appended object has no
@@ -343,7 +360,7 @@ def export(texmap, blend_file, include, out_name, base=None):
     return f"{out_name:16s} dims={dims} {os.path.getsize(path)}B"
 
 
-# Single-object models, then the pier kit parts.
+# Single-object models (tools/build_kampong.py), then the Awang characters.
 JOBS = [
     ("House A.blend", {"House A"}, "house_a"),
     ("House B.blend", {"House B"}, "house_b"),
@@ -362,11 +379,11 @@ JOBS = [
     ("Awang B.blend", {"Awang B"}, "awang_b"),
     ("Awang Bro.blend", {"Awang Bro"}, "awang_bro"),
     ("Awang Mamat.blend", {"Awang Mamat"}, "awang_mamat"),
-    ("Pier.blend", {"Ramp"}, "pier_ramp"),
-    ("Pier.blend", {"Rail"}, "pier_rail"),
-    ("Pier.blend", {"Pillar A"}, "pier_pillar_a"),
-    ("Pier.blend", {"Pillar B"}, "pier_pillar_b"),
-    ("Pier.blend", {"Shield"}, "pier_shield"),
+    ("Masjid.blend", {"Masjid"}, "masjid"),
+    ("Kedai.blend", {"Kedai"}, "kedai"),
+    ("Bomba.blend", {"Bomba"}, "bomba"),
+    ("Gangway.blend", {"Gangway"}, "gangway"),
+    ("Pole.blend", {"Pole"}, "pole"),
 ]
 
 # Molecules: their own .blend with all kit parts already instanced. No `include`
@@ -376,6 +393,7 @@ JOBS = [
 MOLECULES_JOBS = [
     ("bridge.blend", "bridge"),
     ("flyover_bridge.blend", "flyover_bridge"),
+    ("arch_bridge.blend", "arch_bridge"),
 ]
 
 

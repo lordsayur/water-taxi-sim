@@ -17,7 +17,7 @@ type Story = StoryObj;
 
 export const All: Story = {
   name: 'All buildings',
-  render: () => modelLineup(MODEL_NAMES.filter((n) => !n.startsWith('pier_')), 20),
+  render: () => modelLineup(MODEL_NAMES.filter((n) => !/^(awang|gangway|pole)/.test(n)), 20),
 };
 
 const make = (name: string, bridge = false): Story => ({
@@ -38,22 +38,29 @@ export const restaurant: Story = make('restaurant', true);
 export const school: Story = make('school', true);
 export const tambing: Story = make('tambing');
 export const tower: Story = make('tower', true);
+export const masjid: Story = make('masjid', true);
+export const kedai: Story = make('kedai', true);
+export const bomba: Story = make('bomba', true);
+export const pole: Story = make('pole');
+export const gangway: Story = make('gangway');
 export const billboard: Story = make('billboard');
 export const awang_b: Story = make('awang_b');
 export const awang_bro: Story = make('awang_bro');
 export const awang_mamat: Story = make('awang_mamat');
-export const pier_ramp: Story = make('pier_ramp');
-export const pier_rail: Story = make('pier_rail');
-export const pier_pillar_a: Story = make('pier_pillar_a');
-export const pier_pillar_b: Story = make('pier_pillar_b');
-export const pier_shield: Story = make('pier_shield');
-// The composite unit: the pier kit's ramp on two pillars, as one walkway span.
+// One walkway piece: planks on piles with the water mains slung alongside.
 export const bridge: Story = { name: 'bridge (with boat)', render: () => modelStory('bridge', { boat: true }) };
 
-// The flyover: a road rising over its own span, a bridge at several heights.
+// The flyover: a concrete footbridge high over a main channel.
 export const flyover_bridge: Story = {
   name: 'flyover bridge (with boat)',
   render: () => modelStory('flyover_bridge', { boat: true, orbit: { distance: 46, pitch: 0.3 } }),
+};
+
+// The arch: a timber footbridge humped over an 8 m boat lane. The deck is level with the bridge at both
+// ends; the boat passes underneath.
+export const arch_bridge: Story = {
+  name: 'arch bridge (with boat)',
+  render: () => modelStory('arch_bridge', { boat: true, orbit: { distance: 24, pitch: 0.25 } }),
 };
 
 // The prefab table: every measured model's size and floor height, before any
@@ -81,7 +88,6 @@ export const Manifest: Story = {
     host.innerHTML = `<table style="border-collapse:collapse">
       <caption style="text-align:left;padding-bottom:8px">
         Measured in model units (glTF +Y up). Deck is the walkable floor height.
-        “bridge” is a composite of the pier kit parts.
       </caption>
       <thead><tr>
         <th style="text-align:left">model</th><th>foot</th><th>top</th><th>deck</th><th>size (x × y × z)</th>

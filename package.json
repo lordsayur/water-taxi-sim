@@ -10,13 +10,14 @@
     "start": "NODE_ENV=production tsx server/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "storybook": "storybook dev -p 6006",
+    "storybook": "storybook dev -p 6006 --ci",
     "build-storybook": "storybook build",
     "assets:models": "${BLENDER:-blender} --background --factory-startup --python tools/export_models.py && python3 tools/measure_models.py",
     "assets:world": "${BLENDER:-blender} --background --factory-startup --python tools/export_world.py",
+    "assets:scenes": "${BLENDER:-blender} --background --factory-startup --python tools/export_scenes.py",
     "assets:scene": "${BLENDER:-blender} --background --factory-startup --python tools/export_scene.py",
     "assets:relink": "${BLENDER:-blender} --background --factory-startup --python tools/relink_tiers.py",
-    "assets": "npm run assets:models && npm run assets:world && npm run assets:scene"
+    "assets": "npm run assets:models && npm run assets:world && npm run assets:scenes && npm run assets:scene"
   },
   "dependencies": {
     "express": "^5.1.0",

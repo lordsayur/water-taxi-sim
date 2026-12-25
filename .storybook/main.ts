@@ -7,6 +7,9 @@ const config: StorybookConfig = {
     name: '@storybook/html-vite',
     options: {},
   },
+  core: {
+    allowedHosts: ['.localhost', '.try.routeup.dev'],
+  },
 };
 
 export default config;

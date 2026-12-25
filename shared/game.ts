@@ -1,8 +1,6 @@
 import type { Dock } from './docks';
 
 export const MAX_ABOARD = 4;
-export const FARE_BASE = 100;
-export const FARE_FLOOR = 25;
 /** Seconds a passenger takes to walk the stair on or off the boat. */
 export const TRANSFER_TIME = 1.2;
 /** Metres per second a customer walks through the village. A brisk pace, so
@@ -10,7 +8,7 @@ export const TRANSFER_TIME = 1.2;
  * reasonable time. */
 export const WALK_SPEED = 4.5;
 /** Seconds a customer waits at the Tambing before giving up and going home. */
-export const WAIT_TIMEOUT = 30;
+export const WAIT_TIMEOUT = 60;
 /** Seconds between customers arriving at a dock, randomised in this range. */
 export const SPAWN_MIN = 5;
 export const SPAWN_MAX = 14;
@@ -83,10 +81,23 @@ export interface GameState {
 
 export type GameEvent =
   | { type: 'pickup'; customer: Customer }
-  | { type: 'delivery'; customer: Customer; fare: number };
+  | { type: 'delivery'; customer: Customer; fare: number }
+  | { type: 'gaveup'; customer: Customer };
 
-export function fareFor(customer: Customer, now: number): number {
-  return Math.max(FARE_FLOOR, Math.round(FARE_BASE - (now - customer.boardedAt)));
+const round10 = (n: number) => Math.round(n / 10) * 10;
+const tripMetres = (c: Customer, docks: Dock[]) => Math.hypot(docks[c.to].pos[0] - docks[c.from].pos[0], docks[c.to].pos[2] - docks[c.from].pos[2]);
+
+/** The agreed fare in sen: B$1 plus B$0.50 per 100 m between the two Tambings. */
+export function quoteFor(c: Customer, docks: Dock[]): number {
+  return round10(100 + 5 * tripMetres(c, docks));
+}
+
+/** What the trip pays: the quote, plus up to 50% tip for a quick ride (full tip
+ * at the expected time, none at twice that). Expected = distance at 7 m/s + 20 s. */
+export function fareFor(c: Customer, docks: Dock[], now: number): number {
+  const expected = tripMetres(c, docks) / 7 + 20;
+  const tip = Math.min(1, Math.max(0, 2 - (now - c.boardedAt) / expected));
+  return round10(quoteFor(c, docks) * (1 + 0.5 * tip));
 }
 
 /** Progress of a customer's current walk, 0 at the start, 1 at the end. */
@@ -220,10 +231,11 @@ export function stepGame(
     } else if (c.phase === 'boarding') {
       g.moving.splice(i, 1);
       c.phase = 'aboard';
+      c.boardedAt = now; // the fare clock runs from here, not from the spawn
       g.aboard.push(c);
       events.push({ type: 'pickup', customer: c });
     } else if (c.phase === 'unloading') {
-      const fare = fareFor(c, now);
+      const fare = fareFor(c, docks, now);
       g.score += fare;
       g.delivered++;
       events.push({ type: 'delivery', customer: c, fare });
@@ -241,6 +253,7 @@ export function stepGame(
     const c = g.waiting[i];
     if (now - c.waitSince < WAIT_TIMEOUT) continue;
     g.waiting.splice(i, 1);
+    events.push({ type: 'gaveup', customer: c });
     startDeparting(c, c.from, c.building, layouts, now);
     g.moving.push(c);
   }
@@ -248,7 +261,9 @@ export function stepGame(
   // New customers trickle out of the village toward the Tambing.
   for (let i = 0; i < docks.length; i++) {
     if (now < g.spawnAt[i]) continue;
-    if (g.waiting.filter((c) => c.from === i).length >= MAX_WAITING) {
+    // Count those still walking in too, or they arrive to a full queue and vanish.
+    const queued = g.waiting.filter((c) => c.from === i).length + g.moving.filter((c) => c.phase === 'arriving' && c.from === i).length;
+    if (queued >= MAX_WAITING) {
       scheduleSpawn(g, i, now); // full; check again later
       continue;
     }
@@ -282,11 +297,15 @@ export function stepGame(
   // capacity. It is not gated to once per visit: customers keep walking in from
   // the village, so while the boat is docked anyone waiting steps aboard. Each
   // customer is removed from `waiting` when they board, so no one boards twice.
+  // `waiting` is in arrival order, so the longest-waiting customer boards first.
   const unloading = g.moving.some((c) => c.phase === 'unloading');
   if (docked !== null && !unloading) {
-    for (let i = g.waiting.length - 1; i >= 0 && load(g) < MAX_ABOARD; i--) {
+    for (let i = 0; i < g.waiting.length && load(g) < MAX_ABOARD; ) {
       const c = g.waiting[i];
-      if (c.from !== docked) continue;
+      if (c.from !== docked) {
+        i++;
+        continue;
+      }
       g.waiting.splice(i, 1);
       c.phase = 'boarding';
       c.legDock = docked;

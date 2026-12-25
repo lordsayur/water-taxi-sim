@@ -1,0 +1,40 @@
+# Web-based Blender for inspecting/editing assets/blender/*.blend.
+#
+# This is deliberately NOT the devcontainer compose file: the app devcontainer
+# has no Docker socket and cannot manage this service, so Blender runs as an
+# independent host service that shares the repo volume.
+#
+#   BLENDER_PASSWORD=... docker compose -f .devcontainer/blender-compose.yml up -d
+#   docker exec -it devcontainer-web-blender nvidia-smi
+#
+# UI:            https://localhost:3043  (self-signed cert, accept the warning)
+# routeup feeds: http://localhost:3050   (plain HTTP; routeup terminates TLS)
+# Host ports are off the standard 3000/3001 because both are already in use here.
+services:
+  blender:
+    image: lscr.io/linuxserver/blender:latest
+    container_name: devcontainer-web-blender
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Etc/UTC
+      # Auth is required: internet-exposed Blender has a passwordless root shell.
+      - CUSTOM_USER=${BLENDER_USER:-blender}
+      - PASSWORD=${BLENDER_PASSWORD:?set BLENDER_PASSWORD in .devcontainer/.env}
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+    volumes:
+      # Repo root -> ~/workspace in the container (so assets/blender is present).
+      - ..:/config/workspace
+    ports:
+      - "127.0.0.1:3043:3001"
+      - "127.0.0.1:3050:3000"
+    shm_size: "1gb"
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, graphics, utility, compute]

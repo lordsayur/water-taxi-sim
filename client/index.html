@@ -37,7 +37,7 @@
     <div id="hud">
       <div id="hud-name"></div>
       <div class="hud-row">
-        <span class="hud-label">Score</span><span id="hud-score">0</span>
+        <span class="hud-label">Score</span><span id="hud-score">B$0.00</span>
         <span class="hud-label">Trips</span><span id="hud-delivered">0</span>
         <span class="hud-label">Time</span><span id="hud-time">0s</span>
       </div>
@@ -47,10 +47,25 @@
     <div id="hud-speed">
       <span id="hud-speed-value">0</span><span id="hud-speed-unit">km/h</span>
     </div>
+    <div id="guide"><span id="guide-arrow">▲</span><span id="guide-text"></span></div>
+    <canvas id="minimap" width="160" height="160" title="Tap or press M for the big map"></canvas>
+    <div id="bigmap">
+      <canvas id="bigmap-canvas" width="760" height="760"></canvas>
+      <div class="bigmap-hint">Yellow: where your passengers want to go · Green: someone is waiting · M, Esc or tap to close</div>
+    </div>
     <div id="name-prompt" class="visible">
       <label for="name-input">Your name</label>
       <input id="name-input" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
       <button id="name-go" type="button">Set sail</button>
+      <div id="howto">
+        <b>Be a penambang</b> on the Brunei River.
+        <ul>
+          <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). Drag to look, wheel to zoom.</li>
+          <li>Ease below 5 km/h within 4.5 m of a Tambing's stair to tie up. Passengers board and leave by themselves.</li>
+          <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute.</li>
+          <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>
+        </ul>
+      </div>
     </div>
     <button id="settings-btn" type="button" aria-label="Settings" title="Settings">
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
@@ -69,6 +84,14 @@
       <div class="settings-actions">
         <button id="settings-reset-pos" type="button" class="ghost">Reset position</button>
         <button id="settings-reset-rot" type="button" class="ghost">Reset rotation</button>
+      </div>
+      <div class="settings-actions">
+        <button id="settings-map" type="button" class="ghost">Big map (M)</button>
+        <button id="settings-maprot" type="button" class="ghost">Minimap: north up</button>
+      </div>
+      <div class="settings-actions">
+        <button id="settings-howto" type="button" class="ghost">How to play</button>
+        <button id="settings-mute" type="button" class="ghost">Sound: on</button>
       </div>
       <div id="settings-hint" class="settings-hint">Reset position returns your boat to the centre; reset rotation levels a flipped boat.</div>
     </div>

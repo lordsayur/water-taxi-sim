@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { World, boatState, type WorldSnapshot } from '../shared/world';
+import { BOAT_CONTACT, World, boatState, type WorldSnapshot } from '../shared/world';
 import { DOCKS } from '../shared/docks';
 import { SNAPSHOT_HZ } from '../shared/net';
+import { WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
 
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -149,6 +150,25 @@ test('setPose rejects a bad pose and an unknown player', () => {
   assert.equal(world.setPose(p.id, { x: NaN, z: 0, yaw: 0 }), false);
   assert.equal(world.setPose(999, { x: 1, z: 2, yaw: 0 }), false);
   assert.deepEqual(p.boat.pos, before);
+});
+
+test('setPose never drops a boat onto another boat', () => {
+  // The pose is client input: a reset onto someone must not shove or flip them.
+  const world = new World();
+  const a = world.addPlayer();
+  const b = world.addPlayer();
+  world.setPose(a.id, { x: 50, z: 60, yaw: 0 });
+  const before = [...a.boat.pos];
+  assert.equal(world.setPose(b.id, { x: 50, z: 60, yaw: 0 }), true);
+  assert.ok(Math.hypot(b.boat.pos[0] - 50, b.boat.pos[2] - 60) >= BOAT_CONTACT, 'nudged clear of the other boat');
+  assert.deepEqual(a.boat.pos, before, 'the other boat is untouched');
+});
+
+test('setPose keeps a boat inside the world', () => {
+  const world = new World();
+  const p = world.addPlayer();
+  world.setPose(p.id, { x: 1e6, z: 0, yaw: 0 });
+  assert.ok(Math.hypot(p.boat.pos[0] - WORLD_CENTER[0], p.boat.pos[2] - WORLD_CENTER[1]) <= WORLD_RADIUS);
 });
 
 test('a restored pose survives into the next snapshot', () => {

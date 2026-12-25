@@ -20,20 +20,23 @@ All authoritative gameplay/collision data comes from Blender via
 - **All gameplay data comes from Blender.** The export emits
   `village.manifest.json`: pillar colliders, stair/berth, dock positions +
   names, building centres and customer walk paths.
-- **Atomic design** uses Blender **File->Linked object meshes**: a molecule
-  links + duplicating-instances an atom's mesh data; the organism links the
-  molecules; the game-scene template links the organism. Editing an atom and
-  re-exporting propagates on the next export. *(Collection instancing was the
-  original choice but is infeasible: the glTF exporter emits 0 meshes for
-  `instance_collection` under `use_selection`, so it is not used here.)* Your
-  term "molecule" is used for both derived tiers (bridge and elevated bridge are
+- **Atomic design** uses Blender **File->Linked object meshes** below the
+  organism (molecules link/share atom mesh data) and **collection instances**
+  above it: the game-scene template File->Links every organism collection and
+  instances it as one object. Editing an atom and re-exporting propagates on the
+  next export. *(Superseded: the original note claimed collection instancing was
+  infeasible because `use_selection` exports 0 meshes for an `instance_collection`.
+  That was wrong — the glTF exporter resolves instance collections; the exporters
+  just have to walk the evaluated dependency graph (`depsgraph.object_instances`,
+  `tools/atomic.py`) rather than `bpy.data.objects`, which only sees the instance
+  Empty.)* Your term "molecule" is used for both derived tiers (bridge and elevated bridge are
   both molecules); the hierarchy enforces the rest.
 - **Water reference plane** is a named `WATER_PLANE` object (Y=0) plus a `ref`
   collection in every atom/molecule/organism `.blend`, excluded from export and
   ignored by measurement.
 - **Fares and story text are constants** and stay in code; everything geometric
   is data.
-- **The game scene is also a `.blend`** (`assets/blender/world/game_scene.blend`).
+- **The game scene is also a `.blend`** (`assets/blender/templates/game_scene.blend`).
   It owns the static environment — sun direction/colour/intensity, hemisphere
   light, camera FOV/near/far, water-plane size — exported as
   `scene.manifest.json`, which `client/ocean.ts` applies when it builds the
@@ -63,13 +66,13 @@ both emitted from the same organism file by the same script.
 | Atoms | `assets/models/Model/*.blend` → GLB via `tools/export_models.py` | same, reorganized into `assets/blender/atoms/`, each with `ref` water plane |
 | `models.manifest.json` | `tools/measure_models.py` reads GLBs, derives foot/deck/pillars/stair | same tool, must ignore `WATER_PLANE`/`ref` |
 | Molecules (bridge, flyover) | code-only in `shared/prefabs.ts:197` `COMPOSITES` | `assets/blender/molecules/{bridge,flyover_bridge}.blend` linking atom meshes; baked GLB; manifest no longer code-assembled |
-| Organism (village) | generated: `shared/village.ts:110`, `shared/authoredVillage.ts:39` | `assets/blender/world/village.blend` linking molecule/atom collections; export emits `village.glb` + `village.manifest.json` |
+| Organism (village) | generated: `shared/village.ts:110`, `shared/authoredVillage.ts:39` | `assets/blender/organisms/village_<i>.blend` linking molecule/atom collections; export emits `village.glb` + `village.manifest.json` |
 | Dock defs | hand-coded `shared/docks.ts:31` `DOCKS` | dock empties + custom props in the organism; exported into `village.manifest.json` |
 | Bridge receivers | `shared/receivers.ts:25` guesses | receiver empties in each molecule/atom `.blend`, exported |
 | Server geometry | builds from TS generators | loads `village.manifest.json` (no code generation) |
 | Stories/scene | import GLBs via `import.meta.glob` | unchanged discovery; regenerate after export |
 | GLB storage | committed in git | **git-lfs** (add `.gitattributes`) since atoms/molecules/organism multiply GLB count/size |
-| Game scene environment | hard-coded in `client/ocean.ts` (`SUN`, hemisphere/directional light, camera FOV, water size) | `assets/blender/world/game_scene.blend` + `scene.manifest.json`; shaders stay code |
+| Game scene environment | hard-coded in `client/ocean.ts` (`SUN`, hemisphere/directional light, camera FOV, water size) | `assets/blender/templates/game_scene.blend` + `scene.manifest.json`; shaders stay code |
 
 ## Blender authoring conventions (normative)
 
@@ -142,7 +145,7 @@ both emitted from the same organism file by the same script.
    `shared/receivers.ts`. Replace `tests/village.test.ts` (generator invariants)
    with manifest-validation tests: no overlapping building AABBs, every dock has
    a stair/berth, every building has a `path`, colliders within map bounds.
-8. **Game-scene blend.** Create `assets/blender/world/game_scene.blend`: a
+8. **Game-scene blend.** Create `assets/blender/templates/game_scene.blend`: a
    `ref` collection with `WATER_PLANE`, the sun (`SUN` empty, with direction,
    colour and intensity custom props), a hemisphere-light empty (sky/ground
    colour, intensity), and a `CAMERA` (fov/near/far). New

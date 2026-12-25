@@ -183,7 +183,7 @@ export function horizontalSpeed(boat: Body): number {
   return Math.hypot(boat.vel[0], boat.vel[2]);
 }
 
-const HULL_RADIUS = 0.75;
+export const HULL_RADIUS = 0.75;
 const HULL_A: V3 = [0, 0, -4];
 const HULL_B: V3 = [0, 0, 3.6];
 

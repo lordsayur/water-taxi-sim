@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import boatUrl from './assets/boat.glb?url';
 import villageUrl from './assets/world/village.glb?url';
 import { emitWake, waterAt } from '../shared/waves';
+import { ISLANDS, RIPAS, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
 import {
   BOAT,
   createBoat,
@@ -17,12 +17,16 @@ import {
   type FloaterSpec,
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
-import { berthPoint, dockedAt } from '../shared/docks';
-import { createGame, stepGame, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
+import { DOCK_MAX_SPEED, DOCK_RADIUS, berthPoint, dockedAt } from '../shared/docks';
+import { WAIT_TIMEOUT, createGame, quoteFor, stepGame, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
-import { DECK_Y, placePrefab, type Collider, type Wall, type WorldStair } from './prefabs';
-import { villageCollision } from '../shared/villageManifest';
+import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
+import { HELM, LIVERIES, SEATS, buildBoat } from './boatModel';
+import { buildPerson, type Look, type Person } from './people';
+import { addLandmarks } from './landmarks';
+import { VILLAGE_MANIFEST, archLift, villageCollision } from '../shared/villageManifest';
 import { villageDocks, villageLayouts } from '../shared/villageManifest';
+import { addMoored, prepareVillage } from './villageScene';
 import { connect } from './net';
 import type { WorldSnapshot, SpawnPose } from '../shared/world';
 import { SNAPSHOT_HZ } from '../shared/net';
@@ -40,136 +44,46 @@ const {
   update: updateOcean,
   wake,
   resize: resizeOcean,
+  render,
+  invalidateShadows,
 } = buildOceanScene(canvas);
+
+const pillarColliders: Collider[] = [];
+const stairWalls: Wall[] = [];
+const stairs: (WorldStair | null)[] = [];
 
 const boat = createBoat([0, 0, 0]);
 const boatGroup = new THREE.Group();
-// The loaded boat model is kept as a template so every remote player's boat can
-// be a clone of it. The local boat's copy is `boatGroup`'s child.
-let boatTemplate: THREE.Object3D | null = null;
-
-// Depth-only material for the hull's WaterMask: writes depth, no colour, so water
-// fragments behind the opening fail the depth test (plan 6.5 A).
-const waterMaskMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
-
-// boat.glb source: an OBJ in 3ds-Max axes (Y-up on import), 270 units long on +X
-// with the bow at +X and a built-in outboard at the stern. Scale to 8 m, yaw so the
-// bow faces +z (three.js forward), then recentre on the hull and sit the hull keel
-// at -0.55 m. Anchor on the hull, not the whole scene: the outboard hangs below the
-// keel and overhangs the stern, so the scene bounds would leave the hull floating
-// high and pushed off-centre. The WaterMask node is the cockpit cap generated from
-// the hull rim. The Engine node is the outboard, split out of the hull and pivoted
-// on its swivel axis so steering turns it.
-let engine: THREE.Object3D | null = null;
+// The player's boat is assembled from parts (client/boatModel.ts), so a fit-out screen only
+// has to call `taxi.fit(...)` / `taxi.repaint(...)`. Physics never looks at it.
+const taxi = buildBoat();
 let engineAngle = 0;
-new GLTFLoader().load(boatUrl, (gltf) => {
-  const model = gltf.scene;
-  model.scale.setScalar(8 / new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).x);
-  model.rotation.y = -Math.PI / 2;
-  model.updateMatrixWorld(true);
-  const hullBox = new THREE.Box3();
-  model.traverse((o) => {
-    if (o.name === 'BoatHull') hullBox.setFromObject(o);
-    if (o.name === 'Engine') engine = o;
-  });
-  const box = hullBox.isEmpty() ? new THREE.Box3().setFromObject(model) : hullBox;
-  const center = box.getCenter(new THREE.Vector3());
-  model.position.set(-center.x, -0.55 - box.min.y, -center.z);
-  model.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    if (o.name === 'WaterMask') {
-      o.material = waterMaskMat;
-      o.renderOrder = 1;
-    } else {
-      o.renderOrder = 0;
-      const m = o.material as THREE.MeshStandardMaterial;
-      m.roughness = 0.7;
-      m.metalness = 0.1;
-    }
-  });
-  boatGroup.add(model);
-  boatTemplate = model;
-  if (!engine) console.warn('boat.glb has no Engine node; re-run scripts/split-engine.mjs to restore steering');
-});
+boatGroup.add(taxi.root, makeDriver());
 
 scene.add(boatGroup);
 
-// The game renders the village as one baked organism (village.glb) and only
-// instantiates the driver characters as individual atoms, so this glob is
-// scoped to them. Bundling every model (including story-only water_taxi*.glb)
-// would add ~7.6 MB to every page load.
-const modelUrls = import.meta.glob('./assets/models/awang_*.glb', {
-  eager: true,
-  query: '?url',
-  import: 'default',
-}) as Record<string, string>;
-
-const models = new Map<string, THREE.Object3D>();
-const gltfLoader = new GLTFLoader();
-
-function modelName(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1, -'.glb'.length);
-}
-
-async function loadModels(): Promise<void> {
-  await Promise.all(
-    Object.entries(modelUrls).map(async ([path, url]) => {
-      const gltf = await gltfLoader.loadAsync(url);
-      gltf.scene.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.renderOrder = 0;
-          // The pack ships unlit-ish Diffuse materials; a touch of roughness
-          // keeps them from blowing out under the game sun.
-          const m = o.material as THREE.MeshStandardMaterial;
-          if (m.isMeshStandardMaterial) {
-            m.roughness = Math.max(m.roughness, 0.8);
-            m.metalness = 0;
-          }
-        }
-      });
-      models.set(modelName(path), gltf.scene);
-    }),
-  );
-  // The village is one baked organism (client/assets/world/village.glb): render
-  // it in one piece, while the manifest drives collision and the customer walks.
-  const village = await gltfLoader.loadAsync(villageUrl);
-  village.scene.traverse((o) => {
-    if (o instanceof THREE.Mesh) {
-      o.renderOrder = 0;
-      const m = o.material as THREE.MeshStandardMaterial;
-      if (m.isMeshStandardMaterial) {
-        m.roughness = Math.max(m.roughness, 0.8);
-        m.metalness = 0;
-      }
-    }
-  });
+// The village is one baked organism (client/assets/world/village.glb): dressed, batched and
+// drawn in one piece, while the manifest drives collision and the customer walks.
+async function loadVillage(): Promise<void> {
+  const village = await new GLTFLoader().loadAsync(villageUrl);
+  prepareVillage(village.scene);
   scene.add(village.scene);
-  buildCollision();
-  buildDriver();
+  invalidateShadows();
 }
+addLandmarks(scene);
+const floatMoored = addMoored(scene);
+buildCollision();
+void loadVillage();
 
-// A fresh driver character for a boat: Awang Bro at the helm (boat local -z),
-// life-sized and facing the bow. Used for the local boat and every remote one.
-function makeDriver(): THREE.Object3D | null {
-  return character('awang_bro', 0, -1.7, 0, 0);
-}
-
-// The boat's driver, parented to the boat so he heaves with the hull.
-function buildDriver(): void {
-  const driver = makeDriver();
-  if (driver) boatGroup.add(driver);
-}
-
-// A character placed through the prefab layer: life-sized, feet on `deckHeight`.
-function character(name: string, x: number, z: number, yawRad: number, deckHeight: number): THREE.Object3D | null {
-  const src = models.get(name);
-  if (!src) return null;
-  const { object } = placePrefab(src, name, x, z, THREE.MathUtils.radToDeg(yawRad), { deckHeight });
-  return object;
+// The boatman, sitting at the stern with a hand on the tiller (boat local -z).
+function makeDriver(): THREE.Object3D {
+  const { root } = buildPerson('boatman', '#e8e4da', { sit: true });
+  root.position.set(...HELM);
+  return root;
 }
 
 // Buildings, bridges and the Tambing come from the baked village
-// (client/village.manifest.json, from assets/blender/world/village.blend),
+// (client/village.manifest.json, from assets/blender/organisms/village_<i>.blend),
 // instantiated by client/villageScene.ts -- the same code the Storybook village
 // story uses, so the two can never disagree. Its pillar colliders are what the
 // boat bumps; the boat slips between them. Each Tambing's stair is the
@@ -178,9 +92,6 @@ function character(name: string, x: number, z: number, yawRad: number, deckHeigh
 // Every dock in the world, in the same order the layouts and stairs are built,
 // so dock index i names the same Tambing everywhere.
 const docks = villageDocks();
-const pillarColliders: Collider[] = [];
-const stairWalls: Wall[] = [];
-const stairs: (WorldStair | null)[] = [];
 
 function buildCollision(): void {
   const built = villageCollision();
@@ -215,28 +126,40 @@ for (let i = 0; i < DEBRIS_COUNT; i++) {
   });
 }
 
-// Passengers use the Awang Mamat model; the boat's driver is Awang Bro. Waiting
-// ones stand on their dock platform, aboard ones are parented to the boat so
-// they heave with the hull for free. Both characters load with the rest of the
-// pack. The deck seats and the waiting spots are on DECK_Y, the same reference
-// the dock platform is levelled to, so feet meet the floor.
-const SEATED: [number, number, number][] = [
-  [0.35, 0.45, 0.6],
-  [-0.35, 0.45, 0.6],
-  [0.35, 0.45, -0.6],
-  [-0.35, 0.45, -0.6],
-];
-const passengers = new Map<number, THREE.Object3D>();
-void loadModels();
+// Passengers stand and walk on the Tambing and the walkways, then sit on the thwarts. Each
+// has both figures; aboard, they are parented to the boat so they heave with the hull.
+interface Rider {
+  root: THREE.Group;
+  stand: Person;
+  sit: Person;
+}
+const passengers = new Map<number, Rider>();
+function sitDown(r: Rider, seated: boolean): void {
+  r.stand.root.visible = !seated;
+  r.sit.root.visible = seated;
+}
 
 // One reusable destination marker: a translucent beacon at the target berth.
-const marker = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.35, 0.35, 8, 12, 1, true),
-  new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }),
-);
-marker.visible = false;
-marker.renderOrder = 1;
-scene.add(marker);
+// Beacons: tall light columns, yellow at each destination aboard, green where
+// someone waits. Tall enough to see across the river; pooled and grown on demand.
+const beaconGeo = new THREE.CylinderGeometry(0.5, 0.5, 90, 12, 1, true);
+const beaconMats = [0xffd24a, 0x6ee27a].map((color) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
+const beacons: THREE.Mesh[] = [];
+function placeBeacons(list: { dock: number; kind: 0 | 1 }[]) {
+  while (beacons.length < list.length) {
+    const m = new THREE.Mesh(beaconGeo, beaconMats[0]);
+    m.renderOrder = 1;
+    scene.add(m);
+    beacons.push(m);
+  }
+  beacons.forEach((m, i) => {
+    m.visible = i < list.length;
+    if (!m.visible) return;
+    const b = berthPoint(docks[list[i].dock]);
+    m.material = beaconMats[list[i].kind];
+    m.position.set(b[0], 45, b[2]);
+  });
+}
 
 // A customer's walk is point-to-point in the village: arriving walks a building
 // to the Tambing wait spot; departing walks the wait spot back to a building.
@@ -283,15 +206,18 @@ const seatWorld = new THREE.Vector3();
 const seatQuat = new THREE.Quaternion();
 // The world position of a boat seat, so a walking passenger meets the deck.
 function seatPosition(seat: number, out: THREE.Vector3): THREE.Vector3 {
-  const [sx, sy, sz] = SEATED[Math.min(seat, SEATED.length - 1)];
+  const [sx, , sz] = SEATS[Math.min(seat, SEATS.length - 1)];
   seatQuat.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
-  return out.set(sx, sy, sz).applyQuaternion(seatQuat).add(new THREE.Vector3(boat.pos[0], boat.pos[1], boat.pos[2]));
+  return out.set(sx, -0.2, sz) // on the floorboards, about to sit
+    .applyQuaternion(seatQuat).add(new THREE.Vector3(boat.pos[0], boat.pos[1], boat.pos[2]));
 }
 
 // Put a customer's character where it should be at `now`: a walk along its
 // node list (a bridge polyline, or the stair plus a boat seat), weighted by
 // segment length so the speed reads even, with a light bob.
-function placeCustomer(obj: THREE.Object3D, customer: Customer, now: number, seat: number) {
+function placeCustomer(rider: Rider, customer: Customer, now: number, seat: number) {
+  const obj = rider.root;
+  sitDown(rider, false);
   const p = transferProgress(customer, now);
   const { nodes, attach } = walkNodes(customer);
   const seatW = attach === 'none' ? null : seatPosition(seat, seatWorld).clone();
@@ -305,6 +231,7 @@ function placeCustomer(obj: THREE.Object3D, customer: Customer, now: number, sea
     const yaw = docks[customer.from].yaw;
     obj.position.set(stand.x + Math.cos(yaw) * spread, stand.y, stand.z - Math.sin(yaw) * spread);
     obj.rotation.y = yaw;
+    rider.stand.stride(null);
     return;
   }
 
@@ -325,28 +252,22 @@ function placeCustomer(obj: THREE.Object3D, customer: Customer, now: number, sea
   }
   const t = seg[i] > 1e-6 ? (target - acc) / seg[i] : 0;
   obj.position.lerpVectors(path[i], path[i + 1], Math.max(0, Math.min(1, t)));
-  obj.position.y += Math.abs(Math.sin(p * Math.PI * 2)) * 0.05;
+  // Village legs climb an arch bridge: height comes from where they stand.
+  if (customer.phase === 'arriving' || customer.phase === 'departing') obj.position.y += archLift(obj.position.x, obj.position.z);
+  rider.stand.stride(target);
   const toward = path[Math.min(i + 1, path.length - 1)];
   obj.rotation.y = Math.atan2(toward.x - obj.position.x, toward.z - obj.position.z);
 }
 
-// A customer's character: Awang Mamat with a randomly coloured shirt, so a
-// crowd reads as distinct people. Cloned per customer, tinted once from the
-// customer's stored hue.
-function makeCustomer(customer: Customer): THREE.Object3D | null {
-  const dock = docks[customer.from];
-  const obj = character('awang_mamat', dock.pos[0], dock.pos[2], dock.yaw, DECK_Y);
-  if (!obj) return null;
-  const colour = new THREE.Color().setHSL(customer.shirt, 0.6, 0.5);
-  obj.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    const m = o.material as THREE.MeshStandardMaterial;
-    if (m?.isMeshStandardMaterial) {
-      // Only tint the shirt-ish materials, leaving skin/hair as authored.
-      m.color.lerp(colour, 0.5);
-    }
-  });
-  return obj;
+// A customer: a man or a woman from the village in their own colour of baju, so a crowd
+// reads as distinct people.
+function makeCustomer(customer: Customer): Rider {
+  const look: Look = customer.id % 2 ? 'woman' : 'man';
+  const shirt = new THREE.Color().setHSL(customer.shirt, 0.5, 0.42);
+  const [stand, sit] = [buildPerson(look, shirt, { seed: customer.id }), buildPerson(look, shirt, { seed: customer.id, sit: true })];
+  const root = new THREE.Group();
+  root.add(stand.root, sit.root);
+  return { root, stand, sit };
 }
 
 function recycleFar() {
@@ -440,8 +361,12 @@ const hud = {
   objective: document.getElementById('hud-objective'),
   prompt: document.getElementById('hud-prompt'),
   speed: document.getElementById('hud-speed-value'),
+  guide: document.getElementById('guide'),
+  guideArrow: document.getElementById('guide-arrow'),
+  guideText: document.getElementById('guide-text'),
 };
 let lastHud = '';
+const camDir = new THREE.Vector3();
 
 // Which seat a customer sits in: settled ones take seats in order, and walkers
 // aim at the seat they will fill so the walk lands on the deck.
@@ -453,25 +378,18 @@ function seatOf(customer: Customer): number {
 
 function syncPassengers() {
   const live = new Set<number>([...game.waiting, ...game.moving, ...game.aboard].map((c) => c.id));
-  for (const [id, obj] of passengers) {
+  for (const [id, rider] of passengers) {
     if (!live.has(id)) {
-      obj.removeFromParent();
+      rider.root.removeFromParent();
+      rider.root.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
       passengers.delete(id);
     }
   }
 
-  const ensure = (c: Customer): THREE.Object3D | null => {
-    let obj = passengers.get(c.id);
-    if (!obj) {
-      // The character GLBs load asynchronously; if they are not ready yet, skip
-      // this customer rather than caching an empty placeholder that would keep
-      // them invisible for good.
-      const model = makeCustomer(c);
-      if (!model) return null;
-      obj = model;
-      passengers.set(c.id, obj);
-    }
-    return obj;
+  const ensure = (c: Customer): Rider => {
+    let rider = passengers.get(c.id);
+    if (!rider) passengers.set(c.id, (rider = makeCustomer(c)));
+    return rider;
   };
 
   // Everyone not settled on the boat is somewhere in the world: standing at the
@@ -479,52 +397,186 @@ function syncPassengers() {
   // straight.
   const ground = [...game.waiting, ...game.moving];
   for (const c of ground) {
-    const obj = ensure(c);
-    if (!obj) continue;
-    if (obj.parent !== scene) scene.add(obj);
+    const rider = ensure(c);
+    if (rider.root.parent !== scene) scene.add(rider.root);
     const boarding = c.phase === 'boarding' || c.phase === 'unloading';
-    placeCustomer(obj, c, game.elapsed, boarding ? seatOf(c) : -1);
+    placeCustomer(rider, c, game.elapsed, boarding ? seatOf(c) : -1);
   }
 
   // Settled passengers: parented to the boat so they heave with the hull.
   let seat = 0;
   for (const c of game.aboard) {
-    const obj = ensure(c);
-    if (!obj) continue;
-    if (obj.parent !== boatGroup) boatGroup.add(obj);
-    const [sx, sy, sz] = SEATED[Math.min(seat, SEATED.length - 1)];
-    obj.position.set(sx, sy, sz);
+    const rider = ensure(c);
+    if (rider.root.parent !== boatGroup) boatGroup.add(rider.root);
+    sitDown(rider, true);
     // Face the bow (+z), the direction the hull travels.
-    obj.rotation.y = 0;
+    rider.root.position.set(...SEATS[Math.min(seat, SEATS.length - 1)]);
+    rider.root.rotation.y = 0;
     seat++;
   }
 
-  const target = game.aboard[0];
-  if (target) {
-    const b = berthPoint(docks[target.to]);
-    marker.position.set(b[0], 4, b[2]);
-    marker.visible = true;
-  } else {
-    marker.visible = false;
-  }
+  const g = goals();
+  placeBeacons([...[...g.deliver].map((dock) => ({ dock, kind: 0 as const })), ...[...g.pickup].filter((d) => !g.deliver.has(d)).map((dock) => ({ dock, kind: 1 as const }))]);
 }
 
+// Where to go: docks a passenger aboard wants (deliver) and docks with someone
+// waiting (pickup). Drives the beacons, the guide arrow and both maps.
+function goals(): { deliver: Set<number>; pickup: Set<number> } {
+  return { deliver: new Set(game.aboard.map((c) => c.to)), pickup: new Set(game.waiting.map((c) => c.from)) };
+}
+
+// Maps: x right and z down like the scene seen from above. The minimap can rotate
+// so the boat's bow points up (centred on the boat, zoomed in); the big map is the
+// whole world, north up, with names. Redrawn every frame; it is a few hundred dots.
+const mini = document.getElementById('minimap') as HTMLCanvasElement | null;
+const bigMap = document.getElementById('bigmap');
+const bigCanvas = document.getElementById('bigmap-canvas') as HTMLCanvasElement | null;
+const ROT_KEY = 'water-taxi:maprot';
+let mapRotates = localStorage.getItem(ROT_KEY) === '1';
+const MINI_ZOOM = 2.6;
+function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
+  const c = cv?.getContext('2d');
+  if (!cv || !c) return;
+  const half = cv.width / 2;
+  const rotate = !big && mapRotates;
+  const zoom = rotate ? MINI_ZOOM : 1;
+  const k = (half / WORLD_RADIUS) * zoom;
+  const [bx0, bz0] = [boat.pos[0], boat.pos[2]];
+  const [cx, cz] = rotate ? [bx0, bz0] : WORLD_CENTER;
+  const yaw = Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] * boat.q[1] + boat.q[0] * boat.q[0]));
+  // Rotating the map by yaw + PI turns the bow to screen-up (see arrow below).
+  const phi = rotate ? yaw + Math.PI : 0;
+  const [cp, sp] = [Math.cos(phi), Math.sin(phi)];
+  const at = (x: number, z: number): [number, number] => {
+    const [dx, dz] = [(x - cx) * k, (z - cz) * k];
+    return [half + dx * cp - dz * sp, half + dx * sp + dz * cp];
+  };
+  const dot = (x: number, z: number, r: number, color: string) => {
+    const [px, py] = at(x, z);
+    c.fillStyle = color;
+    c.beginPath();
+    c.arc(px, py, r, 0, Math.PI * 2);
+    c.fill();
+  };
+  const ring = (x: number, z: number, r: number, color: string) => {
+    const [px, py] = at(x, z);
+    c.strokeStyle = color;
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(px, py, r, 0, Math.PI * 2);
+    c.stroke();
+  };
+  c.clearRect(0, 0, cv.width, cv.height);
+  if (big) {
+    c.fillStyle = 'rgba(11, 27, 43, 0.85)';
+    c.fillRect(0, 0, cv.width, cv.height);
+  }
+  // The RIPAS bridge, the river's biggest landmark.
+  const [r0, r1] = [at(RIPAS.x, RIPAS.pylonZ - RIPAS.half), at(RIPAS.x, RIPAS.pylonZ + RIPAS.half)];
+  c.strokeStyle = 'rgba(235, 228, 208, 0.75)';
+  c.lineWidth = big ? 4 : 2.5;
+  c.beginPath();
+  c.moveTo(...r0);
+  c.lineTo(...r1);
+  c.stroke();
+  dot(RIPAS.x, RIPAS.pylonZ, big ? 6 : 3, '#e3a92b');
+  for (const i of ISLANDS) dot(i.x, i.z, Math.max(2, i.r * k), '#3f7a45');
+  for (const m of VILLAGE_MANIFEST.instances) {
+    const [px, py] = at(m.x, m.z);
+    const bridge = /bridge|gangway/.test(m.model);
+    const w = (bridge ? 1.4 : 2.4) * (big ? 1.8 : zoom);
+    c.fillStyle = bridge ? 'rgba(222,190,140,0.85)' : 'rgba(170,200,220,0.95)';
+    c.fillRect(px - w / 2, py - w / 2, w, w);
+  }
+  const g = goals();
+  const [bx, by] = at(bx0, bz0);
+  docks.forEach((d, i) => {
+    const want = g.deliver.has(i);
+    const wait = g.pickup.has(i);
+    if (want) ring(d.pos[0], d.pos[2], big ? 11 : 7, '#ffd23f');
+    else if (wait) ring(d.pos[0], d.pos[2], big ? 11 : 7, '#6ee27a');
+    dot(d.pos[0], d.pos[2], big ? 5 : 3, want ? '#ffd23f' : wait ? '#6ee27a' : '#8fd3ff');
+    const [px, py] = at(d.pos[0], d.pos[2]);
+    const n = game.waiting.filter((w) => w.from === i).length;
+    c.fillStyle = '#fff';
+    c.font = big ? '600 14px system-ui' : '10px system-ui';
+    if (n && !big) c.fillText(String(n), px + 5, py - 4);
+    if (big) c.fillText(`${d.name}${n ? ` · ${n} waiting` : ''}`, px + 9, py + 5);
+    if (big && want) {
+      c.strokeStyle = 'rgba(255,210,63,0.6)';
+      c.setLineDash([6, 6]);
+      c.beginPath();
+      c.moveTo(bx, by);
+      c.lineTo(px, py);
+      c.stroke();
+      c.setLineDash([]);
+    }
+  });
+  for (const r of remoteBoats.values()) dot(r.next.x, r.next.z, big ? 4 : 2.5, '#ff8a5c');
+  const a = rotate ? Math.PI : yaw;
+  c.fillStyle = '#fff';
+  c.beginPath();
+  const s = big ? 1.6 : 1;
+  c.moveTo(bx + Math.sin(a) * 6 * s, by + Math.cos(a) * 6 * s);
+  c.lineTo(bx + Math.sin(a + 2.5) * 4 * s, by + Math.cos(a + 2.5) * 4 * s);
+  c.lineTo(bx + Math.sin(a - 2.5) * 4 * s, by + Math.cos(a - 2.5) * 4 * s);
+  c.fill();
+}
+function drawMinimap() {
+  drawMap(mini, false);
+  if (bigMap?.classList.contains('visible')) drawMap(bigCanvas, true);
+}
+
+const bnd = (sen: number) => `B$${(sen / 100).toFixed(2)}`;
+
 function updateHud(prompt: string) {
+  drawMinimap();
   if (!hud.score) return;
-  const objective = game.aboard.length
-    ? `Deliver to ${[...new Set(game.aboard.map((c) => docks[c.to].name))].join(', ')}`
-    : game.waiting.length
-      ? `Pick up at ${docks[game.waiting[0].from].name}`
-      : 'Cruise';
+  const away = (i: number) => {
+    const b = berthPoint(docks[i]);
+    return Math.hypot(boat.pos[0] - b[0], boat.pos[2] - b[2]);
+  };
+  const nearest = (ids: number[]) => ids.reduce((a, b) => (away(b) < away(a) ? b : a));
+  const metres = (i: number) => `${Math.max(10, Math.round(away(i) / 10) * 10)} m`;
+  let objective = 'Cruise';
+  let tgt = -1;
+  if (game.aboard.length) {
+    const to = nearest(game.aboard.map((c) => c.to));
+    tgt = to;
+    objective = `Deliver to ${docks[to].name} · ${metres(to)}`;
+  } else if (game.waiting.length) {
+    const from = nearest(game.waiting.map((c) => c.from));
+    tgt = from;
+    const oldest = Math.min(...game.waiting.filter((c) => c.from === from).map((c) => c.waitSince));
+    objective = `Pick up at ${docks[from].name} · ${metres(from)} · leaves in ${Math.max(0, Math.ceil(WAIT_TIMEOUT - (t - oldest)))}s`;
+  }
+  const near = docks.findIndex((_, i) => away(i) < 2.5 * DOCK_RADIUS);
+  const docked = dockedAt(boat, docks);
+  if (!prompt && near >= 0) {
+    prompt = docked !== null ? `Tied up at ${docks[docked].name}` : horizontalSpeed(boat) >= DOCK_MAX_SPEED && away(near) < 2.5 * DOCK_RADIUS ? 'Slow down to tie up' : '';
+  }
   const net = ` · ${connected ? 'online' : 'offline'}${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}`;
   const key = `${myName}|${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${net}`;
   // Speed changes every frame, so it updates outside the change gate; the rest
   // only touches the DOM when a displayed value actually differs.
   if (hud.speed) hud.speed.textContent = String(Math.round(horizontalSpeed(boat) * 3.6));
+  // Guide arrow: points at the target relative to the camera, so "where to go" is
+  // always on screen; yellow to deliver, green to pick up.
+  if (hud.guide) {
+    hud.guide.style.display = tgt < 0 ? 'none' : 'flex';
+    if (tgt >= 0) {
+      const b = berthPoint(docks[tgt]);
+      camera.getWorldDirection(camDir);
+      const rel = Math.atan2(b[0] - boat.pos[0], b[2] - boat.pos[2]) - Math.atan2(camDir.x, camDir.z);
+      hud.guide.classList.toggle('pickup', !game.aboard.length);
+      hud.guideArrow!.style.transform = `rotate(${-rel}rad)`;
+      hud.guideText!.textContent = `${docks[tgt].name} · ${metres(tgt)}`;
+    }
+  }
   if (key === lastHud) return;
   lastHud = key;
   if (hud.name) hud.name.textContent = myName;
-  hud.score!.textContent = String(game.score);
+  hud.score!.textContent = bnd(game.score);
   hud.delivered!.textContent = String(game.delivered);
   hud.time!.textContent = `${Math.floor(game.elapsed)}s`;
   hud.objective!.textContent = objective + net;
@@ -534,14 +586,15 @@ function updateHud(prompt: string) {
 let prompt = '';
 function applyEvents(events: GameEvent[]) {
   for (const e of events) {
-    if (e.type === 'pickup') prompt = `${docks[e.customer.from].name}: passenger boarded`;
-    else prompt = `Delivered +${e.fare}`;
+    if (e.type === 'pickup') prompt = `${docks[e.customer.from].name}: "Saya mahu pergi ke ${docks[e.customer.to].name}." · ${bnd(quoteFor(e.customer, docks))}`;
+    else if (e.type === 'delivery') prompt = `"Terima kasih!" +${bnd(e.fare)}`;
+    else prompt = `A passenger at ${docks[e.customer.from].name} gave up waiting`;
   }
   if (!events.length) return;
   const shown = prompt;
   setTimeout(() => {
     if (prompt === shown) prompt = '';
-  }, 1500);
+  }, 3000);
 }
 
 // Drag to orbit, wheel or pinch to zoom, double-click to reset. Shared with the
@@ -553,7 +606,7 @@ let camHeading = 0;
 // --- Multiplayer -----------------------------------------------------------
 // The server owns the world. This client sends only its input; every boat,
 // including this player's, is drawn from the snapshots the server broadcasts,
-// interpolated between the 30 Hz updates so motion reads smoothly. Passengers
+// interpolated between the SNAPSHOT_HZ updates so motion reads smoothly. Passengers
 // and score stay local (players just share the water). If the server cannot be
 // reached the game falls back to the original single-player local simulation.
 interface SnapshotBoat {
@@ -576,8 +629,6 @@ interface RemoteBoat {
   at: number;
   /** Its interpolated world pose, for local collision and wake emission. */
   body: Body;
-  /** Whether a driver has been added (the GLBs load asynchronously). */
-  driver: boolean;
 }
 
 const SNAPSHOT_MS = 1000 / SNAPSHOT_HZ;
@@ -594,7 +645,8 @@ function toSnapshot(b: { x: number; y: number; z: number; qx: number; qy: number
 
 function makeRemoteBoat(id: number): RemoteBoat {
   const group = new THREE.Group();
-  if (boatTemplate) group.add(boatTemplate.clone(true));
+  // Every other player gets a livery of their own, the same on every screen.
+  group.add(buildBoat({ paint: LIVERIES[id % LIVERIES.length], name: '' }).root, makeDriver());
   scene.add(group);
   const tag = makeNameTag();
   tag.position.y = 2.2; // above the driver's head
@@ -608,7 +660,6 @@ function makeRemoteBoat(id: number): RemoteBoat {
     next: start,
     at: 0,
     body: createBoat([0, 0, 0]),
-    driver: false,
   };
 }
 
@@ -682,15 +733,6 @@ function updateRemoteBoats(nowMs: number) {
     remote.tag.visible = connected && remote.name !== '';
     remote.tag.position.set(pose.pos[0], pose.pos[1] + 2.2, pose.pos[2]);
     setNameTag(remote.tag, remote.name);
-
-    // The GLBs load asynchronously, so add this boat's driver once they are in.
-    if (!remote.driver && models.size > 0) {
-      const driver = makeDriver();
-      if (driver) {
-        remote.group.add(driver);
-        remote.driver = true;
-      }
-    }
   }
 }
 
@@ -728,7 +770,10 @@ function setConnected(next: boolean) {
   if (!next) {
     // A disconnect drops all remote boats and returns this player's boat to
     // local simulation until the server comes back.
-    for (const remote of remoteBoats.values()) remote.group.removeFromParent();
+    for (const remote of remoteBoats.values()) {
+      remote.group.removeFromParent();
+      remote.tag.removeFromParent();
+    }
     remoteBoats.clear();
     selfPrev = selfNext = null;
   }
@@ -748,6 +793,7 @@ const net = connect({
     const remote = remoteBoats.get(id);
     if (remote) {
       remote.group.removeFromParent();
+      remote.tag.removeFromParent();
       remoteBoats.delete(id);
     }
   },
@@ -914,8 +960,104 @@ resetRotBtn?.addEventListener('click', () => {
   toggleSettings(false);
 });
 
+// Big map: M, a tap on the minimap, or Settings. Closes the same ways.
+function toggleBigMap(open = !bigMap?.classList.contains('visible')): void {
+  bigMap?.classList.toggle('visible', open);
+  toggleSettings(false);
+}
+mini?.addEventListener('click', () => toggleBigMap());
+bigMap?.addEventListener('click', () => toggleBigMap(false));
+document.getElementById('settings-map')?.addEventListener('click', () => toggleBigMap(true));
+const rotBtn = document.getElementById('settings-maprot');
+const paintRot = () => {
+  if (rotBtn) rotBtn.textContent = `Minimap: ${mapRotates ? 'follows boat' : 'north up'}`;
+};
+paintRot();
+rotBtn?.addEventListener('click', () => {
+  mapRotates = !mapRotates;
+  localStorage.setItem(ROT_KEY, mapRotates ? '1' : '0');
+  paintRot();
+});
+
+// How to play: the first-visit card, reopened on demand with the name prefilled.
+document.getElementById('settings-howto')?.addEventListener('click', () => {
+  toggleSettings(false);
+  promptOpen = true;
+  if (nameInput) nameInput.value = myName;
+  namePrompt?.classList.add('visible');
+});
+
+// Engine sound: a filtered sawtooth following throttle and speed, plus water
+// wash. The AudioContext starts inside a gesture (autoplay policy) and sleeps
+// while the tab is hidden. ponytail: synthesised, no assets; upgrade = recorded loop.
+const MUTE_KEY = 'water-taxi-muted';
+let muted = localStorage.getItem(MUTE_KEY) === '1';
+let audio: { ctx: AudioContext; osc: OscillatorNode; gain: GainNode; wash: GainNode; filter: BiquadFilterNode } | null = null;
+const muteBtn = document.getElementById('settings-mute');
+const paintMute = () => {
+  if (muteBtn) muteBtn.textContent = `Sound: ${muted ? 'off' : 'on'}`;
+};
+paintMute();
+function startAudio(): void {
+  if (muted) return;
+  if (audio) {
+    void audio.ctx.resume();
+    return;
+  }
+  const AC = window.AudioContext;
+  if (!AC) return;
+  const ctx = new AC();
+  const osc = ctx.createOscillator();
+  osc.type = 'sawtooth';
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+  osc.connect(filter).connect(gain).connect(ctx.destination);
+  const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const noise = ctx.createBufferSource();
+  noise.buffer = buf;
+  noise.loop = true;
+  const nf = ctx.createBiquadFilter();
+  nf.type = 'lowpass';
+  nf.frequency.value = 600;
+  const wash = ctx.createGain();
+  wash.gain.value = 0;
+  noise.connect(nf).connect(wash).connect(ctx.destination);
+  osc.start();
+  noise.start();
+  audio = { ctx, osc, gain, wash, filter };
+}
+function updateAudio(throttle: number, speed: number): void {
+  if (!audio) return;
+  const now = audio.ctx.currentTime;
+  const load = Math.min(1, Math.abs(throttle));
+  audio.osc.frequency.setTargetAtTime(38 + load * 22 + speed * 3, now, 0.1);
+  audio.filter.frequency.setTargetAtTime(250 + speed * 60 + load * 200, now, 0.1);
+  audio.gain.gain.setTargetAtTime(0.05 + load * 0.07, now, 0.1);
+  audio.wash.gain.setTargetAtTime(Math.min(0.12, speed * 0.012), now, 0.2);
+}
+muteBtn?.addEventListener('click', () => {
+  muted = !muted;
+  localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
+  paintMute();
+  if (muted) void audio?.ctx.suspend();
+  else startAudio();
+});
+for (const ev of ['pointerdown', 'keydown'] as const) addEventListener(ev, startAudio, { passive: true });
+document.addEventListener('visibilitychange', () => {
+  if (!audio) return;
+  if (document.hidden) void audio.ctx.suspend();
+  else if (!muted) void audio.ctx.resume();
+});
+
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') toggleSettings(false);
+  if (e.key === 'Escape') {
+    toggleSettings(false);
+    toggleBigMap(false);
+  } else if ((e.key === 'm' || e.key === 'M') && !promptOpen && document.activeElement?.tagName !== 'INPUT') toggleBigMap();
 });
 
 // Input is only pushed when it changes; the server holds the last value between
@@ -933,6 +1075,28 @@ addEventListener('resize', resize);
 resize();
 
 let t = 0;
+// Dev only: pins the camera, for screenshots.
+let devEye: [[number, number, number], [number, number, number]] | null = null;
+// Dev only: lets a headless browser (software GL, a few fps) advance the game clock.
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).__taxi = {
+    game,
+    boat,
+    fastForward(sec: number) {
+      for (let i = 0; i < sec / STEP; i++, t += STEP) applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
+    },
+    look(eye: [number, number, number] | null, at: [number, number, number] = [0, 0, 0]) {
+      devEye = eye && [eye, at];
+    },
+    renderer,
+    scene,
+    /** Ask the server to put the boat at (x, z) facing `yaw` radians, and frame it. */
+    teleport(x: number, z: number, yaw = 0, view?: { yaw?: number; pitch?: number; distance?: number }) {
+      net.sendSpawn({ x, z, yaw });
+      Object.assign(orbit, view);
+    },
+  };
+}
 let acc = 0;
 let last = performance.now() / 1000;
 
@@ -953,6 +1117,7 @@ function frame() {
   const throttle = keyThrottle !== 0 ? keyThrottle : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
   const steer = keySteer !== 0 ? keySteer : touchInput.steer;
   pumpInput({ throttle, steer });
+  updateAudio(throttle, horizontalSpeed(boat));
 
   if (connected) {
     // Server-authoritative: the boat poses come from snapshots, so the hull is
@@ -976,6 +1141,7 @@ function frame() {
       stepBoat(boat, STEP, t, { throttle, steer }, boatWater);
       collidePillars(boat, pillarColliders);
       collideWalls(boat, stairWalls);
+      containBoat(boat);
       emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
       for (const d of debris) {
         stepBody(d.spec, d.body, STEP, t, debrisWater);
@@ -991,10 +1157,9 @@ function frame() {
 
   boatGroup.position.set(boat.pos[0], boat.pos[1], boat.pos[2]);
   boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
-  if (engine) {
-    engineAngle += (steer * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
-    engine.rotation.y = engineAngle;
-  }
+  engineAngle += (steer * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
+  taxi.engine.rotation.y = engineAngle;
+  floatMoored((x, z) => waterAt(x, z, t, wake, 0).height, boat.pos[0], boat.pos[2]);
   for (const d of debris) {
     d.mesh.position.set(d.body.pos[0], d.body.pos[1], d.body.pos[2]);
     d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);
@@ -1012,6 +1177,11 @@ function frame() {
   const target = new THREE.Vector3(boat.pos[0], boat.pos[1] + 1, boat.pos[2]);
   orbitCamera(camera, target, camHeading + orbit.yaw, orbit.pitch, orbit.distance);
 
-  renderer.render(scene, camera);
+  if (devEye) {
+    camera.position.set(...devEye[0]);
+    camera.lookAt(...devEye[1]);
+  }
+
+  render();
 }
 renderer.setAnimationLoop(frame);

@@ -57,7 +57,7 @@ export function attachMultiplayer(http: HttpServer): Server {
 
   let acc = 0;
   let last = performance.now();
-  let sinceSnapshot = SNAPSHOT_INTERVAL;
+  // The timer ticks at SNAPSHOT_HZ: catch the sim up, then broadcast once.
   const timer = setInterval(() => {
     const now = performance.now();
     // Clamp a long stall (tab throttling, GC) so the sim never runs away.
@@ -67,11 +67,7 @@ export function attachMultiplayer(http: HttpServer): Server {
       world.step(STEP, inputs);
       acc -= STEP;
     }
-    sinceSnapshot += SNAPSHOT_INTERVAL;
-    if (sinceSnapshot >= SNAPSHOT_INTERVAL) {
-      sinceSnapshot = 0;
-      io.emit('snapshot', world.snapshot());
-    }
+    io.emit('snapshot', world.snapshot());
   }, SNAPSHOT_INTERVAL);
   timer.unref?.();
 

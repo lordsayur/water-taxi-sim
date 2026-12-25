@@ -10,7 +10,9 @@ Phases 1–7 of the plan are implemented: Gerstner waves, point-sampled
 buoyancy, the outboard boat with thrust, a Kelvin-style wake felt by the
 physics and drawn on the GPU, floating debris, and an orbit chase camera.
 Gameplay is built too: customers wait at the Tambing stairs, load and unload
-by docking, and score by fare. **Online multiplayer** is implemented: the
+by docking, and score by fare in B$ (B$1 + B$0.50 per 100 m between Tambings, plus a tip
+for quick rides). Tambings carry real Kampong Ayer names (Kg Lurong Sikuna,
+Kg Sungai Kebun…). **Online multiplayer** is implemented: the
 server owns the world and broadcasts boat snapshots; players share the water
 and see each other's boats (passengers and score stay per-player).
 
@@ -47,8 +49,15 @@ Run all of these inside the devcontainer:
 - `npm run typecheck` — `tsc --noEmit`, must pass with zero errors
 - `npm run build` then `npm start` — production build, served statically
 
+Models: `tools/build_kampong.py` generates every atom/molecule `.blend`; edit it, not the
+`.blend`s. Village layout: edit the table in `tools/design_villages.ts`, run it, then
+`tools/build_villages.py` (Blender) and re-export. Never hand-place pieces. Commands are in
+README "Assets & Blender". The boat is modular three.js: `PARTS` slots in `client/boatModel.ts`.
+
 Controls: `W`/`S` throttle, `A`/`D` steer; drag to orbit, wheel to zoom,
-double-click to reset the camera.
+double-click to reset the camera. To dock, slow below 5 km/h within 4.5 m of a
+Tambing's stair foot. `M` (or a tap on the minimap) opens the big map; Settings
+toggles a minimap that rotates with the boat, reopens how-to-play and mutes the engine sound.
 
 ## Development environment
 
@@ -62,10 +71,30 @@ dependencies on the host machine — add them to the devcontainer instead.
   devcontainer exec --workspace-folder . npm install
   ```
 - The dev server listens on `0.0.0.0:3000` and is forwarded to the host.
-  Public exposure is via routeup inside the container (see the routeup skill).
   Two game routes: `water-taxi` (production build on 3200, refreshed only by the
   `pre-push` hook on a `main` push) and `water-taxi-dev` (live dev server on
   3000). See README for the hook and commands.
+- **Public exposure is via a named Cloudflare Tunnel, run from inside the devcontainer**
+  (not routeup, not Tailscale) — routeup's relay (`edge.routeup.dev`, Fly.io) is
+  structurally blocked on this network (TCP handshake completes, payload silently dropped;
+  CDN-fronted services are unaffected). `cloudflared` runs directly in the container
+  (no NET_ADMIN/TUN device needed, unlike Tailscale — it's just an outbound connection):
+  ```bash
+  cloudflared tunnel login                                 # one-time browser auth (lordsayur.fyi zone)
+  cloudflared tunnel create water-taxi                     # writes ~/.cloudflared/<id>.json
+  cloudflared tunnel route dns water-taxi water-taxi.lordsayur.fyi
+  cloudflared tunnel route dns water-taxi water-taxi-dev.lordsayur.fyi
+  # ~/.cloudflared/config.yml ingress: water-taxi.lordsayur.fyi -> :3200 (prod),
+  # water-taxi-dev.lordsayur.fyi -> :3000 (dev)
+  cloudflared tunnel run water-taxi &
+  ```
+  Public URLs: `https://water-taxi.lordsayur.fyi` (prod) and
+  `https://water-taxi-dev.lordsayur.fyi` (dev — 502 unless the dev server is running).
+  Credentials/config currently live in the container's own filesystem (`/home/node/.cloudflared`,
+  this container runs as the `node` user) — **not yet on a persisted volume**, so a
+  devcontainer rebuild will need `cloudflared tunnel login` re-run once (see
+  `felip-family/AGENTS.md` for the volume-backed pattern that avoids this, if it's worth
+  porting here too).
 
 ## Conventions
 
@@ -137,3 +166,30 @@ Rules:
 Graphify runs inside the devcontainer (`uv` feature + `graphifyy[mcp]` installed
 in `postCreateCommand`). The MCP server is registered tool-neutrally in
 `.mcp.json`.
+
+## Token optimization
+
+This repo uses the shared **Strict Token Optimization Protocol**. The tools are
+installed in the devcontainer (never the host): Graphify (`graphify`) for
+navigation, CocoIndex Code (`ccc`) for AST extraction, Ponytail for minimal code,
+and Headroom (`headroom` / `snip`) for trimming command output.
+
+Install/refresh inside the container:
+
+```bash
+uv tool install --force 'graphifyy[mcp]'
+uv tool install --force 'cocoindex-code[full]'
+uv tool install --force --python 3.13 'headroom-ai[all]'
+ccc init
+graphify install --project --platform agents
+```
+
+After a `git pull`/merge, run `graphify update .` to resync the graph.
+
+### Strict Token Optimization Protocol
+
+1. NAVIGATE: Use Graphify to map architecture; do not run raw greps.
+2. EXTRACT: Use CocoIndex Code (`ccc`) to read AST chunks for files >150 lines.
+3. GENERATE: Apply Ponytail standards (zero boilerplate, max density).
+4. EXECUTE: Prefix all terminal builds/tests with `headroom` or `snip`.
+5. DATA: Read/write all JSON payloads in TOON format to save tokens.

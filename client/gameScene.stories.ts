@@ -1,14 +1,19 @@
 import * as THREE from 'three';
 import type { Meta, StoryObj } from '@storybook/html';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import villageUrl from './assets/world/village.glb?url';
+import { addLandmarks } from './landmarks';
+import { prepareVillage } from './villageScene';
 import { buildOceanScene, attachFly } from './ocean';
 import sceneJson from './scene.manifest.json';
 
 // The game scene's environment — sun, hemisphere light, camera lens and water
-// size — authored in assets/blender/world/game_scene.blend and baked to
-// client/scene.manifest.json. This story builds the live ocean with those
-// values and lets you FLY around (not the game's chase orbit), so the scene can
-// be inspected from anywhere. Click the canvas to capture the mouse; WASD to
-// move, Q/E down/up, Shift to sprint, Esc to release.
+// size — authored in assets/blender/templates/game_scene.blend and baked to
+// client/scene.manifest.json. The template links every village organism, so the
+// assembled world (client/assets/world/village.glb) is rendered here too, as the
+// game renders it. This story lets you FLY around (not the game's chase orbit),
+// so the scene can be inspected from anywhere. Click the canvas to capture the
+// mouse; WASD to move, Q/E down/up, Shift to sprint, Esc to release.
 
 const env = sceneJson as unknown as {
   sun: { dir: [number, number, number]; color: [number, number, number]; intensity: number };
@@ -21,23 +26,6 @@ const meta: Meta = { title: 'Scenes/Game scene', parameters: { layout: 'fullscre
 export default meta;
 type Story = StoryObj;
 
-/** Reference poles on a grid, so motion and scale read while flying. */
-function markers(size: number, scene: THREE.Scene): void {
-  const step = Math.max(10, Math.round(size / 8));
-  const half = size / 2;
-  const geo = new THREE.BoxGeometry(0.4, 6, 0.4);
-  const mat = new THREE.MeshStandardMaterial({ color: 0xb8c6d0, roughness: 0.9 });
-  for (let x = -half; x <= half; x += step) {
-    for (let z = -half; z <= half; z += step) {
-      if (x === 0 && z === 0) continue;
-      const pole = new THREE.Mesh(geo, mat);
-      pole.position.set(x, 3, z);
-      pole.renderOrder = 0;
-      scene.add(pole);
-    }
-  }
-}
-
 function sceneStory(): HTMLElement {
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair';
@@ -46,8 +34,16 @@ function sceneStory(): HTMLElement {
   host.appendChild(canvas);
 
   const build = buildOceanScene(canvas);
-  markers(env.water.size, build.scene);
+  addLandmarks(build.scene);
   build.camera.position.set(30, 20, 60);
+
+  // The composed world: every village organism linked by the template, baked to
+  // village.glb. One load; the game renders this same file.
+  new GLTFLoader().load(villageUrl, (gltf) => {
+    prepareVillage(gltf.scene);
+    build.scene.add(gltf.scene);
+    build.invalidateShadows();
+  });
 
   const fly = attachFly(canvas, { yaw: -0.4, pitch: -0.25 });
 
@@ -71,7 +67,7 @@ function sceneStory(): HTMLElement {
     last = t;
     fly.update(build.camera, dt);
     build.update(t, build.camera.position.x, build.camera.position.z);
-    build.renderer.render(build.scene, build.camera);
+    build.render();
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

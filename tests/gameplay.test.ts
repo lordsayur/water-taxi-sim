@@ -5,11 +5,13 @@ import { createWake, waterAt } from '../shared/waves';
 import { DOCKS, berthPoint, dockedAt } from '../shared/docks';
 import {
   MAX_ABOARD,
+  MAX_WAITING,
   TRANSFER_TIME,
   WALK_SPEED,
   WAIT_TIMEOUT,
   createGame,
   fareFor,
+  quoteFor,
   stepGame,
   transferProgress,
   type Customer,
@@ -154,6 +156,26 @@ test('pickup walks the waiting customer aboard, then settles them', () => {
   assert.equal(done.filter((e) => e.type === 'pickup').length, 1);
   assert.equal(g.aboard.length, 1);
   assert.equal(g.aboard[0].id, c.id, 'the waiting customer boarded');
+  assert.ok(g.aboard[0].boardedAt >= t, 'the fare clock starts at boarding, not at the spawn');
+});
+
+test('boarding takes the longest-waiting customer first', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  const first = freshWaiting(g, 0);
+  const second = freshWaiting(g, 0);
+  g.waiting = [first, second];
+  for (let i = 0; i < MAX_ABOARD - 1; i++) g.aboard.push(freshWaiting(g, 1)); // one seat left
+  stepGame(g, 0, DOCKS, LAYOUTS, 0, 1 / 120);
+  assert.deepEqual(g.moving.filter((m) => m.phase === 'boarding').map((m) => m.id), [first.id]);
+  assert.deepEqual(g.waiting.map((w) => w.id), [second.id]);
+});
+
+test('a full queue counts customers still walking in', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  for (let i = 0; i < MAX_WAITING; i++) g.moving.push({ ...freshWaiting(g, 0), phase: 'arriving', moveDur: 1e9 });
+  g.spawnAt[0] = 0;
+  stepGame(g, null, DOCKS, LAYOUTS, 0, 1 / 120);
+  assert.equal(g.moving.filter((c) => c.from === 0).length, MAX_WAITING, 'no extra arrival is spawned');
 });
 
 test('delivery scores the fare then the customer walks into the village', () => {
@@ -206,18 +228,25 @@ test('a customer who waits too long gives up and leaves', () => {
   const c = g.waiting.find((w) => w.from === 0)!;
   // No boat ever docks. After WAIT_TIMEOUT the customer departs.
   const events = tick(g, null, t, WAIT_TIMEOUT + 0.5);
-  assert.equal(events.length, 0, 'no pickup or delivery');
+  assert.ok(events.some((e) => e.type === 'gaveup' && e.customer.id === c.id), 'gave up');
+  assert.ok(!events.some((e) => e.type !== 'gaveup'), 'no pickup or delivery');
   assert.ok(!g.waiting.some((w) => w.id === c.id), 'no longer waiting');
   assert.ok(g.moving.some((m) => m.id === c.id && m.phase === 'departing'), 'walking home');
 });
 
-test('fare decays with trip time and bottoms out at the floor', () => {
+test('fares are quoted by distance, with a tip for a quick ride', () => {
   const c = freshWaiting({ nextId: 1 } as never, 0);
   c.boardedAt = 0;
-  assert.equal(fareFor(c, 0), 100);
-  assert.equal(fareFor(c, 30), 70);
-  assert.equal(fareFor(c, 120), 25);
-  assert.equal(fareFor(c, 999), 25);
+  const [a, b] = DOCKS.map((d) => d.pos);
+  const near = { ...c, from: 0, to: 1 };
+  const far = { ...c, from: 0, to: 2 };
+  const m = Math.hypot(b[0] - a[0], b[2] - a[2]);
+  assert.ok(quoteFor(far, DOCKS) > quoteFor(near, DOCKS) || m === 0, 'quote rises with distance');
+  const q = quoteFor(near, DOCKS);
+  const expected = m / 7 + 20;
+  assert.equal(fareFor(near, DOCKS, 0), Math.round((q * 1.5) / 10) * 10, 'on time: quote + 50%');
+  assert.equal(fareFor(near, DOCKS, expected * 2), q, 'twice as slow: just the quote');
+  assert.equal(fareFor(near, DOCKS, 9999), q);
 });
 
 test('boarding respects MAX_ABOARD', () => {

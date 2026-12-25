@@ -12,6 +12,7 @@ graphify-out/
 # Env / secrets
 .env
 .env.*
+!.env.example
 
 # Scratch / debug
 firebase-debug.log
@@ -22,3 +23,13 @@ __pycache__/
 
 # Blender automatic backups
 *.blend1
+
+# Token-optimization toolchain state (regenerable)
+graphify-out/
+.graphify/
+graph.html
+graph.json
+GRAPH_REPORT.md
+.ccc/
+cocoindex.db
+.ponytail/

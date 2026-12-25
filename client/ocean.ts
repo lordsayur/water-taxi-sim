@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { WAVES, WAKE, createWake, type Wake } from '../shared/waves';
+import { HAZE, HAZE_DENSITY } from './weather';
 import sceneJson from './scene.manifest.json';
 
 // The static environment (sun, hemisphere light, camera lens, water size) is
-// authored in assets/blender/world/game_scene.blend and baked to
+// authored in assets/blender/templates/game_scene.blend and baked to
 // client/scene.manifest.json by tools/export_scene.py. The procedural water/sky
 // GLSL below stays code; only these numbers are data.
 interface SceneEnv {
@@ -28,7 +29,16 @@ export interface SceneBuild {
   update: (t: number, focusX: number, focusZ: number) => void;
   wake: Wake;
   resize: (width: number, height: number) => void;
+  /** Draw a frame: the water's mirror image of the scene first, then the scene. */
+  render: () => void;
+  /** Redraw the sun's shadow map (it is static between calls; `update` also calls this
+   * whenever the focus has moved a few metres). Call after adding scenery. */
+  invalidateShadows: () => void;
 }
+
+/** Objects on this layer are left out of the water's mirror image (the water itself,
+ * wires, name tags): anything not worth drawing twice. */
+export const NO_REFLECT = 1;
 
 export const SUN = new THREE.Vector3(...SCENE.sun.dir).normalize();
 
@@ -43,9 +53,9 @@ const waveUniform = WAVES.map(([dx, dz, q, L]) => {
 
 const skyGLSL = /* glsl */ `
 vec3 sky(vec3 d) {
-  vec3 horizon = vec3(0.62, 0.66, 0.66);
-  vec3 zenith = vec3(0.14, 0.32, 0.66);
-  vec3 col = mix(horizon, zenith, pow(max(d.y, 0.0), 0.45));
+  vec3 horizon = vec3(${HAZE.toArray().map((v) => v.toFixed(4)).join(', ')});
+  vec3 zenith = vec3(0.10, 0.27, 0.62);
+  vec3 col = mix(horizon, zenith, pow(max(d.y, 0.0), 0.55));
   float s = max(dot(d, uSun), 0.0);
   col += vec3(1.0, 0.9, 0.75) * (pow(s, 900.0) * 30.0 + pow(s, 12.0) * 0.3);
   return col;
@@ -123,6 +133,9 @@ const waterVert = /* glsl */ `
 uniform float uTime;
 uniform vec4 uWave[4];
 uniform vec4 uWake[${WAKE.count}];
+uniform vec3 uCamera;
+uniform mat4 uMirror;
+varying vec4 vMirror;
 varying vec2 vGrid;
 varying vec3 vWorld;
 varying vec3 vNormal;
@@ -137,12 +150,15 @@ void main() {
   Gerstner g = gerstner(vGrid, uTime);
   float foam;
   vec3 wk = wakeAt(vGrid, uTime, foam);
-  vec3 p = world + vec3(g.dx, g.dy + wk.x, g.dz);
+  // The outer grid is far too coarse for the swell; calm it before it can alias.
+  float near = 1.0 - smoothstep(95.0, 190.0, distance(vGrid, uCamera.xz));
+  vec3 p = world + vec3(g.dx, g.dy + wk.x, g.dz) * near;
   vHeight = g.dy + wk.x;
   vFoam = foam;
   vWakeSlope = wk.yz;
   vNormal = g.normal;
   vWorld = p;
+  vMirror = uMirror * vec4(p.x, 0.0, p.z, 1.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }
 `;
@@ -152,6 +168,9 @@ uniform vec3 uSun;
 uniform float uTime;
 uniform vec4 uWave[4];
 uniform vec3 uCamera;
+uniform sampler2D uReflection;
+uniform float uReflect;
+varying vec4 vMirror;
 varying vec2 vGrid;
 varying vec3 vWorld;
 varying vec3 vNormal;
@@ -170,26 +189,43 @@ float noise(vec2 p) {
 }
 void main() {
   Gerstner g = gerstner(vGrid, uTime);
-  vec3 n = normalize(vec3(g.normal.x / g.normal.y - vWakeSlope.x, 1.0, g.normal.z / g.normal.y - vWakeSlope.y));
+  float dist = length(vWorld.xz - uCamera.xz);
+  // Small wind ripples the mesh is too coarse for, fading out before they can shimmer.
+  float rip = 1.0 - smoothstep(10.0, 90.0, dist);
+  vec2 q1 = vGrid * 1.1 + vec2(uTime * 0.35, uTime * 0.22);
+  vec2 q2 = vGrid * 2.7 - vec2(uTime * 0.3, -uTime * 0.42);
+  vec2 ripple = vec2(noise(q1 + vec2(0.2, 0.0)) - noise(q1 - vec2(0.2, 0.0)), noise(q1 + vec2(0.0, 0.2)) - noise(q1 - vec2(0.0, 0.2))) * 0.42
+              + vec2(noise(q2 + vec2(0.2, 0.0)) - noise(q2 - vec2(0.2, 0.0)), noise(q2 + vec2(0.0, 0.2)) - noise(q2 - vec2(0.0, 0.2))) * 0.26;
+  vec2 slope = vec2(g.normal.x, g.normal.z) / g.normal.y;
+  slope *= mix(1.0, 0.22, smoothstep(25.0, 240.0, dist));
+  vec3 n = normalize(vec3(slope.x - vWakeSlope.x + ripple.x * rip, 1.0, slope.y - vWakeSlope.y + ripple.y * rip));
   vec3 v = normalize(uCamera - vWorld);
-  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  // Seen from afar a rough surface never reaches full mirror strength.
+  fres = min(fres, mix(0.95, 0.62, smoothstep(40.0, 300.0, dist)));
   vec3 r = reflect(-v, n);
   r.y = abs(r.y);
-  vec3 deep = vec3(0.018, 0.035, 0.022);
-  vec3 crest = vec3(0.08, 0.10, 0.045);
-  vec3 body = mix(deep, crest, clamp(vHeight / 0.5 + 0.5, 0.0, 1.0));
-  body *= 0.5 + 0.5 * max(dot(n, uSun), 0.0);
-  vec3 col = mix(body, sky(r), fres);
-  col += vec3(0.3, 0.3, 0.27) * smoothstep(0.74, 0.62, g.jacobian);
+  // The Brunei River: silt-brown and olive, lighter where a crest lets the sun through.
+  vec3 deep = vec3(0.040, 0.036, 0.017);
+  vec3 crest = vec3(0.150, 0.126, 0.058);
+  vec3 body = mix(deep, crest, clamp(vHeight / 0.55 + 0.42, 0.0, 1.0));
+  body *= 0.62 + 0.55 * max(dot(n, uSun), 0.0);
+  vec3 mirror = sky(r);
+  if (uReflect > 0.0) {
+    vec2 uv = vMirror.xy / vMirror.w + n.xz * vec2(0.05, 0.11);
+    vec4 m = texture2D(uReflection, clamp(uv, 0.002, 0.998));
+    mirror = mix(mirror, m.rgb, m.a * uReflect);
+    fres = max(fres, 0.22 * m.a * uReflect); // houses darken the water under them even from above
+  }
+  vec3 col = mix(body, mirror, fres);
+  col += vec3(0.24, 0.22, 0.17) * smoothstep(0.74, 0.62, g.jacobian);
   float grain = noise(vGrid * 2.3 + uTime * 0.5) * 0.5 + noise(vGrid * 7.1 - uTime * 0.8) * 0.5;
   // Foam coverage tracks the foam amount directly, so a fading tail is a thinner
   // but still continuous strip rather than breaking up into specks.
   float foamCover = clamp(vFoam, 0.0, 1.0);
-  col = mix(col, vec3(0.8, 0.82, 0.78), 0.9 * foamCover * smoothstep(0.28, 0.88, grain));
-  float dist = length(vWorld.xz - uCamera.xz);
-  float fog = 1.0 - exp(-pow(dist * 0.009, 2.0));
-  vec3 toCam = normalize(vWorld - uCamera);
-  col = mix(col, sky(normalize(vec3(-toCam.x, 0.0, -toCam.z))), fog);
+  col = mix(col, vec3(0.80, 0.77, 0.68), 0.9 * foamCover * smoothstep(0.28, 0.88, grain));
+  float fog = 1.0 - exp(-pow(dist * ${HAZE_DENSITY.toFixed(5)}, 2.0));
+  col = mix(col, vec3(${HAZE.toArray().map((v) => v.toFixed(4)).join(', ')}), fog);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -206,10 +242,32 @@ void main() {
 
 const skyFrag = /* glsl */ `
 uniform vec3 uSun;
+uniform float uTime;
 varying vec3 vDir;
 ${skyGLSL}
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float noise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float fbm(vec2 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 5; i++) { s += a * noise(p); p = p * 2.07 + 13.1; a *= 0.5; }
+  return s;
+}
 void main() {
-  gl_FragColor = vec4(sky(normalize(vDir)), 1.0);
+  vec3 d = normalize(vDir);
+  vec3 col = sky(d);
+  if (d.y > 0.0) {
+    // Equatorial cumulus: a flat-based layer seen in perspective, lit from the sun's side.
+    vec2 p = d.xz / (d.y + 0.16) * 1.15 + uTime * 0.0025;
+    float n = fbm(p);
+    float cover = smoothstep(0.47, 0.72, n);
+    float lit = clamp((n - fbm(p + normalize(uSun.xz) * 0.16)) * 3.2 + 0.62, 0.0, 1.0);
+    vec3 cloud = mix(vec3(0.50, 0.56, 0.64), vec3(1.12, 1.08, 1.0), lit);
+    col = mix(col, cloud, cover * 0.92 * smoothstep(0.015, 0.16, d.y));
+  }
+  gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -229,7 +287,12 @@ export function buildOceanScene(
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false; // the village does not move: see invalidateShadows
+
   const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(HAZE, HAZE_DENSITY);
   const camera = new THREE.PerspectiveCamera(SCENE.camera.fov, 1, SCENE.camera.near, SCENE.camera.far);
 
   const wake = opts.wake ?? createWake();
@@ -242,28 +305,48 @@ export function buildOceanScene(
     uSun: { value: SUN },
     uWave: { value: waveUniforms },
     uWake: { value: wakeUniform },
+    uMirror: { value: new THREE.Matrix4() },
+    uReflection: { value: null },
+    uReflect: { value: 0 },
   };
 
   const size = opts.size ?? SCENE.water.size;
   const seg = Math.min(400, Math.round(size / CELL));
+  const plane = new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2);
+  // Keep the fine grid around the boat and stretch the outer fifth out to the horizon.
+  const HORIZON = 1500;
+  const at = plane.attributes.position;
+  const reach = (v: number) => {
+    const a = Math.abs(v);
+    const [h, inner] = [size / 2, size * 0.4];
+    if (a <= inner) return v;
+    const k = (a - inner) / (h - inner);
+    return Math.sign(v) * (a + (HORIZON - h) * k ** 4);
+  };
+  for (let i = 0; i < at.count; i++) at.setXYZ(i, reach(at.getX(i)), 0, reach(at.getZ(i)));
   const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2),
+    plane,
     new THREE.ShaderMaterial({ uniforms: waterUniforms, vertexShader: waterVert, fragmentShader: waterFrag }),
   );
   water.frustumCulled = false;
   water.renderOrder = 2;
+  water.layers.set(NO_REFLECT);
+  camera.layers.enable(NO_REFLECT);
   scene.add(water);
 
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(500, 32, 16),
     new THREE.ShaderMaterial({
-      uniforms: { uSun: { value: SUN } },
+      uniforms: { uSun: { value: SUN }, uTime: waterUniforms.uTime },
       vertexShader: skyVert,
       fragmentShader: skyFrag,
       side: THREE.BackSide,
       depthWrite: false,
     }),
   );
+  skyDome.renderOrder = -1; // first, so hills beyond the dome's radius still draw over it
+  skyDome.frustumCulled = false;
+  skyDome.layers.set(NO_REFLECT); // the water shader knows the sky already
   scene.add(skyDome);
 
   scene.add(new THREE.HemisphereLight(
@@ -272,8 +355,71 @@ export function buildOceanScene(
     SCENE.hemisphere.intensity,
   ));
   const sunLight = new THREE.DirectionalLight(new THREE.Color(...SCENE.sun.color), SCENE.sun.intensity);
-  sunLight.position.copy(SUN).multiplyScalar(50);
-  scene.add(sunLight);
+  sunLight.position.copy(SUN).multiplyScalar(160);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(2048, 2048);
+  const reachShadow = 85; // metres each side of the boat that get shadows
+  Object.assign(sunLight.shadow.camera, { left: -reachShadow, right: reachShadow, top: reachShadow, bottom: -reachShadow, near: 10, far: 330 });
+  sunLight.shadow.bias = -0.0006;
+  sunLight.shadow.normalBias = 0.06;
+  scene.add(sunLight, sunLight.target);
+  const shadowAt = new THREE.Vector2(Infinity, Infinity);
+  const invalidateShadows = () => {
+    renderer.shadowMap.needsUpdate = true;
+  };
+
+  // Planar reflection: the scene drawn from under the water into a small target. The
+  // wave normals break it up, so half resolution is plenty.
+  const mirrorCam = new THREE.PerspectiveCamera();
+  const mirrorRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 0 });
+  waterUniforms.uReflection.value = mirrorRT.texture;
+  const surface = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.05)];
+  const [eye, look, up] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const TO_UV = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+  let quality = 2; // 2: everything; 1: no reflections; 0: also fewer pixels
+  const [slow, clock] = [{ n: 0, sum: 0 }, { last: 0 }];
+
+  function drawMirror() {
+    camera.updateMatrixWorld();
+    camera.getWorldPosition(eye);
+    camera.getWorldDirection(look);
+    up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    eye.y = -eye.y;
+    mirrorCam.position.copy(eye);
+    mirrorCam.up.set(-up.x, up.y, -up.z);
+    mirrorCam.lookAt(eye.x + look.x, eye.y - look.y, eye.z + look.z);
+    mirrorCam.projectionMatrix.copy(camera.projectionMatrix);
+    mirrorCam.updateMatrixWorld();
+    (waterUniforms.uMirror.value as THREE.Matrix4).copy(TO_UV).multiply(mirrorCam.projectionMatrix).multiply(mirrorCam.matrixWorldInverse);
+    renderer.clippingPlanes = surface;
+    renderer.setRenderTarget(mirrorRT);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+    renderer.render(scene, mirrorCam);
+    renderer.setRenderTarget(null);
+    renderer.clippingPlanes = [];
+  }
+
+  function render() {
+    // Step down when the device cannot keep up: judged over 90 frames, never back up, so
+    // it cannot flicker between settings.
+    const now = performance.now();
+    const dt = now - clock.last;
+    clock.last = now;
+    if (dt < 250) {
+      slow.sum += dt;
+      if (++slow.n === 90) {
+        if (slow.sum / 90 > 27 && quality > 0) {
+          quality--;
+          if (quality === 0) renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+        }
+        slow.n = slow.sum = 0;
+      }
+    }
+    waterUniforms.uReflect.value = quality === 2 ? 1 : 0;
+    if (quality === 2) drawMirror();
+    renderer.render(scene, camera);
+  }
 
   function update(t: number, focusX: number, focusZ: number) {
     for (let i = 0; i < WAKE.count; i++) {
@@ -285,15 +431,23 @@ export function buildOceanScene(
     water.position.x = Math.round(focusX / CELL) * CELL;
     water.position.z = Math.round(focusZ / CELL) * CELL;
     skyDome.position.copy(camera.position);
+    if (Math.hypot(focusX - shadowAt.x, focusZ - shadowAt.y) > 8) {
+      shadowAt.set(focusX, focusZ);
+      sunLight.target.position.set(focusX, 0, focusZ);
+      sunLight.position.copy(SUN).multiplyScalar(160).add(sunLight.target.position);
+      invalidateShadows();
+    }
   }
 
   function resize(width: number, height: number) {
     renderer.setSize(width, height, false);
+    const k = 0.5 * Math.min(devicePixelRatio, 1.5);
+    mirrorRT.setSize(Math.max(4, Math.round(width * k)), Math.max(4, Math.round(height * k)));
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   }
 
-  return { renderer, scene, camera, waterUniforms, update, wake, resize };
+  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows };
 }
 
 /**

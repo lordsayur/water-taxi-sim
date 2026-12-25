@@ -38,7 +38,7 @@ view:
 | --- | --- | --- |
 | Production build | 3200 | https://water-taxi.try.routeup.dev |
 | Dev server (live source) | 3000 | https://water-taxi-dev.try.routeup.dev |
-| Storybook | 6100 | https://water-taxi-storybook.try.routeup.dev |
+| Storybook (live source) | 6006 | https://water-taxi-storybook.try.routeup.dev |
 
 The production route serves a **built** bundle and only refreshes on a push to
 `main`: `scripts/git-hooks/pre-push` (enabled via `git config core.hooksPath
@@ -47,17 +47,12 @@ server serves `dist/` statically so the new build is live without a restart.
 The `-dev` route serves the Vite dev server from source, so it picks up edits
 immediately.
 
-To serve the Storybook too: `npm run build-storybook`, then serve
-`storybook-static/` with `python3 tools/serve_storybook.py` (it sends no-cache
-headers, so a browser never shows a story list from a previous build), and
+Storybook also runs from source, with live reload — no separate build step:
 
 ```bash
-devcontainer exec --workspace-folder . ~/.local/bin/routeup serve water-taxi-storybook --port 6100 --expose
+devcontainer exec --workspace-folder . npm run storybook
+devcontainer exec --workspace-folder . ~/.local/bin/routeup serve water-taxi-storybook --port 6006 --expose
 ```
-
-The static build does not live-reload: after editing stories or models, re-run
-`npm run build-storybook` and restart the script. For live reload instead, point
-the same route at the dev server (`npm run storybook`, port 6006).
 
 Token-less public URLs are under `try.routeup.dev` and are session-only.
 
@@ -86,17 +81,68 @@ so the server (headless, no three.js) and the client read the same data:
 | Tier | Source | Artifact |
 | --- | --- | --- |
 | Atoms | `assets/blender/atoms/*.blend` | `client/assets/models/*.glb` + `client/models.manifest.json` |
-| Molecules | `assets/blender/molecules/*.blend` | same (bridge, flyover_bridge) |
-| Organism | `assets/blender/world/village.blend` | `client/assets/world/village.glb` + `client/village.manifest.json` |
-| Template | `assets/blender/world/game_scene.blend` | `client/scene.manifest.json` |
+| Molecules | `assets/blender/molecules/*.blend` | same (bridge, arch_bridge, flyover_bridge) |
+| Organisms | `assets/blender/organisms/village_<i>.blend` | `client/assets/scenes/village_<i>.glb` (Storybook) |
+| Template | `assets/blender/templates/game_scene.blend` | `client/assets/world/village.glb` + `client/village.manifest.json` + `client/scene.manifest.json` |
 
-Tiers are **linked**, so an edit propagates up the hierarchy: an atom mesh is
-File->Linked (shared mesh data) by the molecules, which are linked by the
-organism, which is linked by the game-scene template. Edit any `.blend` and run
-`npm run assets`; the derived `.blend`s already show the change (open them in
-Blender) and the re-exported `.glb`s/manifests feed the stories and the game.
-`npm run assets:relink` re-establishes the links if a `.blend` was rebuilt from
-scratch by an older generator script.
+Tiers are **linked** and, above the atom, **collection-instanced**, so an edit
+propagates up the hierarchy: an atom mesh is File->Linked (shared mesh data) by
+the molecules, each village organism links its molecules/atoms, and the
+game-scene template links every organism and instances it as **one object** (a
+`COLLECTION`-instanced Empty you drag as a unit). Each village is its own
+organism (`village_0..N`); the template (`game_scene.blend`) is the world, and
+`tools/export_world.py` derives `village.glb`/`village.manifest.json` from it by
+flattening those instances through the dependency graph (`tools/atomic.py`),
+since `bpy.data.objects` alone cannot see instanced geometry. Edit a `.blend`
+that the kit does not own (or its script) and run `npm run assets`; the derived `.blend`s already show the change (open
+them in Blender) and the re-exported `.glb`s/manifests feed the stories and the
+game. `npm run assets:relink` re-establishes the atom links if a `.blend` was
+rebuilt from scratch by an older generator script.
+
+**The kit is scripted.** `tools/build_kampong.py` (with the mesh builder in
+`tools/kampong_kit.py`) writes every atom and molecule `.blend` in its `KIT` table:
+houses, school, mosque, shops, fire station, Tambing, walkways, bridges, poles, rails,
+wires. Edit the script, not those `.blend`s: rebuilding overwrites hand edits.
+
+**Village layout** is generated, not hand-placed. `tools/design_villages.ts` lays out each
+village from a table: trunk walkways, houses reached by gangways, 8 m lanes crossed by an
+`arch_bridge`, 17 m channels crossed by a `flyover_bridge`, then railings, power poles with
+wires, and moored boats. It runs through the game's own `villageLayouts` and writes
+`tools/village_layout.json`, which `tools/build_villages.py` turns into the four organisms.
+
+```bash
+B="blender --background --factory-startup --python"
+$B tools/build_kampong.py && npm run assets:models          # the models changed
+node --import tsx tools/design_villages.ts                  # the layout changed (devcontainer)
+$B tools/build_villages.py && npm run assets:world && npm run assets:scenes
+```
+
+`tools/apply_village_layout.py`, `tools/molecules_blend.py` and `tools/relink_tiers.py`
+(`assets:relink`) belong to the earlier hand-modelled kit and are superseded.
+
+**Built in three.js, not Blender:** the boat (`client/boatModel.ts`), people
+(`client/people.ts`) and the horizon with the RIPAS bridge (`client/landmarks.ts`; its
+piers collide via `RIPAS_PIERS` in `shared/islands.ts`). The boat is modular: a spec picks
+one part per slot (hull, deck, bow, seats, canopy, engine, extras) from `PARTS`, plus a
+livery. Add an entry to a slot to add an option. The `Yard` story previews every combination.
+
+`tests/village.test.ts` checks the result: nothing diagonal, every arch spans water and lands
+on flat deck, and a 1.6 m boat corridor runs through every lane and under every arch.
+
+Placement is the transform: each organism's semantic empties (`DOCK_*`,
+`BUILDING_*`, `BRIDGE_*`, `FLYOVER_*`) are placed where their building is, and
+`tools/export_world.py` reads their world transform (including a village's offset
+in the template) for the manifest. Customer walks are derived at load
+(`villageLayouts`): a search over the bridge and Tambing footprints from each
+Tambing's stair to each building's door, so walkers stay on walkways. The
+authored `path` JSON props are legacy (the export still fails if one ends more
+than 15 m from its village's dock).
+`tests/village.test.ts` checks `village.glb` draws a Tambing at every manifest dock.
+
+Rule 1 (Single Root Collection): every atom/molecule/organism holds its assets
+in exactly one root collection named after the asset (`Atom_HouseA`,
+`Molecule_Bridge`, `Organism_Village0`), with `ref` (the `WATER_PLANE` authoring
+aid) beside it as a top-level collection, excluded from every export.
 
 Conventions: a `ref` collection holds the `WATER_PLANE` (excluded from export and
 measurement); an object named with the `_Col` suffix is a collision proxy the
@@ -108,10 +154,10 @@ Regenerate and commit the artifacts (`.glb` and manifests are stored with
 git-lfs; CI has no Blender, so they must be committed):
 
 ```bash
-BLENDER=/path/to/blender npm run assets   # models, then world, then scene
+BLENDER=/path/to/blender npm run assets   # models, world, organism scenes, scene
 ```
 
-`.blend` is the source of truth: edit it in Blender and re-export, never edit a
+The kit and layout scripts are the source of truth (`.blend` for the template): never edit a
 `.glb` or a manifest by hand. `tools/export_models.py` is deterministic, so a
 re-export with no source change produces no diff.
 
@@ -120,9 +166,42 @@ devcontainer ships git-lfs but not Blender: point `BLENDER` at a Blender install
 whose version matches the one the artifacts were baked with, or run the export
 on the host. Normal `npm test` / `npm run build` / CI never need Blender.
 
+### Web Blender (browser, NVIDIA GPU)
+
+Inspect or edit the `.blend` sources from a browser without installing Blender
+on the host. It is a **standalone host service**, not part of the devcontainer,
+because the app container has no Docker socket:
+
+```bash
+cp .devcontainer/.env.example .devcontainer/.env   # set BLENDER_PASSWORD
+docker compose -f .devcontainer/blender-compose.yml up -d
+```
+
+- UI: https://localhost:3043 (self-signed cert; accept the warning, then log in).
+- Routeup feeds off `http://localhost:3050`, so the app's port 3000 is untouched.
+- The repo is mounted at `/config/workspace`, so `assets/blender/` is editable
+  in place. Exports still run in the devcontainer/host (`npm run assets`).
+- `BLENDER_PASSWORD` is required: the web UI has a passwordless root shell.
+
+Public URL (routeup runs on the host):
+
+```bash
+~/.local/bin/routeup serve water-taxi-blender --port 3050 --expose
+# -> https://water-taxi-blender.try.routeup.dev  (HTTP basic auth)
+```
+
+GPU: `lscr.io/linuxserver/blender` needs the **NVIDIA Container Toolkit** on the
+host (`sudo pacman -S nvidia-container-toolkit`, then
+`sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart
+docker`, accepting that restarting Docker drops the running devcontainers).
+Driver 580+ is required (this host has 580.178.04). Verify with
+`docker exec -it devcontainer-web-blender nvidia-smi`. On a CPU-only host,
+first `docker compose -f .devcontainer/blender-compose.yml config` then delete
+the `deploy.resources` block.
+
 Multiplayer is server-authoritative: `shared/world.ts` holds the `World` (every
 player's boat + passenger game) and `server/multiplayer.ts` steps it at 120 Hz
-and emits snapshots at 30 Hz. `client/net.ts` sends input and receives
+and emits snapshots at 60 Hz (`SNAPSHOT_HZ`). `client/net.ts` sends input and receives
 snapshots; the client renders its own and every other boat from those snapshots,
 interpolated, and falls back to local simulation when offline.
 

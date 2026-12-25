@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import boatUrl from './assets/boat.glb?url';
+import { buildBoat } from './boatModel';
+import { coatName, weathered } from './weather';
 import { attachOrbit, buildOceanScene, orbitCamera, type OrbitState } from './ocean';
 import { PREFAB_SCALE, measure, placePrefab, type PrefabPlacement } from './prefabs';
 import { receiverFor } from '../shared/receivers';
@@ -25,7 +26,6 @@ function modelName(path: string): string {
 export const MODEL_NAMES = Object.keys(modelUrls).map(modelName).sort();
 
 const BOAT_X = 12;
-const BOAT_LENGTH = 8;
 
 /** A canvas + host filling the story frame, with touch gestures enabled. */
 function stage(): { host: HTMLDivElement; canvas: HTMLCanvasElement } {
@@ -47,14 +47,11 @@ function loadModel(
   loader.load(modelUrls[`./assets/models/${name}.glb`], (gltf) => {
     const model = gltf.scene;
     model.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        o.renderOrder = 0;
-        const m = o.material as THREE.MeshStandardMaterial;
-        if (m.isMeshStandardMaterial) {
-          m.roughness = Math.max(m.roughness, 0.8);
-          m.metalness = 0;
-        }
-      }
+      if (/_Col/.test(o.name)) o.visible = false; // the boat's colliders, not scenery
+      if (!(o instanceof THREE.Mesh)) return;
+      o.castShadow = o.receiveShadow = true;
+      const m = o.material as THREE.MeshStandardMaterial;
+      if (!m.map) o.material = weathered(coatName(m.name), m.color);
     });
     onLoaded(model);
   });
@@ -70,27 +67,6 @@ function loadPrefabSource(
   onLoaded: (source: THREE.Object3D) => void,
 ): void {
   loadModel(loader, name, (model) => onLoaded(model));
-}
-
-/** The 8 m boat, keel on the waterline, offset to +x for scale. */
-function loadBoat(loader: GLTFLoader, x: number, onLoaded: (boat: THREE.Object3D) => void): void {
-  loader.load(boatUrl, (gltf) => {
-    const boat = gltf.scene;
-    boat.scale.setScalar(BOAT_LENGTH / new THREE.Box3().setFromObject(boat).getSize(new THREE.Vector3()).x);
-    boat.rotation.y = -Math.PI / 2;
-    boat.updateMatrixWorld(true);
-    const hull = new THREE.Box3();
-    boat.traverse((o) => {
-      if (o.name === 'BoatHull') hull.setFromObject(o);
-    });
-    const b = hull.isEmpty() ? new THREE.Box3().setFromObject(boat) : hull;
-    const c = b.getCenter(new THREE.Vector3());
-    boat.position.set(x - c.x, -0.55 - b.min.y, -c.z);
-    boat.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.renderOrder = 0;
-    });
-    onLoaded(boat);
-  });
 }
 
 /** Distance that fits a sphere of `radius` centred on the pivot into view. */
@@ -126,7 +102,7 @@ function runFrame(
     onFrame?.();
     orbitCamera(build.camera, pivot, orbit.state.yaw, orbit.state.pitch, orbit.state.distance);
     build.update(t, pivot.x, pivot.z);
-    build.renderer.render(build.scene, build.camera);
+    build.render();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -152,7 +128,7 @@ export interface ModelStoryOptions {
    */
   targetSize?: number;
   /**
-   * Place one bridge at this model's receiver (client/receivers.ts), so the
+   * Place one bridge at this model's receiver (shared/receivers.ts), so the
    * story shows whether the bridge meets the building where it should.
    */
   bridge?: boolean;
@@ -202,7 +178,7 @@ export function modelStory(name: string, opts: ModelStoryOptions = {}): HTMLElem
     // join is shown at true relative size.
     const r = receiverFor(name);
     loadPrefabSource(loader, 'bridge', (bridge) => {
-      // The receiver is the connector's centre in model space; placePrefab
+      // The receiver is in model space; placePrefab
       // recentres a model on its bounds, so shift the receiver by the building's
       // bounds centre, then to world metres.
       const m = measure(name);
@@ -210,16 +186,22 @@ export function modelStory(name: string, opts: ModelStoryOptions = {}): HTMLElem
       const cz = (m.min[2] + m.max[2]) / 2;
       const x = ((r?.x ?? 0) - cx) * PREFAB_SCALE;
       const z = ((r?.z ?? 0) - cz) * PREFAB_SCALE;
-      const { object } = placePrefab(bridge, 'bridge', x, z, 0);
+      // The receiver is the verandah's edge; a walkway piece meets it end-on.
+      const { object } = placePrefab(bridge, 'bridge', x, z + 2.55, 0);
       build.scene.add(object);
       placed.push(object);
       done();
     });
   }
-  if (opts.boat) loadBoat(loader, BOAT_X, (boat) => build.scene.add(boat));
+  if (opts.boat) {
+    const { root } = buildBoat();
+    root.position.x = BOAT_X;
+    build.scene.add(root);
+  }
 
   runFrame(build, pivot, orbit, () => {
     if (box && !framed) {
+      build.invalidateShadows();
       // Include the boat's extent when fitting, so both stay framed.
       const bounds = box.clone();
       if (opts.boat) bounds.expandByPoint(new THREE.Vector3(BOAT_X + 4, 2, 4));
@@ -268,6 +250,7 @@ export function modelLineup(names: string[], spacing = 20): HTMLElement {
   runFrame(build, pivot, orbit, () => {
     // Fit once every model has reported its bounds (they arrive in any order).
     if (loaded === names.length && !framed) {
+      build.invalidateShadows();
       orbit.state.distance = fitDistance(build.camera, sphereRadius(bounds, pivot));
       framed = true;
     }

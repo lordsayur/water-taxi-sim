@@ -13,7 +13,7 @@ import json
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCENE = os.path.join(ROOT, "assets", "blender", "world", "game_scene.blend")
+SCENE = os.path.join(ROOT, "assets", "blender", "templates", "game_scene.blend")
 DEST = os.path.join(ROOT, "client", "scene.manifest.json")
 
 VERSION = 1

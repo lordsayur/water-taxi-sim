@@ -3,6 +3,7 @@ import { createGame, stepGame, transferProgress, type DockLayout, type GameEvent
 import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, stepBoat, type Body, type BoatInput } from './boat';
 import { DECK_Y, type Collider, type Wall } from './prefabs';
 import type { Village } from './village';
+import { containBoat } from './islands';
 import { villageCollision, villageDocks, villageLayouts, villageRegions } from './villageManifest';
 import { createWake, emitWake, waterAt, type Wake } from './waves';
 
@@ -23,6 +24,11 @@ export interface SpawnPose {
 /** Two boats cannot touch beyond this centre distance (hull length + margin),
  * the broad-phase cutoff for boat-vs-boat collision. */
 export const BOAT_CONTACT = 10;
+
+/** Radians between successive spots on a sunflower spiral: an even spread. */
+const GOLDEN_ANGLE = 2.399963;
+/** Spiral spots a placement tries before settling for the last one. */
+const PLACE_TRIES = 32;
 
 /** A boat snapshot: enough to draw another player's boat. */
 export interface BoatState {
@@ -84,7 +90,7 @@ export interface WorldOptions {
 /**
  * Build the world's static geometry from the baked manifest: the villages and
  * their collider lists, all pure because shared/prefabs.ts is renderer-free.
- * The generated world is retired; assets/blender/world/village.blend is now the
+ * The generated world is retired; assets/blender/organisms/village_<i>.blend is now the
  * source, exported to client/village.manifest.json.
  */
 export function buildWorldGeometry(): WorldGeometry {
@@ -113,7 +119,7 @@ export class World {
     const id = this.nextId++;
     // Spawn players on a spread-out ring so they do not start on top of each
     // other; the first sits at the origin, the rest fan out around the docks.
-    const angle = (id - 1) * 2.399963; // golden angle, even spread
+    const angle = (id - 1) * GOLDEN_ANGLE;
     const r = id === 1 ? 0 : this.spawnRadius + (id % 3) * 4;
     const pos: [number, number, number] = [Math.cos(angle) * r, 0, Math.sin(angle) * r];
     const player: Player = {
@@ -140,16 +146,36 @@ export class World {
    * Place a player's boat at a pose, zeroing its velocity and spin. Used on join
    * to restore a saved position, and by a client's reset. Returns true if the
    * pose was sane and applied.
+   *
+   * The pose comes from a client, so it is not trusted to be clear: a boat
+   * dropped onto another would shove (and can flip) it. A crowded spot steps out
+   * along a sunflower spiral until no other boat is within BOAT_CONTACT, and the
+   * result is held inside the world. Other boats never move.
    */
   setPose(id: number, pose: SpawnPose): boolean {
     const p = this.players.get(id);
     if (!p) return false;
     if (![pose.x, pose.z, pose.yaw].every((n) => Number.isFinite(n))) return false;
-    p.boat.pos = [pose.x, p.boat.pos[1], pose.z];
+    let [x, z] = [pose.x, pose.z];
+    for (let k = 1; k <= PLACE_TRIES && this.crowded(id, x, z); k++) {
+      const r = BOAT_CONTACT * Math.sqrt(k);
+      x = pose.x + Math.cos(k * GOLDEN_ANGLE) * r;
+      z = pose.z + Math.sin(k * GOLDEN_ANGLE) * r;
+    }
+    p.boat.pos = [x, p.boat.pos[1], z];
     p.boat.vel = [0, 0, 0];
     p.boat.omega = [0, 0, 0];
     p.boat.q = [0, Math.sin(pose.yaw / 2), 0, Math.cos(pose.yaw / 2)];
+    containBoat(p.boat);
     return true;
+  }
+
+  /** Whether another player's boat is within BOAT_CONTACT of (x, z). */
+  private crowded(id: number, x: number, z: number): boolean {
+    for (const q of this.players.values()) {
+      if (q.id !== id && Math.hypot(q.boat.pos[0] - x, q.boat.pos[2] - z) < BOAT_CONTACT) return true;
+    }
+    return false;
   }
 
   removePlayer(id: number): void {
@@ -165,6 +191,7 @@ export class World {
       stepBoat(p.boat, dt, this.t, input, water);
       collidePillars(p.boat, this.geometry.pillars);
       collideWalls(p.boat, this.geometry.walls);
+      containBoat(p.boat);
       emitWake(p.wake, p.boat.pos[0], p.boat.pos[2], horizontalSpeed(p.boat), this.t);
       p.events = stepGame(p.game, dockedAt(p.boat, this.geometry.docks), this.geometry.docks, this.layouts, this.t, dt);
       events.set(p.id, p.events);

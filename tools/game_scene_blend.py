@@ -2,24 +2,31 @@
 
 Run:  blender --background --factory-startup --python tools/game_scene_blend.py
 
-The scene owns the static environment that used to be hard-coded in
-client/ocean.ts: the sun direction/colour/intensity, the hemisphere light, the
-camera lens, and the water-plane size. Authoritative values are stored as custom
-props (exported to glTF extras by tools/export_scene.py); the object positions
-and datablocks are only there so an author can see and edit the setting in
-Blender. The procedural water/sky GLSL stays in client/ocean.ts.
+The scene is the template that assembles the world: it owns the static
+environment (sun direction/colour/intensity, hemisphere light, camera lens,
+water-plane size) and File->Links every village organism under one `world`
+collection. The env values are stored as custom props (exported by
+tools/export_scene.py); the object positions and datablocks are only there so an
+author can see and edit the setting in Blender. The procedural water/sky GLSL
+stays in client/ocean.ts.
 
 Ordering is fixed and object names are unique, so a re-run produces no diff.
 """
 
 import bpy
+import glob
 import mathutils
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WORLD = os.path.join(ROOT, "assets", "blender", "world")
-OUT = os.path.join(WORLD, "game_scene.blend")
-VILLAGE = os.path.join(WORLD, "village.blend")
+ORGANISMS = os.path.join(ROOT, "assets", "blender", "organisms")
+TEMPLATES = os.path.join(ROOT, "assets", "blender", "templates")
+OUT = os.path.join(TEMPLATES, "game_scene.blend")
+
+
+def village_files():
+    """Every per-village organism, in village-index order."""
+    return sorted(glob.glob(os.path.join(ORGANISMS, "village_*.blend")))
 
 # Environment values, in three.js space (+Y up). Kept in one place so the blend
 # and the manifest agree.
@@ -96,20 +103,34 @@ def main():
     cam["far"] = CAMERA["far"]
     env.objects.link(cam)
 
-    # The template owns the world: File->Link the organism's collections so the
-    # scene composes the village (and, through its linked atoms, every tier
-    # below). Read-only links: the organism's semantics/visual/ref collections
-    # are shown here but edited in village.blend. Excluded from scene.manifest
-    # export (tools/export_scene.py reads only WATER_PLANE/SUN/etc.) and from the
-    # water-plane lookup below, which runs before this link.
-    with bpy.data.libraries.load(VILLAGE, link=True) as (df, dt):
-        # The organism's own `ref` (WATER_PLANE) is skipped: this scene already
-        # has one, and linking a second would collide on the object name.
-        dt.collections = [c for c in df.collections if c != "ref"]
-    for c in dt.collections:
-        if c is not None:
-            bpy.context.scene.collection.children.link(c)
+    # The template owns the world: File->Link every village organism and instance
+    # it as ONE object (Rule 4), so this scene composes all villages -- and,
+    # through their linked atoms, every tier below -- while each organism stays a
+    # single movable proxy, edited in its own village_<i>.blend. Read-only links.
+    # Each organism's own `ref` (WATER_PLANE) is skipped: this scene already has
+    # one, and linking a second would collide on the object name. Excluded from
+    # scene.manifest export (tools/export_scene.py reads only WATER_PLANE/SUN/etc).
+    # tools/export_world.py flattens these instances through the depsgraph.
+    world = bpy.data.collections.new("world")
+    scene.collection.children.link(world)
+    for path in village_files():
+        with bpy.data.libraries.load(path, link=True) as (df, dt):
+            dt.collections = [c for c in df.collections if c != "ref"]
+        # Rule 1 guarantees exactly one asset root (Organism_Village<i>); its
+        # nested semantics/visual come along as children, so instance only that
+        # root or the meshes would be placed twice.
+        coll = next((c for c in dt.collections if c.name.startswith("Organism_")), None)
+        if coll is None:
+            continue
+        inst = bpy.data.objects.new(coll.name, None)
+        inst.empty_display_type = "PLAIN_AXES"
+        inst.instance_type = "COLLECTION"
+        inst.instance_collection = coll
+        world.objects.link(inst)
 
+    # Keep the linked organism paths relative, or opening the repo elsewhere (the
+    # devcontainer mounts it at a different path) cannot resolve the villages.
+    bpy.ops.file.make_paths_relative()
     bpy.ops.wm.save_as_mainfile(filepath=OUT)
     print(f"wrote {OUT}", flush=True)
 

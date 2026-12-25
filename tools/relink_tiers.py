@@ -21,7 +21,7 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ATOMS = os.path.join(ROOT, "assets", "blender", "atoms")
 MOLS = os.path.join(ROOT, "assets", "blender", "molecules")
-WORLD = os.path.join(ROOT, "assets", "blender", "world")
+ORGANISMS = os.path.join(ROOT, "assets", "blender", "organisms")
 
 # base object name -> (atom .blend, atom object name). The base strips the
 # instance suffix (`pier_ramp_07`, `House A.001` -> `House A`) before lookup.
@@ -49,8 +49,13 @@ ATOM_OF = {
 TARGETS = [
     os.path.join(MOLS, "bridge.blend"),
     os.path.join(MOLS, "flyover_bridge.blend"),
-    os.path.join(WORLD, "village.blend"),
+    os.path.join(MOLS, "arch_bridge.blend"),
 ]
+
+
+def village_targets():
+    """Every per-village organism, so each shares its atom mesh data."""
+    return sorted(__import__("glob").glob(os.path.join(ORGANISMS, "village_*.blend")))
 
 
 def base_name(name):
@@ -91,13 +96,15 @@ def relink(path):
         if o.data is not m:
             o.data = m
             changed += 1
-    # Blender writes each added library with a path relative to this file.
+    # Keep the link relative to the file, or opening the repo elsewhere (the
+    # devcontainer mounts it at a different path) cannot resolve the atom.
+    bpy.ops.file.make_paths_relative()
     bpy.ops.wm.save_as_mainfile(filepath=path)
     print(f"{os.path.relpath(path, ROOT)}: {linked} linked, {changed} repointed", flush=True)
 
 
 def main():
-    for path in TARGETS:
+    for path in TARGETS + village_targets():
         relink(path)
 
 

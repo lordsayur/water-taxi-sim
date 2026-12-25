@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { DECK_Y, MANIFEST, PREFAB_SCALE, measure, pillarColliders, placePrefab, scaleFor, stairFor, stairWall } from '../client/prefabs';
 import { BERTH_Z, STAIR_FOOT } from '../shared/docks';
+import { ARCH_RISE, RAISED } from '../shared/villageManifest';
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -14,7 +15,7 @@ function stub(): THREE.Object3D {
 }
 
 test('every exported model has a manifest entry', () => {
-  for (const name of ['house_a', 'tambing', 'pier_ramp', 'awang_bro']) {
+  for (const name of ['house_a', 'tambing', 'bridge', 'gangway', 'masjid', 'awang_bro']) {
     assert.ok(MANIFEST[name], `${name} missing from models.manifest.json`);
   }
 });
@@ -51,12 +52,18 @@ test('a character stands on its foot, ignoring the spurious deck band', () => {
   near(object.position.y, DECK_Y - m.foot * scaleFor('awang_mamat'));
 });
 
-test('the floor heuristic picks the walkable deck, not a bigger roof', () => {
-  // An overhanging roof is the largest flat band on these; picking it would
-  // raise the floor and sink the model. The deck must sit on the stilts.
-  near(MANIFEST.house_c.deck, 9.25);
-  near(MANIFEST.house_d.deck, 9.25);
-  near(MANIFEST.tower.deck, 10.0);
+test('every kampong model shares one deck height, so gangways and verandahs meet flush', () => {
+  const kit = Object.keys(MANIFEST).filter((n) => !n.startsWith('awang'));
+  assert.ok(kit.length >= 20, `${kit.length} models`);
+  for (const n of kit) near(MANIFEST[n].deck!, 10.05);
+});
+
+test('every building says where its walkway lands: on its front edge', () => {
+  for (const n of ['house_a', 'house_b', 'house_c', 'house_d', 'house_e', 'house_f', 'house_g', 'house_h', 'school', 'masjid', 'restaurant', 'kedai', 'bomba', 'tower', 'billboard', 'pondok']) {
+    const m = measure(n);
+    assert.ok(m.receiver, `${n} has no RECEIVER anchor`);
+    assert.ok(m.receiver[1] > 0 && m.max[2] - m.receiver[1] < 1.2, `${n}: receiver at z ${m.receiver[1]}, front at ${m.max[2]}`);
+  }
 });
 
 test('the baked bridge molecule levels its walkway deck to DECK_Y', () => {
@@ -163,6 +170,11 @@ test('the flyover underpass is clear: every collider is a leg off the middle', (
   assert.ok(m.pillars.some((p) => p.z < 0) && m.pillars.some((p) => p.z > 0));
 });
 
+test('a boat clears the raised spans standing up', () => {
+  // Deck underside over the lane, above the waterline: the boatman and a canopy are under 2 m.
+  for (const rise of [ARCH_RISE, RAISED.flyover_bridge[1][1]]) assert.ok(DECK_Y + rise - 0.8 > 2.6);
+});
+
 test('the bridge molecule is one span on two stilts, colliders from its _Col', () => {
   const m = measure('bridge');
   // Two pier legs, each contributing the kit's two stilts.
@@ -171,4 +183,13 @@ test('the bridge molecule is one span on two stilts, colliders from its _Col', (
   assert.equal(colliders.length, m.pillars.length);
   // The ramp is walkable and stands above the water.
   assert.ok(m.deck != null && m.foot < m.deck);
+});
+
+test('the arch bridge is a humpback: level with the bridge at both ends, only bank pillars, clear underneath', () => {
+  const a = measure('arch_bridge');
+  assert.equal(a.deck, measure('bridge').deck, 'its ends meet the flat bridge flush');
+  assert.ok(a.top > a.deck! + 2, 'the deck rises in the middle');
+  assert.equal(a.pillars.length, 4, 'two stilts at each bank');
+  assert.ok(a.pillars.every((p) => Math.abs(p.z) > 4), 'nothing stands in the lane');
+  assert.ok(a.pillars.some((p) => p.z < 0) && a.pillars.some((p) => p.z > 0));
 });
