@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WAVES, WAKE, createWake, type Wake } from '../shared/waves';
+import { WAVES, WAKE, createWake, packWakes, type PackedWakes, type Wake } from '../shared/waves';
 import { HAZE, HAZE_DENSITY } from './weather';
 import sceneJson from './scene.manifest.json';
 
@@ -20,13 +20,17 @@ const SCENE = sceneJson as unknown as SceneEnv;
 // model next to the water imports from here, so relative height is never a
 // duplicated guess.
 
+/** `auto` finds what the device can hold; `high` and `low` stay put. */
+export type Graphics = 'auto' | 'high' | 'low';
+
 export interface SceneBuild {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   waterUniforms: Record<string, THREE.IUniform>;
-  /** Advance the wave/wake uniforms to `t` seconds and recentre the water on (x, z). */
-  update: (t: number, focusX: number, focusZ: number) => void;
+  /** Advance the wave/wake uniforms to `t` seconds and recentre the water on (x, z).
+   * `wakes` are the trails to draw; this scene's own `wake` when left out. */
+  update: (t: number, focusX: number, focusZ: number, wakes?: Wake[]) => void;
   wake: Wake;
   resize: (width: number, height: number) => void;
   /** Draw a frame: the water's mirror image of the scene first, then the scene. */
@@ -34,6 +38,10 @@ export interface SceneBuild {
   /** Redraw the sun's shadow map (it is static between calls; `update` also calls this
    * whenever the focus has moved a few metres). Call after adding scenery. */
   invalidateShadows: () => void;
+  /** Compile every shader the scene needs without blocking the page. Await it before the
+   * first `render`, or that frame freezes while the driver compiles them all. */
+  compile: () => Promise<void>;
+  setGraphics: (g: Graphics) => void;
 }
 
 /** Objects on this layer are left out of the water's mirror image (the water itself,
@@ -42,9 +50,24 @@ export const NO_REFLECT = 1;
 
 export const SUN = new THREE.Vector3(...SCENE.sun.dir).normalize();
 
-// The grid step the water plane snaps to as it follows the camera. Exported so
-// callers can place the plane identically.
-export const CELL = SCENE.water.cell;
+// The water grid along one axis, from the boat outwards: bands of [reach, cell] metres, the
+// cells doubling where the swell is too far off to need them. The plane follows the boat in
+// steps of the coarsest cell, so every vertex keeps to fixed spots and the waves never swim.
+const CELL = SCENE.water.cell;
+const BANDS = [[24, CELL], [60, CELL * 2], [120, CELL * 4]];
+const SNAP = CELL * 4;
+const HORIZON = 1500;
+const GRID = (() => {
+  const half: number[] = [0];
+  for (const [reach, cell] of BANDS) {
+    const from = half[half.length - 1];
+    const n = Math.round((reach - from) / cell);
+    for (let i = 1; i <= n; i++) half.push(from + i * cell);
+  }
+  const [edge, OUT] = [half[half.length - 1], 9];
+  for (let i = 1; i <= OUT; i++) half.push(edge + (HORIZON - edge) * (i / OUT) ** 3);
+  return [...half.slice(1).reverse().map((v) => -v), ...half];
+})();
 
 const waveUniform = WAVES.map(([dx, dz, q, L]) => {
   const len = Math.hypot(dx, dz) || 1;
@@ -94,9 +117,12 @@ Gerstner gerstner(vec2 p, float t) {
 
 const wakeGLSL = /* glsl */ `
 vec3 wakeAt(vec2 p, float t, out float foam) {
+  foam = 0.0;
+  // Most of the water is nowhere near a trail.
+  if (any(lessThan(p, uWakeBox.xy)) || any(greaterThan(p, uWakeBox.zw))) return vec3(0.0);
   float K = 6.28318530718 / ${WAKE.wavelength.toFixed(4)};
-  float h = 0.0; vec2 grad = vec2(0.0); foam = 0.0;
-  for (int i = 0; i < ${WAKE.count}; i++) {
+  float h = 0.0; vec2 grad = vec2(0.0);
+  for (int i = 0; i < uWakeCount; i++) {
     vec4 src = uWake[i];
     float speed = src.w;
     if (speed < 0.001) continue;
@@ -133,6 +159,8 @@ const waterVert = /* glsl */ `
 uniform float uTime;
 uniform vec4 uWave[4];
 uniform vec4 uWake[${WAKE.count}];
+uniform int uWakeCount;
+uniform vec4 uWakeBox;
 uniform vec3 uCamera;
 uniform mat4 uMirror;
 varying vec4 vMirror;
@@ -280,10 +308,12 @@ void main() {
  */
 export function buildOceanScene(
   canvas: HTMLCanvasElement,
-  opts: { wake?: Wake; size?: number } = {},
+  opts: { wake?: Wake } = {},
 ): SceneBuild {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  // Phones start lighter: their screens are dense and their GPUs small.
+  const phone = matchMedia('(pointer: coarse)').matches;
+  renderer.debug.checkShaderErrors = import.meta.env.DEV; // the check makes the page wait for each compile
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -305,25 +335,17 @@ export function buildOceanScene(
     uSun: { value: SUN },
     uWave: { value: waveUniforms },
     uWake: { value: wakeUniform },
+    uWakeCount: { value: 0 },
+    uWakeBox: { value: new THREE.Vector4() },
     uMirror: { value: new THREE.Matrix4() },
     uReflection: { value: null },
     uReflect: { value: 0 },
   };
 
-  const size = opts.size ?? SCENE.water.size;
-  const seg = Math.min(400, Math.round(size / CELL));
-  const plane = new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2);
-  // Keep the fine grid around the boat and stretch the outer fifth out to the horizon.
-  const HORIZON = 1500;
+  const seg = GRID.length - 1;
+  const plane = new THREE.PlaneGeometry(1, 1, seg, seg).rotateX(-Math.PI / 2);
   const at = plane.attributes.position;
-  const reach = (v: number) => {
-    const a = Math.abs(v);
-    const [h, inner] = [size / 2, size * 0.4];
-    if (a <= inner) return v;
-    const k = (a - inner) / (h - inner);
-    return Math.sign(v) * (a + (HORIZON - h) * k ** 4);
-  };
-  for (let i = 0; i < at.count; i++) at.setXYZ(i, reach(at.getX(i)), 0, reach(at.getZ(i)));
+  for (let i = 0; i < at.count; i++) at.setXYZ(i, GRID[i % GRID.length], 0, GRID[Math.floor(i / GRID.length)]);
   const water = new THREE.Mesh(
     plane,
     new THREE.ShaderMaterial({ uniforms: waterUniforms, vertexShader: waterVert, fragmentShader: waterFrag }),
@@ -357,7 +379,7 @@ export function buildOceanScene(
   const sunLight = new THREE.DirectionalLight(new THREE.Color(...SCENE.sun.color), SCENE.sun.intensity);
   sunLight.position.copy(SUN).multiplyScalar(160);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.setScalar(phone ? 1024 : 2048);
   const reachShadow = 85; // metres each side of the boat that get shadows
   Object.assign(sunLight.shadow.camera, { left: -reachShadow, right: reachShadow, top: reachShadow, bottom: -reachShadow, near: 10, far: 330 });
   sunLight.shadow.bias = -0.0006;
@@ -376,8 +398,18 @@ export function buildOceanScene(
   const surface = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.05)];
   const [eye, look, up] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const TO_UV = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-  let quality = 2; // 2: everything; 1: no reflections; 0: also fewer pixels
+  // 2: everything; 1: no reflections (and on a phone fewer pixels); 0: fewer pixels still
+  let quality = phone ? 1 : 2;
+  let graphics: Graphics = 'auto';
+  let tried = !phone; // whether a phone has had its go at full quality
+  const use = (q: number) => {
+    quality = q;
+    slow.n = slow.sum = 0;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, (phone ? [1, 1.5, 2] : [1.25, 2, 2])[q]));
+  };
   const [slow, clock] = [{ n: 0, sum: 0 }, { last: 0 }];
+
+  use(quality);
 
   function drawMirror() {
     camera.updateMatrixWorld();
@@ -401,19 +433,24 @@ export function buildOceanScene(
   }
 
   function render() {
-    // Step down when the device cannot keep up: judged over 90 frames, never back up, so
-    // it cannot flicker between settings.
+    // Auto: step down when the device cannot keep up, judged over 90 frames. A phone that
+    // runs the light picture smoothly gets one go at the full one, and keeps it only if
+    // that is smooth too; it never goes back up after that, so it cannot flicker.
     const now = performance.now();
     const dt = now - clock.last;
     clock.last = now;
-    if (dt < 250) {
+    if (graphics === 'auto' && dt < 250) {
       slow.sum += dt;
       if (++slow.n === 90) {
-        if (slow.sum / 90 > 27 && quality > 0) {
-          quality--;
-          if (quality === 0) renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
-        }
+        const mean = slow.sum / 90;
         slow.n = slow.sum = 0;
+        if (quality > 0 && mean > (phone && quality === 2 ? 20 : 27)) {
+          tried = true;
+          use(quality - 1);
+        } else if (!tried && mean < 19) {
+          tried = true;
+          void goFull();
+        }
       }
     }
     waterUniforms.uReflect.value = quality === 2 ? 1 : 0;
@@ -421,15 +458,45 @@ export function buildOceanScene(
     renderer.render(scene, camera);
   }
 
-  function update(t: number, focusX: number, focusZ: number) {
-    for (let i = 0; i < WAKE.count; i++) {
-      const j = i * 4;
-      wakeUniform[i].set(wake.sources[j], wake.sources[j + 1], wake.sources[j + 2], wake.sources[j + 3]);
-    }
+  async function compile() {
+    await renderer.compileAsync(scene, camera);
+    if (quality === 2) await compileMirror();
+  }
+
+  async function compileMirror() {
+    // The mirror image clips at the water and skips tone mapping, so it has its own shaders.
+    renderer.clippingPlanes = surface;
+    renderer.setRenderTarget(mirrorRT);
+    const mirror = renderer.compileAsync(scene, mirrorCam);
+    renderer.setRenderTarget(null);
+    renderer.clippingPlanes = [];
+    await mirror;
+  }
+
+  async function goFull() {
+    const asked = graphics;
+    await compileMirror(); // while the lighter picture carries on
+    if (graphics === asked) use(2);
+  }
+
+  function setGraphics(g: Graphics) {
+    graphics = g;
+    tried = !phone;
+    if (g === 'low') use(0);
+    else if (g === 'high' || !phone) void goFull();
+    else use(1);
+  }
+
+  const packed: PackedWakes = { sources: new Float32Array(WAKE.count * 4), count: 0, box: [0, 0, 0, 0] };
+  function update(t: number, focusX: number, focusZ: number, wakes: Wake[] = [wake]) {
+    packWakes(packed, wakes, t, focusX, focusZ);
+    for (let i = 0; i < packed.count; i++) wakeUniform[i].fromArray(packed.sources, i * 4);
+    waterUniforms.uWakeCount.value = packed.count;
+    if (packed.count) waterUniforms.uWakeBox.value.set(...packed.box);
     waterUniforms.uTime.value = t;
     waterUniforms.uCamera.value.copy(camera.position);
-    water.position.x = Math.round(focusX / CELL) * CELL;
-    water.position.z = Math.round(focusZ / CELL) * CELL;
+    water.position.x = Math.round(focusX / SNAP) * SNAP;
+    water.position.z = Math.round(focusZ / SNAP) * SNAP;
     skyDome.position.copy(camera.position);
     if (Math.hypot(focusX - shadowAt.x, focusZ - shadowAt.y) > 8) {
       shadowAt.set(focusX, focusZ);
@@ -447,7 +514,7 @@ export function buildOceanScene(
     camera.updateProjectionMatrix();
   }
 
-  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows };
+  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics };
 }
 
 /**

@@ -19,13 +19,13 @@ const GREENS = ['#2f5227', '#3b6430', '#476f33', '#2a4a2a', '#55793a'];
 // --- trees -------------------------------------------------------------------
 
 /** A mangrove: a lumpy crown on arching prop roots. Unit-ish, about 5 m tall. */
-function mangroveGeometry(): THREE.BufferGeometry {
+function mangroveGeometry(far = false): THREE.BufferGeometry {
   const s = new Solid();
   const r = rand(4);
   for (let k = 0; k < 7; k++) {
     const a = k * 2.4;
     const d = k ? 1.25 : 0;
-    const g = new THREE.IcosahedronGeometry(1.1 + r() * 0.6, 1);
+    const g = new THREE.IcosahedronGeometry(1.1 + r() * 0.6, far ? 0 : 1);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const n = 0.86 + 0.28 * Math.abs(Math.sin(p.getX(i) * 7.1 + p.getY(i) * 5.3 + p.getZ(i) * 6.7 + k));
@@ -33,7 +33,7 @@ function mangroveGeometry(): THREE.BufferGeometry {
     }
     s.add(g, GREENS[k % GREENS.length], new THREE.Matrix4().makeTranslation(Math.cos(a) * d, 3.2 + r() * 1.3, Math.sin(a) * d));
   }
-  for (let k = 0; k < 7; k++) {
+  for (let k = 0; k < 7 && !far; k++) {
     const a = k * 0.9;
     s.rod([Math.cos(a) * 1.3, -0.6, Math.sin(a) * 1.3], [Math.cos(a) * 0.25, 1.7, Math.sin(a) * 0.25], 0.05, 0.08, '#4d3f30', 5);
   }
@@ -42,10 +42,11 @@ function mangroveGeometry(): THREE.BufferGeometry {
 }
 
 /** A clump of rainforest canopy for the far hills: crowns only, few triangles. */
-function canopyGeometry(): THREE.BufferGeometry {
+function canopyGeometry(far = false): THREE.BufferGeometry {
   const s = new Solid();
   for (let k = 0; k < 4; k++) {
-    const g = new THREE.IcosahedronGeometry(1.5 + (k % 3) * 0.35, 1);
+    const r = 1.5 + (k % 3) * 0.35;
+    const g = far ? new THREE.DodecahedronGeometry(r * 1.06) : new THREE.IcosahedronGeometry(r, 1);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const n = 0.8 + 0.34 * Math.abs(Math.sin(p.getX(i) * 6.1 + p.getY(i) * 4.3 + p.getZ(i) * 5.7 + k));
@@ -57,10 +58,10 @@ function canopyGeometry(): THREE.BufferGeometry {
 }
 
 /** A coconut (or nibong) palm, 9 m tall. */
-function palmGeometry(): THREE.BufferGeometry {
+function palmGeometry(far = false): THREE.BufferGeometry {
   const s = new Solid();
   const at = (k: number): V => [0.9 * (k / 5) ** 2, 1.7 * k, 0];
-  for (let k = 0; k < 5; k++) s.rod(at(k), at(k + 1), 0.17 - k * 0.015, 0.155 - k * 0.015, '#7a6852', 6);
+  for (let k = 0; k < 5; k++) s.rod(at(k), at(k + 1), 0.17 - k * 0.015, 0.155 - k * 0.015, '#7a6852', far ? 3 : 6);
   const [tx, ty] = at(5);
   for (let k = 0; k < 11; k++) {
     const a = k * 2.4;
@@ -76,7 +77,7 @@ function palmGeometry(): THREE.BufferGeometry {
       }
     }
   }
-  for (let k = 0; k < 4; k++) s.ball([tx + Math.cos(k * 1.7) * 0.22, ty - 0.18, Math.sin(k * 1.7) * 0.22], 0.14, '#8a7a36', [1, 1, 1], 6);
+  if (!far) for (let k = 0; k < 4; k++) s.ball([tx + Math.cos(k * 1.7) * 0.22, ty - 0.18, Math.sin(k * 1.7) * 0.22], 0.14, '#8a7a36', [1, 1, 1], 6);
   return s.geometry();
 }
 
@@ -84,8 +85,12 @@ interface Trees { mangrove: Tree[]; palm: Tree[]; canopy: Tree[] }
 interface Tree { x: number; y: number; z: number; s: number; r: number }
 const LEAFY = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
 
-/** Instanced trees, in angular batches so the ones behind the camera are culled. */
-function plant(scene: THREE.Scene, geo: THREE.BufferGeometry, trees: Tree[], cast: boolean): void {
+/** From this far off a batch of trees is drawn with coarser crowns. */
+const FAR_TREES = 160;
+
+/** Instanced trees, in square batches so the ones behind the camera are culled. */
+function plant(scene: THREE.Scene, make: (far?: boolean) => THREE.BufferGeometry, trees: Tree[], cast: boolean): void {
+  const [geo, farGeo] = [make(), make(true)];
   const batches = new Map<string, Tree[]>();
   for (const t of trees) {
     const k = `${Math.floor(t.x / 170)}|${Math.floor(t.z / 170)}`;
@@ -100,10 +105,21 @@ function plant(scene: THREE.Scene, geo: THREE.BufferGeometry, trees: Tree[], cas
       const v = 0.8 + 0.45 * ((t.r * 13) % 1);
       im.setColorAt(i, tint.setRGB(v, v, v * 0.92));
     });
-    im.castShadow = cast;
-    im.receiveShadow = cast;
+    const far = new THREE.InstancedMesh(farGeo, LEAFY, list.length);
+    far.instanceMatrix = im.instanceMatrix;
+    far.instanceColor = im.instanceColor;
+    // The LOD measures from its own position, so it stands at the batch's middle and its
+    // meshes shift back.
     im.computeBoundingSphere();
-    scene.add(im);
+    const lod = new THREE.LOD();
+    lod.position.copy(im.boundingSphere!.center);
+    for (const [mesh, from] of [[im, 0], [far, FAR_TREES + im.boundingSphere!.radius]] as const) {
+      mesh.castShadow = mesh.receiveShadow = cast;
+      mesh.computeBoundingSphere();
+      mesh.position.copy(lod.position).negate();
+      lod.addLevel(mesh, from, 0.05);
+    }
+    scene.add(lod);
   }
 }
 
@@ -321,9 +337,9 @@ export function addLandmarks(scene: THREE.Scene): void {
   const trees: Trees = { mangrove: [], palm: [], canopy: [] };
   land(scene, trees);
   islets(scene, trees);
-  plant(scene, mangroveGeometry(), trees.mangrove, true);
-  plant(scene, canopyGeometry(), trees.canopy, false);
-  plant(scene, palmGeometry(), trees.palm, true);
+  plant(scene, mangroveGeometry, trees.mangrove, true);
+  plant(scene, canopyGeometry, trees.canopy, false);
+  plant(scene, palmGeometry, trees.palm, true);
   mosque(scene);
   scene.add(buildRipas());
 }

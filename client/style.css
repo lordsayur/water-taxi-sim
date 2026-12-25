@@ -4,18 +4,20 @@ body {
   height: 100%;
   overflow: hidden;
   background: #0b1b2b;
+  touch-action: manipulation; /* no double-tap zoom */
 }
 
 #app {
   display: block;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
 }
 
 #hud {
   position: fixed;
   top: 1rem;
-  left: 1rem;
+  left: calc(1rem + env(safe-area-inset-left));
   z-index: 10;
   color: #eef4f8;
   font: 14px/1.5 system-ui, sans-serif;
@@ -153,7 +155,10 @@ body.touch #steer .knob {
   inset: 0;
   z-index: 20;
   display: none;
-  place-content: center;
+  box-sizing: border-box;
+  padding: 0.8rem;
+  overflow-y: auto;
+  place-content: safe center;
   justify-items: center;
   gap: 0.6rem;
   background: rgba(5, 15, 25, 0.55);
@@ -210,7 +215,7 @@ body.touch #steer .knob {
 #settings-btn {
   position: fixed;
   top: 1rem;
-  right: 1rem;
+  right: calc(1rem + env(safe-area-inset-right));
   z-index: 15;
   display: grid;
   place-items: center;
@@ -231,7 +236,10 @@ body.touch #steer .knob {
 #settings-menu {
   position: fixed;
   top: 3.8rem;
-  right: 1rem;
+  right: calc(1rem + env(safe-area-inset-right));
+  box-sizing: border-box;
+  max-height: calc(100dvh - 4.6rem);
+  overflow-y: auto;
   z-index: 15;
   display: none;
   flex-direction: column;
@@ -344,7 +352,7 @@ body.touch #steer .knob {
 body.touch #minimap {
   left: auto;
   bottom: auto;
-  right: 0.9rem;
+  right: calc(0.9rem + env(safe-area-inset-right));
   top: 4rem;
   width: 110px;
   height: 110px;
@@ -374,9 +382,8 @@ body.touch #minimap {
 }
 
 #guide-arrow {
-  display: inline-block;
-  font-size: 22px;
-  margin-left: -2px;
+  width: 28px;
+  height: 28px;
 }
 
 #bigmap {
@@ -401,4 +408,39 @@ body.touch #minimap {
   height: min(86vmin, 760px);
   border-radius: 50%;
   box-shadow: 0 0 0 2px rgba(238, 244, 248, 0.5);
+}
+
+/* Up until the first frame: the village is downloading and its shaders compiling. */
+#loading {
+  position: fixed;
+  inset: auto 0 2rem;
+  z-index: 21;
+  color: #eef4f8;
+  font: 600 14px/1.5 system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* iOS zooms the page in on any focused field with text under 16px, and stays there. */
+#name-prompt input,
+#settings-menu input {
+  font-size: 16px;
+}
+
+/* Upright, the sliders fill the bottom and the map the top right: the guide sits above
+   the steering, and the job text wraps before the map. */
+@media (orientation: portrait) {
+  body.touch #guide {
+    bottom: calc(7.6rem + env(safe-area-inset-bottom));
+    left: 6.75rem;
+    right: 1rem;
+    transform: none;
+    justify-content: center;
+    font-size: 14px;
+  }
+
+  body.touch #hud-objective,
+  body.touch #hud-prompt {
+    max-width: calc(100vw - 110px - 2.8rem);
+  }
 }

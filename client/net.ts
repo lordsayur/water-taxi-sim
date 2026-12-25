@@ -1,6 +1,6 @@
 import { io, type Socket } from 'socket.io-client';
-import type { ClientMessages, ServerMessages } from '../shared/net';
-import type { SpawnPose, WorldSnapshot } from '../shared/world';
+import type { ClientMessages, ServerMessages, WireSnapshot } from '../shared/net';
+import type { SpawnPose } from '../shared/world';
 import type { BoatInput } from '../shared/boat';
 
 // The client end of the multiplayer wire. It sends this player's input and
@@ -16,17 +16,23 @@ export const SERVER: string = import.meta.env.VITE_SERVER ?? '/';
 
 export interface NetHandlers {
   onWelcome: (id: number) => void;
-  onSnapshot: (snap: WorldSnapshot) => void;
+  onSnapshot: (snap: WireSnapshot) => void;
+  onNames: (names: [id: number, name: string][]) => void;
   onLeft: (id: number) => void;
   onStatus: (connected: boolean) => void;
+  /** The server is full. */
+  onBusy: () => void;
 }
 
 export interface Net {
   sendInput: (input: BoatInput) => void;
   /** Set the player's display name; shown above their boat for everyone. */
   sendName: (name: string) => void;
-  /** Place this player's boat at a pose (restore a save, or reset). */
-  sendSpawn: (pose: SpawnPose) => void;
+  /** Place this player's boat at a pose (restore a save, or reset); `done` gets the world
+   * time the server did it. */
+  sendSpawn: (pose: SpawnPose, done: (t: number) => void) => void;
+  /** The network round trip, seconds, smoothed. */
+  rtt: () => number;
   dispose: () => void;
 }
 
@@ -36,12 +42,30 @@ export function connect(handlers: NetHandlers): Net {
   socket.on('disconnect', () => handlers.onStatus(false));
   socket.on('welcome' satisfies keyof ServerMessages, (msg) => handlers.onWelcome(msg.id));
   socket.on('snapshot' satisfies keyof ServerMessages, (snap) => handlers.onSnapshot(snap));
+  socket.on('names' satisfies keyof ServerMessages, (names) => handlers.onNames(names));
   socket.on('left' satisfies keyof ServerMessages, (msg) => handlers.onLeft(msg.id));
+  socket.on('busy' satisfies keyof ServerMessages, () => handlers.onBusy());
+
+  let rtt = -1;
+  const measure = () => {
+    if (!socket.connected) return;
+    const sent = performance.now();
+    socket.emit('sync' satisfies keyof ClientMessages, () => {
+      const now = (performance.now() - sent) / 1000;
+      rtt = rtt < 0 ? now : rtt + (now - rtt) * 0.2;
+    });
+  };
+  socket.on('connect', measure);
+  const timer = setInterval(measure, 1000);
 
   return {
-    sendInput: (input: BoatInput) => socket.emit('input' satisfies keyof ClientMessages, input),
-    sendName: (name: string) => socket.emit('name' satisfies keyof ClientMessages, name),
-    sendSpawn: (pose: SpawnPose) => socket.emit('spawn' satisfies keyof ClientMessages, pose),
-    dispose: () => socket.disconnect(),
+    sendInput: (input) => socket.emit('input' satisfies keyof ClientMessages, input),
+    sendName: (name) => socket.emit('name' satisfies keyof ClientMessages, name),
+    sendSpawn: (pose, done) => socket.emit('spawn' satisfies keyof ClientMessages, pose, done),
+    rtt: () => Math.max(0, rtt),
+    dispose: () => {
+      clearInterval(timer);
+      socket.disconnect();
+    },
   };
 }

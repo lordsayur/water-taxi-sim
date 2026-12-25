@@ -81,6 +81,54 @@ export class Solid {
   }
 }
 
+/**
+ * Which triangles still matter from afar: the index of `geo` without its slender or tiny
+ * pieces (rails, mullions, bolts), those no more than `min` metres across their second
+ * longest side. A piece is whatever shares corners. The vertices are untouched, so the far
+ * version of a mesh costs only a second index.
+ */
+export function farIndex(geo: THREE.BufferGeometry, min: number): number[] {
+  const p = geo.attributes.position;
+  const n = geo.index ? geo.index.count : p.count;
+  const vert = (i: number) => (geo.index ? geo.index.getX(i) : i);
+  // Flat shading splits every corner, so join vertices by where they are.
+  const ids = new Map<string, number>();
+  const corner = Array.from({ length: p.count }, (_, i) => {
+    const k = [p.getX(i), p.getY(i), p.getZ(i)].map((v) => Math.round(v * 1000)).join();
+    if (!ids.has(k)) ids.set(k, ids.size);
+    return ids.get(k)!;
+  });
+  const up = Array.from({ length: ids.size }, (_, i) => i);
+  const root = (i: number): number => {
+    while (up[i] !== i) i = up[i] = up[up[i]];
+    return i;
+  };
+  for (let i = 0; i < n; i += 3) {
+    const a = root(corner[vert(i)]);
+    up[root(corner[vert(i + 1)])] = a;
+    up[root(corner[vert(i + 2)])] = a;
+  }
+  const boxes = new Map<number, THREE.Box3>();
+  const v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const r = root(corner[vert(i)]);
+    if (!boxes.has(r)) boxes.set(r, new THREE.Box3());
+    boxes.get(r)!.expandByPoint(v.fromBufferAttribute(p, vert(i)));
+  }
+  const keep = new Set([...boxes].filter(([, b]) => b.getSize(v).toArray().sort((x, y) => x - y)[1] > min).map(([r]) => r));
+  const out: number[] = [];
+  for (let i = 0; i < n; i += 3) if (keep.has(root(corner[vert(i)]))) out.push(vert(i), vert(i + 1), vert(i + 2));
+  return out;
+}
+
+/** A mesh's geometry with another index: same vertices, already on the GPU once. */
+export function reindexed(geo: THREE.BufferGeometry, index: number[]): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  for (const [k, a] of Object.entries(geo.attributes)) g.setAttribute(k, a);
+  g.setIndex(index);
+  return g;
+}
+
 export const place = (at: V, rot: V = [0, 0, 0], scale: V = [1, 1, 1]): THREE.Matrix4 =>
   new THREE.Matrix4().compose(new THREE.Vector3(...at), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(...scale));
 

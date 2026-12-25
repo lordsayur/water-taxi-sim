@@ -18,6 +18,12 @@ Kg Sungai Kebun…). The game is **offline by default**;
 server owns the world and broadcasts boat snapshots; players share the water
 and see each other's boats (passengers and score stay per-player).
 
+Performance rules (measured, keep them): the client predicts its own boat and is corrected by
+20 Hz snapshots (`shared/predict.ts`, `shared/net.ts`); the village is batched per kind of surface
+with a far version (`mergeStatic`); phones start without reflections and at 1.5x pixels,
+then try full quality once if that runs smoothly (`client/ocean.ts`; Settings > Graphics overrides); nothing draws until `compile()` is done. Server env: `ALLOWED_ORIGINS`
+(comma separated, default the GitHub Pages site) and `MAX_PLAYERS` (default 30).
+
 ## Plan
 
 `water-physics-recreation-plan.md` is the build spec for the water/boat

@@ -140,6 +140,40 @@ export function emitWake(wake: Wake, x: number, z: number, speed: number, t: num
   return true;
 }
 
+/** Seconds after which a source is too faint to draw. */
+const WAKE_LIFE = 20;
+
+export interface PackedWakes {
+  /** Up to WAKE.count sources, (x, z, time, speed) each, `count` of them live. */
+  sources: Float32Array;
+  count: number;
+  /** min x, min z, max x, max z of everywhere they reach. */
+  box: [number, number, number, number];
+}
+
+/**
+ * Gather several boats' wakes into the fixed number of sources the water shader draws.
+ * When they do not all fit, the freshest and nearest to (x, z) win, so a crowd shortens
+ * the old and distant trails first.
+ */
+export function packWakes(out: PackedWakes, wakes: Wake[], t: number, x: number, z: number): void {
+  const live: { s: Float32Array; j: number; cost: number }[] = [];
+  for (const { sources: s, count } of wakes) {
+    for (let j = 0; j < count * 4; j += 4) {
+      const age = t - s[j + 2];
+      if (s[j + 3] > 0 && age >= 0 && age < WAKE_LIFE) live.push({ s, j, cost: age + Math.hypot(s[j] - x, s[j + 1] - z) / 10 });
+    }
+  }
+  if (live.length > WAKE.count) live.sort((a, b) => a.cost - b.cost).length = WAKE.count;
+  out.count = live.length;
+  out.box = [Infinity, Infinity, -Infinity, -Infinity];
+  live.forEach(({ s, j }, i) => {
+    for (let k = 0; k < 4; k++) out.sources[i * 4 + k] = s[j + k];
+    const r = 0.7 + (s[j + 3] / 3) * (t - s[j + 2]) + 3 * WAKE.width; // the ring's outer edge
+    out.box = [Math.min(out.box[0], s[j] - r), Math.min(out.box[1], s[j + 1] - r), Math.max(out.box[2], s[j] + r), Math.max(out.box[3], s[j + 1] + r)];
+  });
+}
+
 export interface WakeSample {
   h: number;
   gx: number;
@@ -160,7 +194,7 @@ export function wakeAt(wake: Wake, x: number, z: number, t: number, minAge = 0):
     if (tau < minAge) continue;
     const px = x - s[j];
     const pz = z - s[j + 1];
-    const r = Math.hypot(px, pz);
+    const r = Math.sqrt(px * px + pz * pz); // Math.hypot is many times slower, and this is the hottest loop
     if (r < 1e-6) continue;
     const R = 0.7 + (speed / 3) * tau;
     const u = (r - R) / wake.width;
@@ -181,12 +215,19 @@ export function wakeAt(wake: Wake, x: number, z: number, t: number, minAge = 0):
 export function waterAt(x: number, z: number, t: number, wake?: Wake, minAge = 0): SurfSample {
   let px = x;
   let pz = z;
-  let w = gerstner(px, pz, t);
+  // Find the grid point the swell carried here; only the sideways shift is needed for that.
   for (let i = 0; i < 4; i++) {
-    px = x - w.dx;
-    pz = z - w.dz;
-    w = gerstner(px, pz, t);
+    let dx = 0;
+    let dz = 0;
+    for (const v of PREPARED) {
+      const c = Math.cos(v.k * (v.dx * px + v.dz * pz - v.c * t));
+      dx += v.dx * v.a * c;
+      dz += v.dz * v.a * c;
+    }
+    px = x - dx;
+    pz = z - dz;
   }
+  const w = gerstner(px, pz, t);
   let height = w.dy;
   let [nx, ny, nz] = w.normal;
   if (wake) {

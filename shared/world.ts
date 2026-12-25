@@ -85,6 +85,8 @@ export interface WorldGeometry {
 export interface WorldOptions {
   seed?: number;
   spawnRadius?: number;
+  /** Run each player's passenger game (default). The server does not: clients play their own. */
+  passengers?: boolean;
 }
 
 /**
@@ -108,11 +110,13 @@ export class World {
   t = 0;
   private nextId = 1;
   private readonly spawnRadius: number;
+  private readonly passengers: boolean;
 
   constructor(options: WorldOptions = {}) {
     this.geometry = buildWorldGeometry();
     this.layouts = villageLayouts();
     this.spawnRadius = options.spawnRadius ?? 6;
+    this.passengers = options.passengers ?? true;
   }
 
   addPlayer(name = ''): Player {
@@ -193,6 +197,7 @@ export class World {
       collideWalls(p.boat, this.geometry.walls);
       containBoat(p.boat);
       emitWake(p.wake, p.boat.pos[0], p.boat.pos[2], horizontalSpeed(p.boat), this.t);
+      if (!this.passengers) continue;
       p.events = stepGame(p.game, dockedAt(p.boat, this.geometry.docks), this.geometry.docks, this.layouts, this.t, dt);
       events.set(p.id, p.events);
     }

@@ -1,5 +1,6 @@
-import type { BoatState, SpawnPose, WorldSnapshot } from './world';
-import type { BoatInput } from './boat';
+import type { PlayerSnapshot, SpawnPose, WorldSnapshot } from './world';
+import type { BoatInput, Q, V3 } from './boat';
+import type { Pose } from './predict';
 
 // The wire contract between client and server. Kept tiny and JSON-only so both
 // sides import the same names and can never disagree about a message shape.
@@ -8,9 +9,43 @@ import type { BoatInput } from './boat';
 // snapshots the server returns. Nothing about the world's truth travels the
 // other way.
 
-/** Snapshots per second the server broadcasts. The client interpolates between
- * them, so a higher rate means smoother motion at the cost of bandwidth. */
-export const SNAPSHOT_HZ = 60;
+/** Snapshots per second the server sends. The client predicts its own boat and
+ * interpolates the rest (shared/predict.ts), so motion is smooth well below this. */
+export const SNAPSHOT_HZ = 20;
+/** Boats further than this many metres from a player are only sent in full snapshots. */
+export const NEAR = 150;
+/** Every this many snapshots carries every boat, for the map (2 Hz). */
+export const FULL_EVERY = 10;
+/** Most inputs a client sends per second; a dragged slider changes every frame. */
+export const INPUT_HZ = 30;
+
+/** One boat on the wire: id, position (cm), quaternion (1/10000), velocity (cm/s). */
+export type WireBoat = number[];
+export interface WireSnapshot {
+  t: number;
+  /** True when every boat in the world is listed, so a missing one has left. */
+  full: boolean;
+  boats: WireBoat[];
+}
+
+export function packBoat({ id, boat: b }: PlayerSnapshot): WireBoat {
+  return [id, ...[b.x, b.y, b.z].map((v) => Math.round(v * 100)), ...[b.qx, b.qy, b.qz, b.qw].map((v) => Math.round(v * 1e4)), ...[b.vx, b.vy, b.vz].map((v) => Math.round(v * 100))];
+}
+
+export function unpackBoat(w: WireBoat, t: number): { id: number; pose: Pose } {
+  const l = Math.hypot(w[4], w[5], w[6], w[7]) || 1;
+  return {
+    id: w[0],
+    pose: { t, pos: [w[1] / 100, w[2] / 100, w[3] / 100] as V3, q: [w[4] / l, w[5] / l, w[6] / l, w[7] / l] as Q, vel: [w[8] / 100, w[9] / 100, w[10] / 100] as V3 },
+  };
+}
+
+/** What one player is sent: every boat when `full`, else the ones near them. */
+export function snapshotFor(id: number, snap: WorldSnapshot, wire: WireBoat[], full: boolean): WireSnapshot {
+  const me = snap.players.find((p) => p.id === id)?.boat;
+  const boats = full || !me ? wire : wire.filter((_, i) => Math.hypot(snap.players[i].boat.x - me.x, snap.players[i].boat.z - me.z) < NEAR);
+  return { t: Math.round(snap.t * 1e4) / 1e4, full: boats === wire, boats };
+}
 
 /** Client -> server message names and payloads. */
 export interface ClientMessages {
@@ -20,19 +55,26 @@ export interface ClientMessages {
   name: string;
   /**
    * Place the player's boat at this pose (a spawn, a teleport, or a reset after
-   * a flip). The server zeroes velocity so the boat does not carry old momentum.
+   * a flip). The server zeroes velocity so the boat does not carry old momentum,
+   * and acknowledges with the world time it did so.
    */
   spawn: SpawnPose;
+  /** Answered at once, empty: the client times the round trip. */
+  sync: undefined;
 }
 
 /** Server -> client message names and payloads. */
 export interface ServerMessages {
   /** The player's assigned id on join. */
   welcome: { id: number };
-  /** A world snapshot: every player's boat, including the receiving client's. */
-  snapshot: WorldSnapshot;
+  /** The boats near this player, or all of them, including their own. */
+  snapshot: WireSnapshot;
+  /** Display names by id: everyone's on join, then each change. */
+  names: [id: number, name: string][];
   /** A player left; drop their boat. */
   left: { id: number };
+  /** No room; the server closes the connection after this. */
+  busy: undefined;
 }
 
-export type { BoatState, WorldSnapshot, BoatInput, SpawnPose };
+export type { WorldSnapshot, BoatInput, SpawnPose };

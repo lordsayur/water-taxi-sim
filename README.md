@@ -211,8 +211,8 @@ the `deploy.resources` block.
 
 Multiplayer is server-authoritative: `shared/world.ts` holds the `World` (every
 player's boat + passenger game) and `server/multiplayer.ts` steps it at 120 Hz
-and emits snapshots at 60 Hz (`SNAPSHOT_HZ`). `client/net.ts` sends input and receives
-snapshots; the client renders its own and every other boat from those snapshots,
+and emits snapshots at 20 Hz (`SNAPSHOT_HZ`). `client/net.ts` sends input and receives
+snapshots; the client simulates its own boat, corrected by them, and draws the others from them,
 interpolated, and falls back to local simulation when offline.
 
 See `AGENTS.md` for stack conventions and agent build rules (ponytail,

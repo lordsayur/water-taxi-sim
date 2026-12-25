@@ -352,6 +352,9 @@ export interface Wall {
   r: number;
 }
 
+/** Nothing further than this from the boat's centre can touch the hull. */
+const HULL_REACH = Math.max(Math.hypot(...HULL_A), Math.hypot(...HULL_B)) + HULL_RADIUS;
+
 /** The hull capsule's world endpoints, from the boat's current pose. */
 function hullEnds(boat: Body): { ax: number; az: number; bx: number; bz: number; abx: number; abz: number; len2: number } {
   // The hull is a capsule in the boat's own frame, so its endpoints must be
@@ -411,6 +414,12 @@ function pushHull(boat: Body, hx: number, hz: number, px: number, pz: number, mi
 export function collidePillars(boat: Body, pillars: Pillar[]): number {
   let hits = 0;
   for (const p of pillars) {
+    // The village has thousands of stilts and this runs 120 times a second: skip the ones
+    // out of reach before doing any real work.
+    const dx = p.x - boat.pos[0];
+    const dz = p.z - boat.pos[2];
+    const far = HULL_REACH + p.r;
+    if (dx * dx + dz * dz > far * far) continue;
     // Recompute the hull each pillar since a hit moves the boat under us.
     const { ax, az, abx, abz, len2 } = hullEnds(boat);
     const acx = p.x - ax;

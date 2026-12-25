@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import villageUrl from './assets/world/village.glb?url';
-import { emitWake, waterAt } from '../shared/waves';
+import { createWake, emitWake, waterAt, type Wake } from '../shared/waves';
 import { ISLANDS, RIPAS, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
 import {
   BOAT,
@@ -19,7 +19,7 @@ import {
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCK_MAX_SPEED, DOCK_RADIUS, berthPoint, dockedAt } from '../shared/docks';
 import { WAIT_TIMEOUT, createGame, quoteFor, stepGame, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
-import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
+import { buildOceanScene, attachOrbit, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
 import { HELM, LIVERIES, SEATS, buildBoat } from './boatModel';
 import { buildPerson, type Look, type Person } from './people';
@@ -28,8 +28,9 @@ import { VILLAGE_MANIFEST, archLift, villageCollision } from '../shared/villageM
 import { villageDocks, villageLayouts } from '../shared/villageManifest';
 import { addMoored, prepareVillage } from './villageScene';
 import { SERVER, connect, type Net } from './net';
-import type { WorldSnapshot, SpawnPose } from '../shared/world';
-import { SNAPSHOT_HZ } from '../shared/net';
+import type { SpawnPose } from '../shared/world';
+import { INPUT_HZ, SNAPSHOT_HZ, unpackBoat, type WireSnapshot } from '../shared/net';
+import { Predictor, sample, type Pose } from '../shared/predict';
 
 const STEP = 1 / 120;
 
@@ -46,6 +47,8 @@ const {
   resize: resizeOcean,
   render,
   invalidateShadows,
+  compile,
+  setGraphics,
 } = buildOceanScene(canvas);
 
 const pillarColliders: Collider[] = [];
@@ -73,7 +76,6 @@ async function loadVillage(): Promise<void> {
 addLandmarks(scene);
 const floatMoored = addMoored(scene);
 buildCollision();
-void loadVillage();
 
 // The boatman, sitting at the stern with a hand on the tiller (boat local -z).
 function makeDriver(): THREE.Object3D {
@@ -427,7 +429,7 @@ function goals(): { deliver: Set<number>; pickup: Set<number> } {
 
 // Maps: x right and z down like the scene seen from above. The minimap can rotate
 // so the boat's bow points up (centred on the boat, zoomed in); the big map is the
-// whole world, north up, with names. Redrawn every frame; it is a few hundred dots.
+// whole world, north up, with names.
 const mini = document.getElementById('minimap') as HTMLCanvasElement | null;
 const bigMap = document.getElementById('bigmap');
 const bigCanvas = document.getElementById('bigmap-canvas') as HTMLCanvasElement | null;
@@ -512,7 +514,7 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
       c.setLineDash([]);
     }
   });
-  for (const r of remoteBoats.values()) dot(r.next.x, r.next.z, big ? 4 : 2.5, '#ff8a5c');
+  for (const r of remoteBoats.values()) dot(r.pose.pos[0], r.pose.pos[2], big ? 4 : 2.5, '#ff8a5c');
   const a = rotate ? Math.PI : yaw;
   c.fillStyle = '#fff';
   c.beginPath();
@@ -522,7 +524,12 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
   c.lineTo(bx + Math.sin(a - 2.5) * 4 * s, by + Math.cos(a - 2.5) * 4 * s);
   c.fill();
 }
+let mapDrawn = 0;
 function drawMinimap() {
+  // A thousand dots on a 2D canvas: 15 times a second is plenty.
+  const now = performance.now();
+  if (now - mapDrawn < 66) return;
+  mapDrawn = now;
   drawMap(mini, false);
   if (bigMap?.classList.contains('visible')) drawMap(bigCanvas, true);
 }
@@ -610,41 +617,27 @@ let camHeading = 0;
 // interpolated between the SNAPSHOT_HZ updates so motion reads smoothly. Passengers
 // and score stay local (players just share the water). While the server cannot be
 // reached the game carries on with the local simulation.
-interface SnapshotBoat {
-  x: number;
-  y: number;
-  z: number;
-  q: THREE.Quaternion;
-  vx: number;
-  vy: number;
-  vz: number;
-}
-
 interface RemoteBoat {
   id: number;
   group: THREE.Group;
   tag: THREE.Sprite;
-  name: string;
-  prev: SnapshotBoat;
-  next: SnapshotBoat;
-  at: number;
-  /** Its interpolated world pose, for local collision and wake emission. */
-  body: Body;
+  /** Its latest snapshots, in time order; drawn from between two of them. */
+  buf: Pose[];
+  /** Where it is drawn now. */
+  pose: Pose;
+  wake: Wake;
 }
 
-const SNAPSHOT_MS = 1000 / SNAPSHOT_HZ;
+/** How far behind the newest snapshot the other boats are drawn: two of them, so one that is
+ * late or lost does not show. */
+const LAG = 2 / SNAPSHOT_HZ;
 const remoteBoats = new Map<number, RemoteBoat>();
 let myId = 0;
 let connected = false;
 /** The live connection, or null while playing offline. */
 let net: Net | null = null;
-let selfPrev: SnapshotBoat | null = null;
-let selfNext: SnapshotBoat | null = null;
-let selfAt = 0;
-
-function toSnapshot(b: { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; vx: number; vy: number; vz: number }): SnapshotBoat {
-  return { x: b.x, y: b.y, z: b.z, q: new THREE.Quaternion(b.qx, b.qy, b.qz, b.qw), vx: b.vx, vy: b.vy, vz: b.vz };
-}
+const names = new Map<number, string>();
+const predictor = new Predictor();
 
 function makeRemoteBoat(id: number): RemoteBoat {
   const group = new THREE.Group();
@@ -653,132 +646,69 @@ function makeRemoteBoat(id: number): RemoteBoat {
   scene.add(group);
   const tag = makeNameTag();
   tag.position.y = 2.2; // above the driver's head
-  const start: SnapshotBoat = { x: 0, y: 0, z: 0, q: new THREE.Quaternion(), vx: 0, vy: 0, vz: 0 };
-  return {
-    id,
-    group,
-    tag,
-    name: '',
-    prev: start,
-    next: start,
-    at: 0,
-    body: createBoat([0, 0, 0]),
-  };
+  return { id, group, tag, buf: [], pose: { t: 0, pos: [0, 0, 0], q: [0, 0, 0, 1], vel: [0, 0, 0] }, wake: createWake() };
 }
 
-function onSnapshot(snap: WorldSnapshot) {
-  const nowMs = performance.now();
-  for (const p of snap.players) {
-    if (p.id === myId) {
-      selfPrev = selfNext ?? toSnapshot(p.boat);
-      selfNext = toSnapshot(p.boat);
-      selfAt = nowMs;
+function dropRemote(id: number) {
+  const remote = remoteBoats.get(id);
+  if (!remote) return;
+  remote.group.removeFromParent();
+  remote.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+  remote.tag.removeFromParent();
+  remote.tag.material.map?.dispose();
+  remote.tag.material.dispose();
+  remoteBoats.delete(id);
+}
+
+function onSnapshot(snap: WireSnapshot) {
+  // This client's water runs ahead of the server's by the time an input takes to get there,
+  // so a throttle pressed now is applied to the same wave in both places.
+  const off = snap.t + (net?.rtt() ?? 0) + 1 / 60 - sea;
+  if (Math.abs(off) > 0.5) {
+    sea += off;
+    wake.sources.fill(0);
+    wake.emits.clear();
+    predictor.reset(predictor.pending ? Infinity : -Infinity);
+  } else sea += off * 0.05;
+
+  const seen = new Set<number>();
+  for (const w of snap.boats) {
+    const { id, pose } = unpackBoat(w, snap.t);
+    seen.add(id);
+    if (id === myId) {
+      predictor.reconcile(boat, pose);
       continue;
     }
-    let remote = remoteBoats.get(p.id);
-    if (!remote) {
-      remote = makeRemoteBoat(p.id);
-      remoteBoats.set(p.id, remote);
-    }
-    remote.name = p.name;
-    remote.prev = remote.next;
-    remote.next = toSnapshot(p.boat);
-    remote.at = nowMs;
+    let remote = remoteBoats.get(id);
+    if (!remote) remoteBoats.set(id, (remote = makeRemoteBoat(id)));
+    remote.buf.push(pose);
+    if (remote.buf.length > 2 * SNAPSHOT_HZ) remote.buf.shift();
   }
-  // Drop boats for players no longer in the snapshot.
-  const live = new Set(snap.players.map((p) => p.id));
-  for (const [id, remote] of remoteBoats) {
-    if (!live.has(id)) {
-      remote.group.removeFromParent();
-      remote.tag.removeFromParent();
-      remoteBoats.delete(id);
-    }
-  }
+  if (snap.full) for (const id of [...remoteBoats.keys()]) if (!seen.has(id)) dropRemote(id);
 }
 
-// Blend a boat between its two latest snapshots. The quaternion is slerped and
-// the position lerped, so a stuttering network still reads as smooth motion.
-function interp(out: { pos: [number, number, number]; q: [number, number, number, number] }, prev: SnapshotBoat, next: SnapshotBoat, alpha: number) {
-  out.pos[0] = prev.x + (next.x - prev.x) * alpha;
-  out.pos[1] = prev.y + (next.y - prev.y) * alpha;
-  out.pos[2] = prev.z + (next.z - prev.z) * alpha;
-  const q = tmpQuat.copy(prev.q).slerp(next.q, alpha);
-  out.q[0] = q.x;
-  out.q[1] = q.y;
-  out.q[2] = q.z;
-  out.q[3] = q.w;
-}
-
-const tmpQuat = new THREE.Quaternion();
-const pose = { pos: [0, 0, 0] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number] };
-
-function updateRemotePoses(nowMs: number) {
+// Draw each remote boat where it was a moment ago, with its name tag, and leave its wake.
+function updateRemoteBoats() {
+  const then = sea - (net?.rtt() ?? 0) - LAG;
   for (const remote of remoteBoats.values()) {
-    const alpha = Math.min(1, (nowMs - remote.at) / SNAPSHOT_MS);
-    interp(pose, remote.prev, remote.next, alpha);
-    const r = remote.body;
-    r.pos = [pose.pos[0], pose.pos[1], pose.pos[2]];
-    r.q = [pose.q[0], pose.q[1], pose.q[2], pose.q[3]];
-    // Velocity from the snapshot endpoints, at their sample spacing.
-    r.vel = [(remote.next.x - remote.prev.x) / (SNAPSHOT_MS / 1000), 0, (remote.next.z - remote.prev.z) / (SNAPSHOT_MS / 1000)];
+    const p = (remote.pose = sample(remote.buf, then));
+    remote.group.position.set(...p.pos);
+    remote.group.quaternion.set(...p.q);
+    const name = names.get(remote.id) ?? '';
+    remote.tag.visible = name !== '';
+    remote.tag.position.set(p.pos[0], p.pos[1] + 2.2, p.pos[2]);
+    setNameTag(remote.tag, name);
+    emitWake(remote.wake, p.pos[0], p.pos[2], Math.hypot(p.vel[0], p.vel[2]), sea);
   }
-}
-
-// Draw each remote boat at its interpolated pose, with its driver and name tag.
-function updateRemoteBoats(nowMs: number) {
-  for (const remote of remoteBoats.values()) {
-    const alpha = Math.min(1, (nowMs - remote.at) / SNAPSHOT_MS);
-    interp(pose, remote.prev, remote.next, alpha);
-    remote.group.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
-    remote.group.quaternion.set(pose.q[0], pose.q[1], pose.q[2], pose.q[3]);
-    // Name tag: billboarded above the boat, facing the camera. Hide while the
-    // player has not set a name yet, so an empty tag never shows.
-    remote.tag.visible = connected && remote.name !== '';
-    remote.tag.position.set(pose.pos[0], pose.pos[1] + 2.2, pose.pos[2]);
-    setNameTag(remote.tag, remote.name);
-  }
-}
-
-// Emit wake sources for every remote boat into the one shared wake buffer the
-// water shader draws, so their trails and foam show. Emission is O(1) and the
-// shader loops all sources regardless, so distance does not save anything; a
-// range gate just hid far boats' wakes. Boat collisions are resolved by the
-// server (it owns the poses), so they are not pushed locally here.
-function emitRemoteWakes() {
-  for (const remote of remoteBoats.values()) {
-    const speed = Math.hypot(remote.body.vel[0], remote.body.vel[2]);
-    emitWake(wake, remote.body.pos[0], remote.body.pos[2], speed, t, remote.id);
-  }
-}
-
-// This player's own name is shown in the top-left HUD, not above their boat;
-// only other players' boats carry a floating name tag.
-
-// When online, this player's boat is wherever the server says it is, blended
-// between snapshots. Returns true when it took over from the local simulation.
-function applySelfSnapshot(nowMs: number): boolean {
-  if (!connected || !selfNext) return false;
-  const alpha = Math.min(1, (nowMs - selfAt) / SNAPSHOT_MS);
-  interp(pose, selfPrev ?? selfNext, selfNext, alpha);
-  boat.pos = [pose.pos[0], pose.pos[1], pose.pos[2]];
-  boat.q = [pose.q[0], pose.q[1], pose.q[2], pose.q[3]];
-  // Carry the server's velocity onto the local body so the wake emits and the
-  // docking speed gate reads the real speed, not zero.
-  boat.vel = [selfNext.vx, selfNext.vy, selfNext.vz];
-  return true;
 }
 
 function setConnected(next: boolean) {
   connected = next;
+  predictor.reset();
   if (!next) {
-    // A disconnect drops all remote boats and returns this player's boat to
-    // local simulation until the server comes back.
-    for (const remote of remoteBoats.values()) {
-      remote.group.removeFromParent();
-      remote.tag.removeFromParent();
-    }
-    remoteBoats.clear();
-    selfPrev = selfNext = null;
+    // A disconnect drops all remote boats; this player's boat just carries on here.
+    for (const id of [...remoteBoats.keys()]) dropRemote(id);
+    names.clear();
   }
 }
 
@@ -788,18 +718,16 @@ const goOnline = () => connect({
     lastInput = ''; // the server has not heard the held throttle yet
     // Re-send a remembered name on every (re)connect.
     if (myName) net?.sendName(myName);
-    // Restore the last saved position, or reset to the centre if none. The
-    // server owns the boat, so this asks it to place ours.
-    net?.sendSpawn(savedPose() ?? CENTER);
+    // The server owns the boat, so ask it to put ours where it is here.
+    savePose();
+    place(savedPose() ?? CENTER);
   },
   onSnapshot,
-  onLeft: (id) => {
-    const remote = remoteBoats.get(id);
-    if (remote) {
-      remote.group.removeFromParent();
-      remote.tag.removeFromParent();
-      remoteBoats.delete(id);
-    }
+  onNames: (list) => list.forEach(([id, name]) => names.set(id, name)),
+  onLeft: dropRemote,
+  onBusy: () => {
+    setOnline(false);
+    if (onlineBtn) onlineBtn.textContent = 'Multiplayer: server full, try later';
   },
   onStatus: setConnected,
 });
@@ -831,13 +759,13 @@ function savePose() {
     // Storage full or blocked: remembering the position is best-effort.
   }
 }
-/** Put this player's boat at a pose: the server does it when online, else right here. */
+/** Put this player's boat at a pose, and have the server do the same when online. */
 function place(p: SpawnPose) {
-  if (connected) net?.sendSpawn(p);
-  else {
-    Object.assign(boat, createBoat([p.x, 0, p.z], p.yaw));
-    containBoat(boat);
-  }
+  Object.assign(boat, createBoat([p.x, 0, p.z], p.yaw));
+  containBoat(boat);
+  if (!connected) return;
+  predictor.reset(Infinity); // what the server says until it has moved the boat is old news
+  net?.sendSpawn(p, (at) => predictor.reset(at));
 }
 place(savedPose() ?? CENTER);
 addEventListener('beforeunload', savePose);
@@ -939,7 +867,7 @@ nameInput?.addEventListener('keydown', (e) => {
 function toggleSettings(open: boolean): void {
   if (open && settingsName) settingsName.value = myName;
   settingsMenu?.classList.toggle('visible', open);
-  if (open) settingsName?.focus();
+  if (open && !isTouch) settingsName?.focus(); // on a phone that throws the keyboard up
 }
 settingsBtn?.addEventListener('click', () => toggleSettings(!settingsMenu?.classList.contains('visible')));
 settingsClose?.addEventListener('click', () => toggleSettings(false));
@@ -1009,6 +937,23 @@ if (SERVER && onlineBtn) {
   });
   if (localStorage.getItem(ONLINE_KEY) === '1') setOnline(true);
 }
+
+// Graphics: auto, high or low, remembered.
+const GFX_KEY = 'water-taxi:graphics';
+const GFX: Graphics[] = ['auto', 'high', 'low'];
+const gfxBtn = document.getElementById('settings-graphics');
+let gfx = GFX.find((g) => g === localStorage.getItem(GFX_KEY)) ?? 'auto';
+const paintGfx = () => {
+  if (gfxBtn) gfxBtn.textContent = `Graphics: ${gfx}`;
+};
+paintGfx();
+if (gfx !== 'auto') setGraphics(gfx);
+gfxBtn?.addEventListener('click', () => {
+  gfx = GFX[(GFX.indexOf(gfx) + 1) % GFX.length];
+  localStorage.setItem(GFX_KEY, gfx);
+  paintGfx();
+  setGraphics(gfx);
+});
 
 // How to play: the first-visit card, reopened on demand with the name prefilled.
 document.getElementById('settings-howto')?.addEventListener('click', () => {
@@ -1094,10 +1039,14 @@ addEventListener('keydown', (e) => {
 // Input is only pushed when it changes; the server holds the last value between
 // packets, so a steady throttle is one message, not one per tick.
 let lastInput = '';
+let lastSent = 0;
 function pumpInput(input: { throttle: number; steer: number }) {
+  const now = performance.now();
+  if (now - lastSent < 1000 / INPUT_HZ) return; // a later frame sends whatever it has become
   const key = `${input.throttle.toFixed(2)}|${input.steer.toFixed(2)}`;
   if (key === lastInput) return;
   lastInput = key;
+  lastSent = now;
   net?.sendInput(input);
 }
 
@@ -1106,6 +1055,8 @@ addEventListener('resize', resize);
 resize();
 
 let t = 0;
+/** The water's clock: `t` offline, the server's world time online. */
+let sea = 0;
 // Dev only: pins the camera, for screenshots.
 let devEye: [[number, number, number], [number, number, number]] | null = null;
 // Dev only: lets a headless browser (software GL, a few fps) advance the game clock.
@@ -1114,7 +1065,7 @@ if (import.meta.env.DEV) {
     game,
     boat,
     fastForward(sec: number) {
-      for (let i = 0; i < sec / STEP; i++, t += STEP) applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
+      for (let i = 0; i < sec / STEP; i++, t += STEP, sea += STEP) applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
     },
     look(eye: [number, number, number] | null, at: [number, number, number] = [0, 0, 0]) {
       devEye = eye && [eye, at];
@@ -1136,7 +1087,6 @@ const debrisWater = (x: number, z: number, time: number) => waterAt(x, z, time, 
 
 function frame() {
   const now = performance.now() / 1000;
-  const nowMs = performance.now();
   const dt = Math.min(now - last, 0.1);
   acc = Math.min(acc + dt, 0.5);
   last = now;
@@ -1150,54 +1100,39 @@ function frame() {
   pumpInput({ throttle, steer });
   updateAudio(throttle, horizontalSpeed(boat));
 
-  if (connected) {
-    // Server-authoritative: the boat poses come from snapshots, so the hull is
-    // not simulated here. Everything else the game needs locally still ticks:
-    // debris drifts, wakes are emitted for the water shader, nearby remote boats
-    // push the local hull, and the passenger game runs on the snapshot position
-    // so fares stay local and per-player.
-    applySelfSnapshot(nowMs);
-    updateRemotePoses(nowMs);
-    while (acc >= STEP) {
-      emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
-      emitRemoteWakes();
-      for (const d of debris) stepBody(d.spec, d.body, STEP, t, debrisWater);
-      applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
-      t += STEP;
-      acc -= STEP;
+  // The boat is always simulated here, so it answers the helm at once. Online, the server
+  // runs the same simulation with the authority, and its snapshots correct this one.
+  while (acc >= STEP) {
+    stepBoat(boat, STEP, sea, { throttle, steer }, boatWater);
+    collidePillars(boat, pillarColliders);
+    collideWalls(boat, stairWalls);
+    containBoat(boat);
+    emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
+    for (const d of debris) {
+      stepBody(d.spec, d.body, STEP, sea, debrisWater);
+      pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2);
     }
-  } else {
-    // Offline: the whole simulation runs here.
-    while (acc >= STEP) {
-      stepBoat(boat, STEP, t, { throttle, steer }, boatWater);
-      collidePillars(boat, pillarColliders);
-      collideWalls(boat, stairWalls);
-      containBoat(boat);
-      emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), t);
-      for (const d of debris) {
-        stepBody(d.spec, d.body, STEP, t, debrisWater);
-        pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2);
-      }
-      applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
-      t += STEP;
-      acc -= STEP;
-    }
+    applyEvents(stepGame(game, dockedAt(boat, docks), docks, layouts, t, STEP));
+    t += STEP;
+    sea += STEP;
+    acc -= STEP;
+    if (connected) predictor.record(sea, boat);
   }
 
-  updateOcean(t, boat.pos[0], boat.pos[2]);
+  updateRemoteBoats();
+  updateOcean(sea, boat.pos[0], boat.pos[2], [wake, ...[...remoteBoats.values()].map((r) => r.wake)]);
 
   boatGroup.position.set(boat.pos[0], boat.pos[1], boat.pos[2]);
   boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
   engineAngle += (steer * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
   taxi.engine.rotation.y = engineAngle;
-  floatMoored((x, z) => waterAt(x, z, t, wake, 0).height, boat.pos[0], boat.pos[2]);
+  floatMoored((x, z) => waterAt(x, z, sea, wake, 0).height, boat.pos[0], boat.pos[2]);
   for (const d of debris) {
     d.mesh.position.set(d.body.pos[0], d.body.pos[1], d.body.pos[2]);
     d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);
   }
   recycleFar();
   syncPassengers();
-  updateRemoteBoats(nowMs);
   updateHud(prompt);
 
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(boatGroup.quaternion);
@@ -1215,4 +1150,16 @@ function frame() {
 
   render();
 }
-renderer.setAnimationLoop(frame);
+
+// Start once the village is in place and its shaders are compiled, behind the loading note:
+// drawing sooner would freeze the page on every new shader. Without the village (a failed
+// download) or if compiling stalls, start anyway.
+async function start(): Promise<void> {
+  await loadVillage().catch((e) => console.error('village failed to load', e));
+  updateOcean(0, boat.pos[0], boat.pos[2]);
+  await Promise.race([compile(), new Promise((r) => setTimeout(r, 15_000))]);
+  last = performance.now() / 1000;
+  renderer.setAnimationLoop(frame);
+  document.getElementById('loading')?.remove();
+}
+void start();

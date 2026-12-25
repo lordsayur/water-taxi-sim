@@ -76,6 +76,8 @@ const ROUGH: Record<string, [roughness: number, metalness: number]> = {
   Glass: [0.12, 0.3], Gold: [0.3, 0.25], RoofTin: [0.62, 0.15], RoofBlue: [0.55, 0.15], RoofTeal: [0.55, 0.15], Metal: [0.45, 0.6], PipeBlue: [0.45, 0],
 };
 
+const coatOf = (name: string): string => (name.startsWith('Roof') && name !== 'RoofUnder' ? 'Roof' : COATS[name] ? name : 'Plain');
+
 const cache = new Map<string, THREE.MeshStandardMaterial>();
 
 /** The kit's name for a material: `WallPaint_baked.001` -> `WallPaint`. */
@@ -90,7 +92,26 @@ export function weathered(name: string, color: THREE.Color): THREE.MeshStandardM
   const m = new THREE.MeshStandardMaterial({ name, color, roughness, metalness });
   if (name === 'Gold') m.emissive.copy(color).multiplyScalar(0.22);
   if (name === 'Lamp') m.emissive.set(0xffe2a0).multiplyScalar(0.7);
-  const coatKey = name.startsWith('Roof') && name !== 'RoofUnder' ? 'Roof' : COATS[name] ? name : 'Plain';
+  coat(m, coatOf(name));
+  cache.set(key, m);
+  return m;
+}
+
+/** The material to batch `m` (from `weathered`) under: one for everything that ages and
+ * shines alike, whatever its colour, which goes in the vertices instead. */
+export function batched(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const coatKey = coatOf(m.name);
+  const key = `batch|${coatKey}|${m.roughness}|${m.metalness}|${m.emissive.getHexString()}`;
+  let b = cache.get(key);
+  if (!b) {
+    b = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: m.roughness, metalness: m.metalness, emissive: m.emissive });
+    coat(b, coatKey);
+    cache.set(key, b);
+  }
+  return b;
+}
+
+function coat(m: THREE.MeshStandardMaterial, coatKey: string): void {
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNor;')
@@ -101,6 +122,4 @@ export function weathered(name: string, color: THREE.Color): THREE.MeshStandardM
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + mat3(viewMatrix) * nudge);');
   };
   m.customProgramCacheKey = () => `coat:${coatKey}`;
-  cache.set(key, m);
-  return m;
 }

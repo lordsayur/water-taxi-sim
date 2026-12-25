@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>water-taxi</title>
     <meta
       name="description"
@@ -47,12 +47,13 @@
     <div id="hud-speed">
       <span id="hud-speed-value">0</span><span id="hud-speed-unit">km/h</span>
     </div>
-    <div id="guide"><span id="guide-arrow">▲</span><span id="guide-text"></span></div>
+    <div id="guide"><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span></div>
     <canvas id="minimap" width="160" height="160" title="Tap or press M for the big map"></canvas>
     <div id="bigmap">
       <canvas id="bigmap-canvas" width="760" height="760"></canvas>
       <div class="bigmap-hint">Yellow: where your passengers want to go · Green: someone is waiting · M, Esc or tap to close</div>
     </div>
+    <div id="loading" role="status">Loading Kampong Ayer…</div>
     <div id="name-prompt" class="visible">
       <label for="name-input">Your name</label>
       <input id="name-input" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
@@ -94,6 +95,7 @@
         <button id="settings-mute" type="button" class="ghost">Sound: on</button>
       </div>
       <div class="settings-actions">
+        <button id="settings-graphics" type="button" class="ghost">Graphics: auto</button>
         <button id="settings-online" type="button" class="ghost" hidden>Multiplayer: off</button>
       </div>
       <div id="settings-hint" class="settings-hint">Reset position returns your boat to the centre; reset rotation levels a flipped boat.</div>
