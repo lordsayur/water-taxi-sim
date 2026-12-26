@@ -81,6 +81,8 @@ export interface Label {
   z: number;
   /** 0 to 1, for popping in. */
   size?: number;
+  /** Aboard, close to the camera: it may be small. */
+  near?: boolean;
 }
 
 /** Keeps a pool of labels; call with the ones wanted now. They hold their size on screen from
@@ -105,7 +107,7 @@ export function makeLabels(scene: THREE.Scene): (list: Label[], eye: THREE.Vecto
         s.material.needsUpdate = true;
       }
       s.position.set(l.x, l.y, l.z);
-      const h = Math.max(1, s.position.distanceTo(eye) * (l.look === 'bubble' ? 0.062 : 0.07)) * (l.size ?? 1);
+      const h = Math.max(l.near ? 0.16 : 1, s.position.distanceTo(eye) * (l.near ? 0.115 : l.look === 'bubble' ? 0.062 : 0.07)) * (l.size ?? 1);
       s.scale.set(h * ratio, h, 1);
     });
   };

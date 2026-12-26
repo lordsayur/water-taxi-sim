@@ -172,7 +172,8 @@ test('overboard: pulled back in slowly and close, or lost; the fare suffers', ()
   const dry = fareFor(c, docks, 10);
   assert.equal(spill(g, 5, 5, 10), c);
   assert.equal(stepOverboard(g, 5, 5, 6, 11).length, 0, 'not at speed');
-  assert.equal(stepOverboard(g, 5, 5, 1, 12)[0].type, 'rescued');
+  assert.equal(stepOverboard(g, 5, 5, 1, 12).length, 0, 'not before they have come up');
+  assert.equal(stepOverboard(g, 5, 5, 1, 14)[0].type, 'rescued');
   assert.equal(g.aboard[0], c);
   assert.ok(fareFor(c, docks, 10) < dry);
   spill(g, 5, 5, 20);

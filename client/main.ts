@@ -18,6 +18,10 @@ import {
   type BoatInput,
   type FloaterSpec,
   type Hit,
+  conj,
+  rotate,
+  v3,
+  type V3,
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCK_MAX_SPEED, alongStair, approach, berthPoint, dockedAt, holdStair } from '../shared/docks';
@@ -40,7 +44,8 @@ import { setUpLeaving, showHtml } from './pane';
 import { packSave, readSave } from './keep';
 import { TUNES, honk, makeRadio } from './radio';
 import { makeSplash } from './splash';
-import { buildPerson, vestMesh, type Look, type Person } from './people';
+import { newGrip, newSway, jolt, load, poseOf, stepDoll, stepGrip, stepSway, throwDoll, type Doll, type Grip, type Pose as Limp, type Sway } from '../shared/ragdoll';
+import { HIP, buildPerson, vestMesh, type Look, type Person } from './people';
 import { addServices, buildCraft, buildShip, float, makeHoops, makeStarts, type Craft, type CraftKind, type Hoop } from './river';
 import { FORMS, lengthOf, type FormKind } from '../shared/feedback';
 import { makeLabels, type Label } from './labels';
@@ -93,7 +98,8 @@ const boatGroup = new THREE.Group();
 // has to call `taxi.wear(...)`. Physics goes by the hull chosen, not by the model.
 const taxi = buildBoat();
 let engineAngle = 0;
-const driver = makeDriver();
+const boatman = buildPerson('boatman', '#e8e4da', { sit: true });
+const driver = boatman.root;
 boatGroup.add(taxi.root, driver);
 
 scene.add(boatGroup);
@@ -186,6 +192,9 @@ interface Rider {
   stand: Person;
   sit: Person;
   vest: THREE.Mesh;
+  sway: Sway;
+  /** Thrown, and not yet swimming. */
+  fall?: Fall;
 }
 const passengers = new Map<number, Rider>();
 function sitDown(r: Rider, seated: boolean): void {
@@ -338,9 +347,10 @@ function makeCustomer(customer: Customer): Rider {
   const [stand, sit] = [buildPerson(look, shirt, { seed: customer.id }), buildPerson(look, shirt, { seed: customer.id, sit: true })];
   const root = new THREE.Group();
   const vest = vestMesh();
-  sit.root.add(vest);
+  vest.position.y = -sit.trunk.position.y;
+  sit.trunk.add(vest);
   root.add(stand.root, sit.root);
-  return { root, stand, sit, vest };
+  return { root, stand, sit, vest, sway: newSway() };
 }
 
 function recycleFar() {
@@ -475,13 +485,78 @@ const camDir = new THREE.Vector3();
 
 // A settled passenger: parented to the boat, so they heave with the hull, on a side bench
 // facing across the aisle.
-function seatDown(rider: Rider, c: Customer, host: THREE.Object3D = boatGroup) {
+// How the boat shakes whoever is in her (shared/ragdoll.ts): the player's, and each rival taxi's.
+const grip = newGrip();
+const taxiGrips = new Map<number, { grip: Grip; vel: V3 }>();
+/** Seconds the last frame took. */
+let frameTime = 0;
+/** Swing with the boat, facing `yaw` in her. */
+function shaken(who: Person, s: Sway, { felt: [x, y, z] }: Grip, yaw: number, stiff = 1): void {
+  const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
+  stepSway(s, [x * cos - z * sin, y, x * sin + z * cos], frameTime, stiff);
+  who.sway(s);
+}
+
+/** Someone out of the boat: a ragdoll until it floats, then `rise` from 0 to 1 as they come up to swim. */
+interface Fall { doll: Doll; pose: Limp; clock: number; side: number; rise: number }
+function fallFrom(at: V3, yaw: number, side: number, up: number): Fall {
+  const away = (v: V3) => rotate(boat.q, v);
+  // The way the boat flung them, and what speed she had.
+  const [x, , z] = away([side * (2.6 + Math.random()), 0, Math.max(-3, Math.min(3, grip.felt[2] * 0.3))]);
+  const p = new THREE.Vector3(...at).applyQuaternion(boatGroup.quaternion).add(boatGroup.position);
+  const doll = throwDoll([p.x, p.y + 0.35, p.z], yaw, [boat.vel[0] + x, up, boat.vel[2] + z], away([(Math.random() - 0.5) * 5, (Math.random() - 0.5) * 4, -side * (3 + Math.random() * 3)]));
+  return { doll, pose: poseOf(doll), clock: 0, side, rise: 0 };
+}
+/** Move `root` and the limbs of `who` through a fall. True while it lasts; `at` ends up where they swim. */
+function tumble(f: Fall, root: THREE.Object3D, who: Person, at: { x: number; z: number }): boolean {
+  const { doll } = f;
+  const facing = Math.atan2(boat.pos[0] - at.x, boat.pos[2] - at.z);
+  const river = waterAt(at.x, at.z, sea, wake, 0).height;
+  if (!f.rise) {
+    const { beam, length } = HULLS[rig.boat].shape;
+    const wide = 0.8 * beam;
+    // Once clear of the seat, not back through her side.
+    const shove = (p: V3) => {
+      if (doll.t < 0.25) return;
+      const [x, y, z] = rotate(conj(boat.q), v3.sub(p, boat.pos));
+      if (Math.abs(x) > wide || Math.abs(z) > 4 * length || y > 0.4 || y < -0.7) return;
+      const out = v3.add(boat.pos, rotate(boat.q, [f.side * wide, y, z]));
+      [p[0], p[1], p[2]] = out;
+    };
+    const dry = doll.wet === null;
+    f.clock += frameTime;
+    while (doll.t < f.clock) stepDoll(doll, () => river, shove);
+    f.pose = poseOf(doll);
+    [at.x, , at.z] = f.pose.hips;
+    if (dry && doll.wet !== null) {
+      splashAt(at.x, at.z, 7);
+      noise('plop');
+    }
+    if ((doll.wet !== null && doll.t - doll.wet > 1.7) || doll.t > 6) f.rise = 1e-3;
+  } else f.rise = Math.min(1, f.rise + frameTime / 0.8);
+  const k = 1 - THREE.MathUtils.smoothstep(f.rise, 0, 1);
+  const { hips } = f.pose;
+  root.position.set(at.x, (hips[1] - HIP) * k + (river - 1.12) * (1 - k), at.z);
+  root.rotation.set(0, facing, 0);
+  who.limp(f.pose, k, facing);
+  return f.rise < 1;
+}
+/** Head and shoulders out of the water, waving. */
+function swim(root: THREE.Object3D, who: Person, { x, z }: { x: number; z: number }): void {
+  root.position.set(x, waterAt(x, z, sea, wake, 0).height - 1.12, z);
+  root.rotation.set(0, Math.atan2(boat.pos[0] - x, boat.pos[2] - z), 0);
+  who.stride(null);
+  who.wave(t);
+}
+
+function seatDown(rider: Rider, c: Customer, host: THREE.Object3D = boatGroup, by: Grip = grip) {
   if (rider.root.parent !== host) host.add(rider.root);
   sitDown(rider, true);
   rider.vest.visible = !!c.vest;
   const seat = seatOf(c, host);
   rider.root.position.set(...seat);
   rider.root.rotation.y = facing(seat);
+  shaken(rider.sit, rider.sway, by, facing(seat), 0.8 + (c.id % 5) * 0.1);
 }
 
 function syncPassengers() {
@@ -507,19 +582,21 @@ function syncPassengers() {
   for (const c of game.aboard) seatDown(ensure(c), c);
 
   for (const c of game.overboard) {
-    // Head and shoulders out of the water, waving.
     const rider = ensure(c);
     if (rider.root.parent !== scene) scene.add(rider.root);
     sitDown(rider, false);
-    const { x, z } = c.fell!;
-    rider.root.position.set(x, waterAt(x, z, sea, wake, 0).height - 1.12, z);
-    rider.root.rotation.y = Math.atan2(boat.pos[0] - x, boat.pos[2] - z);
-    rider.stand.wave(t);
+    if (rider.fall && !tumble(rider.fall, rider.root, rider.stand, c.fell!)) rider.fall = undefined;
+    if (!rider.fall) swim(rider.root, rider.stand, c.fell!);
   }
   if (!net) traffic.taxis.forEach((x, i) => {
     const host = taxiCrafts[i].root;
+    const { q, vel } = x.v.body;
+    const g = taxiGrips.get(i) ?? { grip: newGrip(), vel };
+    taxiGrips.set(i, g);
+    if (frameTime > 0) stepGrip(g.grip, jolt(q, g.vel, vel, frameTime), frameTime);
+    g.vel = [...vel];
     for (const c of x.crew) {
-      if (c.phase === 'aboard') seatDown(ensure(c), c, host);
+      if (c.phase === 'aboard') seatDown(ensure(c), c, host, g.grip);
       else placeCustomer(ensure(c), c, game.elapsed, host);
     }
   });
@@ -528,12 +605,13 @@ function syncPassengers() {
   const swapped = fitted().boat !== rig.boat; // no seats for them on a boat only tried on
   for (const { root } of passengers.values()) root.visible = root.parent === boatGroup ? !swapped : root.parent !== scene || Math.hypot(root.position.x - camera.position.x, root.position.z - camera.position.z) < 220;
 
-  const sos = game.overboard.map((c): Beacon => ({ x: c.fell!.x, z: c.fell!.z, kind: 3 }));
+  const sos = game.overboard.filter((c) => !passengers.get(c.id)?.fall).map((c): Beacon => ({ x: c.fell!.x, z: c.fell!.z, kind: 3 }));
   const starts = net || race ? [] : COURSES;
   showStarts(!!starts.length);
   const seen = sights();
   setLabels(race || ashore ? [] : [
     ...calls(),
+    ...grumbles(),
     ...starts.filter((c) => Math.hypot(boat.pos[0] - c.start.x, boat.pos[2] - c.start.z) < 300).map((c): Label => ({ text: c.name, look: 'race', x: c.start.x, y: 7.5, z: c.start.z })),
     ...seen.map((q): Label => ({ text: `📷 ${q.name}`, look: 'sight', x: q.x, y: 5, z: q.z })),
   ], camera.position);
@@ -582,6 +660,58 @@ function calls(): Label[] {
     const say = refusing(game) ? [SHOUTS.wet[mood]] : WAIT_TIMEOUT - (t - c.waitSince) < 20 ? [SHOUTS.late[mood]] : c.tourist ? SHOUTS.tourist : SHOUTS.local;
     return [{ text: say[(turn + c.id) % say.length], look: 'bubble', x: at.x, y: at.y + 1.8, z: at.z, size: Math.min(1, 0.3 + into * 5) }];
   });
+}
+
+/** What passengers say about the ride: locals, then visitors. */
+const GRIPES = {
+  shaken: [['Perlahan bang!', 'Aduh! Bisai-bisai!', 'Takut ku!'], ['Slow down!', 'Easy! Easy!', 'I feel sick…']],
+  crash: [['Aduh, kepalaku!', 'Mak oi!', 'Eh! Mata mana?'], ['Ouch! My head!', 'Watch out!', 'Can you even drive?']],
+  gone: [['Ada orang jatuh!', 'Bang, berhenti!'], ['Someone fell in!', 'Stop the boat!']],
+  help: [['Tolong!', 'Tolong bang!'], ['Help!', 'Over here!']],
+  soaked: [['Basah kuyup ku!', 'Nda ku mau lagi!'], ['I am soaked!', 'Never again!']],
+  wet: [['Hujan bang! Basah!'], ['We are getting wet!']],
+  stuck: [['Kenapa berhenti?', 'Lakas tah bang!'], ['Why have we stopped?', 'Are we going?']],
+  late: [['Lama jua ani…', 'Jauh lagi kah?'], ['Are we there yet?', 'So slow…']],
+};
+type Gripe = keyof typeof GRIPES;
+let grumble: { id: number; text: string; at: number } | null = null;
+const GRUMBLE_FOR = 2.8;
+/** One of them speaks up; a new one waits its turn unless it `cuts` in. */
+function complain(about: Gripe, cuts = false, c = game.aboard[Math.floor(Math.random() * game.aboard.length)]): void {
+  if (!c || (grumble && t - grumble.at < (cuts ? 0.8 : GRUMBLE_FOR + 1.5))) return;
+  const list = GRIPES[about][c.tourist ? 1 : 0].filter((s) => s !== grumble?.text);
+  grumble = { id: c.id, text: list[Math.floor(Math.random() * list.length)] ?? GRIPES[about][0][0], at: t };
+}
+/** Seconds she has lain still with people aboard, and when the milder complaints were last made. */
+let [idle, moaned] = [0, 0];
+function listen(dt: number): void {
+  idle = game.aboard.length && game.docked === null && horizontalSpeed(boat) < 1 && !helped() ? idle + dt : 0;
+  if (!game.aboard.length) return;
+  if (grip.lost > 0.25 || load(grip) > 6.5) complain('shaken');
+  if (t - moaned < 14) return;
+  const about: Gripe | null = wetness > 0.4 && !hasRoof(rig) ? 'wet' : idle > 10 ? 'stuck' : game.aboard.some((c) => !touring(c) && t - c.boardedAt > 100) ? 'late' : null;
+  if (!about) return;
+  moaned = t;
+  complain(about);
+}
+/** Their bubbles: whoever aboard is speaking, and everyone in the water calling in turn. */
+function grumbles(): Label[] {
+  const up = (into: number) => Math.min(1, 0.3 + into * 5);
+  const said: Label[] = [];
+  const rider = grumble && t - grumble.at < GRUMBLE_FOR ? passengers.get(grumble.id) : undefined;
+  if (rider?.root.parent === boatGroup && rider.root.visible) {
+    const { x, y, z } = new THREE.Vector3(0, 1.0, 0).applyQuaternion(rider.sit.trunk.getWorldQuaternion(new THREE.Quaternion())).add(rider.root.getWorldPosition(new THREE.Vector3()));
+    said.push({ text: grumble!.text, look: 'bubble', x, y, z, size: up(t - grumble!.at), near: true });
+  }
+  for (const c of game.overboard) {
+    const beat = (t + c.id * 1.3) / 3;
+    const into = (beat % 1) * 3;
+    const r = passengers.get(c.id);
+    if (!r || r.fall || into > 2) continue;
+    const list = GRIPES.help[c.tourist ? 1 : 0];
+    said.push({ text: list[Math.floor(beat) % list.length], look: 'bubble', x: r.root.position.x, y: r.root.position.y + 1.95, z: r.root.position.z, size: up(into), near: true });
+  }
+  return said;
 }
 
 /** The next sight of every tour aboard. */
@@ -934,7 +1064,7 @@ function currentPanel(): Panel | null {
   if (here) return servicePanel(here);
   const vests = vestButton();
   if (!vests.length) waved.delete('vests');
-  if (vests.length && game.docked === null && !waved.has('vests')) return { title: 'Passengers without a vest', note: 'The river police fine for it', buttons: [...vests, { label: 'Not now', act: () => void waved.add('vests') }] };
+  if (vests.length && game.docked === null && !game.overboard.length && !capsized && !waved.has('vests')) return { title: 'Passengers without a vest', note: 'The river police fine for it', buttons: [...vests, { label: 'Not now', act: () => void waved.add('vests') }] };
   if (updateReady && speed < 3 && !game.aboard.length && !net && !waved.has('update')) {
     return { title: '✨ New version ready', note: 'It takes a few seconds. Your boats and money stay', buttons: [{ label: 'Update now', act: () => location.reload() }, { label: 'Later', act: () => void waved.add('update') }] };
   }
@@ -1177,7 +1307,10 @@ function applyEvents(events: GameEvent[]) {
       say(`"${c.soaked ? 'I am soaked!' : 'Terima kasih!'}" +${bnd(e.fare)}`);
       saveCareer();
     } else if (e.type === 'sight') say(`📷 Look: ${e.name}! ${e.left ? `${e.left} more to see` : `Now back to ${docks[c.to].name}`}`, 5);
-    else if (e.type === 'rescued') say('Got them! Wet, cross, and paying half', 4);
+    else if (e.type === 'rescued') {
+      say('Got them! Wet, cross, and paying half', 4);
+      complain('soaked', true, c);
+    }
     else if (e.type === 'lost') {
       game.score -= LOST_FINE;
       say(`The river patrol pulled your passenger out. Fined ${bnd(LOST_FINE)}`, 6);
@@ -1271,16 +1404,37 @@ function splashAt(x: number, z: number, force: number, wide?: number) {
   splash.burst(x, waterAt(x, z, sea, wake, 0).height + 0.1, z, force, wide);
 }
 
-/** Someone falls in, unless one just has. */
+/** Someone is thrown out, unless one has been in the last `rest` seconds. */
 let spilledAt = -9;
-function overboard(why: string) {
-  if (t - spilledAt < 5) return;
-  // Over the stern quarter, clear of the hull.
-  const back = new THREE.Vector3(1.6, 0, -5 * HULLS[rig.boat].shape.length).applyQuaternion(boatGroup.quaternion).add(boatGroup.position);
-  if (!spill(game, back.x, back.z, t)) return;
+function overboard(why: string, rest = 5) {
+  if (t - spilledAt < rest) return;
+  const c = spill(game, boat.pos[0], boat.pos[2], t);
+  if (!c) return;
   spilledAt = t;
-  splashAt(back.x, back.z, 7);
+  const seat = seatOf(c, boatGroup);
+  // Over the side they are flung to; if to neither, the one they sit on.
+  const side = Math.sign(Math.abs(grip.felt[0]) > 2 ? grip.felt[0] : seat[0]) || 1;
+  const rider = passengers.get(c.id);
+  const [ahead, , along] = rotate(boat.q, [0, 0, 1]);
+  const heading = Math.atan2(ahead, along);
+  if (rider) rider.fall = fallFrom(seat, heading + facing(seat), side, capsized ? 1 : 3.1);
+  complain('gone', true);
   say(why, 4);
+}
+const mySway = newSway();
+/** The boatman himself, once she is over: he swims beside her until she is righted. */
+let mySwim: { fall: Fall | null; at: { x: number; z: number } } | null = null;
+function driverOut(): void {
+  const over = capsized > 0.3 && !ashore;
+  if (over !== !!mySwim) {
+    if (over && fishing.on) stopFishing();
+    mySwim = over ? { fall: fallFrom(aboard(HELM, rig.boat), 0, Math.random() < 0.5 ? -1 : 1, 1), at: { x: boat.pos[0], z: boat.pos[2] } } : null;
+    driver.visible = !over;
+    walker.stride(null);
+  }
+  if (!mySwim) return;
+  if (mySwim.fall && !tumble(mySwim.fall, walker.root, walker, mySwim.at)) mySwim.fall = null;
+  if (!mySwim.fall) swim(walker.root, walker, mySwim.at);
 }
 /** The hull hits something at `impact` m/s. */
 function crash(impact: number, what: string) {
@@ -1288,17 +1442,19 @@ function crash(impact: number, what: string) {
   if (loss < 0.5) return;
   thud(impact);
   say(`${what} Hull -${Math.ceil(loss)}%`);
+  complain('crash', true);
   if (impact > 3.5) overboard(`${what} Someone went over the side!`);
 }
-let turning = 0; // seconds spent in a turn too hard to sit through
-function feelTurn(dt: number) {
-  const pull = Math.abs(boat.omega[1]) * horizontalSpeed(boat);
-  turning = pull > 6.5 && game.aboard.length ? turning + dt : Math.max(0, turning - dt);
-  if (turning > 0.7 && turning < 0.7 + dt * 1.5) say('Too sharp! They are losing their grip');
-  if (turning > 2) {
-    turning = 0;
-    overboard('Turned too hard: someone went over the side!');
-  }
+/** What the last step did to those aboard: they sway, then lose their hold, then go. */
+function shake(before: V3): void {
+  const was = grip.lost;
+  const slipped = stepGrip(grip, jolt(boat.q, before, boat.vel, STEP), STEP);
+  if (!game.aboard.length) grip.lost = 0;
+  else if (capsized > 0.3) overboard('Capsized! Everyone is in the water', 0.35);
+  else if (slipped) overboard('Shaken too hard: someone went over the side!');
+  else if (was < 0.4 && grip.lost >= 0.4) say('Too rough! They are losing their grip');
+  // Nobody drowns waiting for the launch.
+  if (capsized || helped()) for (const c of game.overboard) c.fell!.at += STEP;
 }
 
 /** Help on its way without a launch to watch (online, or nowhere to sail one): when it lands. */
@@ -3161,6 +3317,7 @@ function helm(throttle: number, steer: number): BoatInput {
 /** One step of everything on the water. */
 function tick(input: BoatInput) {
   const onRope = !net && runTow();
+  const before: V3 = [...boat.vel];
   stepBoat(boat, STEP, sea, input, boatWater);
   burn(rig, input.throttle, STEP);
   const [vx, , vz] = boat.vel;
@@ -3178,7 +3335,7 @@ function tick(input: BoatInput) {
       splashAt(...hullEdge(vx - boat.vel[0], vz - boat.vel[2]), hit);
       crash(hit, 'Crash!');
     }
-    feelTurn(STEP);
+    shake(before);
   }
   if (!race && !onRope) holdStair(boat, docks, input.throttle, STEP);
   // Tied up while she is worked on, and on her anchor while someone fishes.
@@ -3200,7 +3357,7 @@ function tick(input: BoatInput) {
     meetPolice();
   }
   const { pos } = boat;
-  applyEvents([...stepTours(game, pos[0], pos[2]), ...stepOverboard(game, pos[0], pos[2], horizontalSpeed(boat), t)]);
+  applyEvents([...stepTours(game, pos[0], pos[2]), ...stepOverboard(game, pos[0], pos[2], capsized ? Infinity : horizontalSpeed(boat), t)]);
   if (rescue && t > rescue.at) {
     const { kind } = rescue;
     rescue = null;
@@ -3378,6 +3535,7 @@ function stepFishing(dt: number, lean: number): void {
     if (!fishing.line()) walker.root.rotation.y = camHeading + orbit.yaw;
   }
   fishing.step(dt, walker.root.rotation.y, lean, eyes);
+  if (!ashore) shaken(walker, mySway, grip, walker.root.rotation.y - Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] ** 2 + boat.q[0] ** 2)), 1.4);
 }
 let distanceWas = orbit.distance;
 /** ponytail: offline only, since online the server owns the boat and would let her drift; upgrade
@@ -3449,16 +3607,16 @@ function stepAshore(a: Ashore, dt: number, throttle: number, steer: number): voi
 const [eyeAt, level, look] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Quaternion()];
 const UP = new THREE.Vector3(0, 1, 0);
 function aimCamera(heading: number): void {
-  setEyes(orbitWas ? fromHelm : firstPerson || (!!ashore && indoors(ashore.w.u, ashore.w.v)));
+  setEyes(orbitWas ? fromHelm : (firstPerson && !mySwim) || (!!ashore && indoors(ashore.w.u, ashore.w.v)));
   if (orbitWas && comeRound !== null && !eyes) {
     const off = Math.atan2(Math.sin(comeRound - orbit.yaw), Math.cos(comeRound - orbit.yaw));
     orbit.yaw += off * 0.14;
     if (Math.abs(off) < 0.01) comeRound = null;
   }
-  const afoot = !!ashore || fishing.on;
+  const afoot = !!ashore || fishing.on || !!mySwim;
   // Through his own eyes he sees the rod, not himself.
   walker.root.visible = fishing.on || (afoot && !eyes);
-  walker.root.children[0].visible = !eyes;
+  walker.trunk.visible = !eyes;
   const facing = ashore ? ashore.yaw + HOME.yaw : fishing.on ? camHeading : heading;
   if (ashore) camHeading = facing;
   if (!eyes) {
@@ -3537,6 +3695,10 @@ function frame() {
     d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);
   }
   recycleFar();
+  frameTime = dt;
+  listen(dt);
+  driverOut();
+  if (driver.visible) shaken(boatman, mySway, grip, 0, 1.6);
   syncPassengers();
   updateHud(prompt);
 

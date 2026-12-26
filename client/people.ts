@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Pose, Sway } from '../shared/ragdoll';
 import { Solid, type V } from './solid';
 
 // The people of the river, built in code so shirts, headwear and pose are parameters and
@@ -15,6 +16,12 @@ export interface Person {
   wave: (t: number) => void;
   /** Both hands on a fishing rod held out in front, turned `lean` (-1 left to 1 right) and drawn back by `pull`, 0 to 1. */
   hold: (lean: number, pull: number) => void;
+  /** What turns at the hips: whatever is worn goes in here. */
+  trunk: THREE.Group;
+  /** Shaken: on a seat the trunk and arms swing and the legs stay; standing, it is added to the pose. */
+  sway: (s: Sway) => void;
+  /** Limp, as thrown, `k` 1, easing to standing straight at 0. The root stands HIP below the hips, turned `yaw`. */
+  limp: (pose: Pose, k: number, yaw: number) => void;
   /** The dancer only: `beat` counts the beats so far; `energy` 0 stands easy, 1 is all out. */
   dance: (beat: number, energy: number) => void;
 }
@@ -43,7 +50,8 @@ export function vestMesh(): THREE.Mesh {
 }
 
 const SKINS = ['#c48a62', '#b07650', '#d39b74'];
-const HIP = 0.82;
+export const HIP = 0.82;
+const DOWN = new THREE.Vector3(0, -1, 0);
 const KNEE = -0.39;
 
 /** The head on its neck, hips at y = 0: face, ears, and hair unless something covers it. */
@@ -166,6 +174,12 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
   const body = new THREE.Group();
   body.position.y = sit ? 0.08 : HIP;
   root.add(body);
+  // Sitting, the legs stay on the seat while the rest leans.
+  const seat = sit ? new THREE.Group() : body;
+  if (sit) {
+    seat.position.y = body.position.y;
+    root.add(seat);
+  }
 
   const torso = new Solid();
   const skull = child ? new Solid() : torso; // a child's head is bigger for the body, and turns
@@ -271,7 +285,7 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
   };
   const shins: THREE.Group[] = [];
   const legs = [-1, 1].map((x) => {
-    if (sit) return limb(body, [x * 0.088, 0, 0], (s) => {
+    if (sit) return limb(seat, [x * 0.088, 0, 0], (s) => {
       // A bent leg in one skin; a long skirt lies over both.
       const knee: V = [0, 0.012, 0.37];
       if (look === 'woman') s.tube([[0, 0, 0], [0, 0.02, 0.2], [0, 0.012, 0.36], [0, -0.06, 0.41], [0, -0.24, 0.42]], [0.098, 0.096, 0.09, 0.088, 0.084], cloth, 12);
@@ -316,6 +330,7 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
     arms[1].rotation.x = 0.95; // one hand back on the tiller
     arms[1].rotation.z = -0.25;
   }
+  const rest = arms.map((a) => a.rotation.clone());
   const reach = child ? [-1, 1].map((x) => jointed(limb, body, x, cloth, new THREE.Color('#d3a740'), skin)) : [];
   root.traverse((o) => { o.castShadow = false; });
 
@@ -326,11 +341,11 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
       const k = ((metres ?? 0) / 0.72) * Math.PI;
       const reach = metres === null ? 0 : look === 'woman' ? 0.3 : 0.5;
       const swing = Math.sin(k) * reach;
-      legs[0].rotation.x = swing;
-      legs[1].rotation.x = -swing;
+      legs[0].rotation.set(swing, 0, 0);
+      legs[1].rotation.set(-swing, 0, 0);
       // The leg coming forward bends to clear the ground.
-      shins[0].rotation.x = metres === null ? 0 : 0.1 + Math.max(0, -Math.cos(k)) * reach * 1.9;
-      shins[1].rotation.x = metres === null ? 0 : 0.1 + Math.max(0, Math.cos(k)) * reach * 1.9;
+      shins[0].rotation.set(metres === null ? 0 : 0.1 + Math.max(0, -Math.cos(k)) * reach * 1.9, 0, 0);
+      shins[1].rotation.set(metres === null ? 0 : 0.1 + Math.max(0, Math.cos(k)) * reach * 1.9, 0, 0);
       if (armed) {
         arms[0].rotation.set(-swing * 0.8, 0, 0);
         arms[1].rotation.set(swing * 0.8, 0, 0);
@@ -339,7 +354,35 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
       body.position.y = HIP + (metres === null ? 0 : Math.abs(Math.cos(k)) * 0.03 - 0.015);
     },
     wave(t) {
-      arms.forEach((a, i) => { a.rotation.x = -2.7 + 0.45 * Math.sin(t * 7 + i * 2); });
+      arms.forEach((a, i) => { a.rotation.set(-2.7 + 0.45 * Math.sin(t * 7 + i * 2), 0, 0); });
+    },
+    trunk: body,
+    sway({ trunk: [x, z], arms: [ax, az] }) {
+      if (!sit) {
+        body.rotation.x += x * 0.6;
+        body.rotation.z += z * 0.6;
+        return;
+      }
+      body.rotation.set(x, 0, z);
+      const out = Math.hypot(ax, az) * 0.6; // thrown wide to keep the balance
+      arms.forEach((a, i) => { a.rotation.set(rest[i].x - x * 0.5 - ax * 0.5 - out, 0, rest[i].z + az * 0.5 + (i ? 1 : -1) * out); });
+    },
+    limp({ across, up, arms: a, thighs, shins: s }, k, yaw) {
+      const y = new THREE.Vector3(...up);
+      const z = new THREE.Vector3(...across).cross(y).normalize();
+      const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(y, z), y, z));
+      const straight = new THREE.Quaternion();
+      const hang = (g: THREE.Object3D | undefined, way: V, from: THREE.Quaternion) => {
+        const turn = new THREE.Quaternion().setFromUnitVectors(DOWN, new THREE.Vector3(...way).applyQuaternion(from.clone().invert()));
+        g?.quaternion.copy(straight).slerp(turn, k);
+        return from.clone().multiply(turn);
+      };
+      for (const i of [0, 1]) {
+        hang(arms[i], a[i], q);
+        hang(shins[i], s[i], hang(legs[i], thighs[i], q));
+      }
+      body.position.set(0, HIP, 0);
+      body.quaternion.copy(straight).slerp(q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -yaw)), k);
     },
     hold(lean, pull) {
       body.rotation.set(-0.1 * pull, -0.35 * lean, 0);

@@ -426,6 +426,8 @@ export const SWIM_TIME = 75;
 /** Metres from the boat, and metres per second, at which they can be pulled back in. */
 export const REACH = 5;
 export const REACH_SPEED = 2;
+/** Seconds before anyone thrown can be pulled in: they have to land and come up first. */
+export const TUMBLE = 3;
 
 /** Someone goes over the side at (x, z). Null if nobody is aboard. */
 export function spill(g: GameState, x: number, z: number, now: number): Customer | null {
@@ -440,7 +442,7 @@ export function spill(g: GameState, x: number, z: number, now: number): Customer
 export function stepOverboard(g: GameState, x: number, z: number, speed: number, now: number): GameEvent[] {
   const events: GameEvent[] = [];
   for (const c of [...g.overboard]) {
-    const near = speed < REACH_SPEED && Math.hypot(c.fell!.x - x, c.fell!.z - z) < REACH;
+    const near = speed < REACH_SPEED && now - c.fell!.at > TUMBLE && Math.hypot(c.fell!.x - x, c.fell!.z - z) < REACH;
     if (!near && now - c.fell!.at < SWIM_TIME) continue;
     g.overboard.splice(g.overboard.indexOf(c), 1);
     if (near) {
