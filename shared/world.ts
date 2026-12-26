@@ -7,7 +7,8 @@ import { containBoat } from './islands';
 import { worldCollision, worldDocks, worldLayouts } from './city';
 import { villageRegions } from './villageManifest';
 import { createWake, emitWake, waterAt, type Wake } from './waves';
-import { HULLS, powerOf, type Look } from './rig';
+import { HULLS, powerOf, type HullKey, type Look } from './rig';
+import { overRamps } from './ramps';
 
 /** A boat pose a client asks the server to place its boat at. */
 export interface SpawnPose {
@@ -75,6 +76,10 @@ export interface Player {
   wake: Wake;
   game: GameState;
   events: GameEvent[];
+  /** While racing (shared/room.ts): the boat lent for it and her push, and held until the signal. */
+  craft?: HullKey;
+  power?: number;
+  held?: boolean;
 }
 
 /** The static collision of the village, built once and shared by every player. */
@@ -156,7 +161,7 @@ export class World {
     const p = this.players.get(id);
     if (!p) return;
     p.look = look;
-    p.boat.hull = HULLS[look.boat].shape;
+    p.boat.hull = HULLS[p.craft ?? look.boat].shape;
   }
 
   /**
@@ -179,12 +184,17 @@ export class World {
       x = pose.x + Math.cos(k * GOLDEN_ANGLE) * r;
       z = pose.z + Math.sin(k * GOLDEN_ANGLE) * r;
     }
-    p.boat.pos = [x, p.boat.pos[1], z];
+    this.putAt(p, { x, z, yaw: pose.yaw });
+    return true;
+  }
+
+  /** Put a boat exactly there, still and level. The caller answers for it being clear. */
+  putAt(p: Player, { x, z, yaw }: SpawnPose): void {
+    p.boat.pos = [x, 0, z];
     p.boat.vel = [0, 0, 0];
     p.boat.omega = [0, 0, 0];
-    p.boat.q = [0, Math.sin(pose.yaw / 2), 0, Math.cos(pose.yaw / 2)];
+    p.boat.q = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
     containBoat(p.boat);
-    return true;
   }
 
   /** Whether another player's boat is within BOAT_CONTACT of (x, z). */
@@ -204,8 +214,8 @@ export class World {
     const events = new Map<number, GameEvent[]>();
     for (const p of this.players.values()) {
       const input = inputs.get(p.id) ?? { throttle: 0, steer: 0 };
-      const water = (x: number, z: number, time: number) => waterAt(x, z, time, p.wake, 1);
-      stepBoat(p.boat, dt, this.t, p.look ? { ...input, power: powerOf(p.look) } : input, water);
+      const water = overRamps((x, z, time) => waterAt(x, z, time, p.wake, 1));
+      stepBoat(p.boat, dt, this.t, { throttle: p.held ? 0 : input.throttle, steer: input.steer, power: p.power ?? (p.look ? powerOf(p.look) : input.power) }, water);
       collidePillars(p.boat, this.geometry.pillars);
       collideWalls(p.boat, this.geometry.walls);
       holdStair(p.boat, this.geometry.docks, input.throttle, dt);

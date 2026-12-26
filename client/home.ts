@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DECK_Y } from '../shared/prefabs';
-import { CABINET, FIRE, FLOORS, FURNITURE, GARDEN, HOME, HOUSE, HOUSE_WALLS, LOGS, YARD, homeBerth, indoors, isletY, niche, restAt, type HouseWall } from '../shared/home';
+import { CABINET, FIRE, FLOORS, FURNITURE, GARDEN, HOME, HOUSE, HOUSE_WALLS, LOGS, WING, YARD, homeBerth, indoors, isletY, niche, restAt, type HouseWall } from '../shared/home';
 import { createBoat } from '../shared/boat';
 import type { Hoard, Thing } from '../shared/fishing';
 import { HULLS, lookOf, parkedOf, type HullKey, type Rig } from '../shared/rig';
@@ -15,7 +15,8 @@ import { batched, lightAtNight, weathered } from './weather';
 // y up, z out over the river.
 
 const Y = DECK_Y;
-const [WALL, TRIM, SHUTTER, LINING] = ['#7fb7a6', '#f3eddc', '#c8643a', '#efe4cb'];
+const [WALL, TRIM, SHUTTER, LINING, DADO] = ['#7fb7a6', '#f3eddc', '#c8643a', '#f1e7d0', '#a9c4b4'];
+const [TILE, RIDGE] = ['#8f4733', '#672c1f'];
 
 /** One solid for each kind of surface, so the whole house is a handful of draw calls. */
 class Kit {
@@ -51,8 +52,27 @@ function wall(k: Kit, w: HouseWall): void {
   const face = (from: number, to: number, y0: number, y1: number) => {
     if (to - from < 0.01 || y1 - y0 < 0.01) return;
     const [t, y, size]: [number, number, V] = [(from + to) / 2, (y0 + y1) / 2, [to - from, y1 - y0, 0.07]];
-    k.of(w.inside ? 'Room' : 'WallPaint').box(at(t, y, 0.036), size, w.inside ? LINING : WALL, [0, turn, 0]);
-    k.of('Room').box(at(t, y, -0.036), size, LINING, [0, turn, 0]);
+    if (!w.inside) {
+      k.of('WallPaint').box(at(t, y, 0.036), size, WALL, [0, turn, 0]);
+      // A sill board along the foot, and a plate under the eaves.
+      if (!y0) k.of('Plain').box(at(t, 0.1, 0.09), [to - from, 0.2, 0.05], TRIM, [0, turn, 0]);
+      if (y1 === HOUSE.eaves) k.of('Plain').box(at(t, y1 - 0.07, 0.09), [to - from, 0.14, 0.05], TRIM, [0, turn, 0]);
+    }
+    // Within, panelled to the sill under a rail, plastered above, with a cornice.
+    for (const e of w.inside ? [-1, 1] : [-1]) {
+      const room = k.of('Room');
+      const strip = (a: number, b: number, thick: number, color: string) => {
+        const [lo, hi] = [Math.max(a, y0), Math.min(b, y1)];
+        if (hi - lo > 0.005) room.box(at(t, (lo + hi) / 2, e * (0.036 + thick / 2 - 0.035)), [to - from, hi - lo, thick], color, [0, turn, 0]);
+      };
+      strip(0, 0.88, 0.07, DADO);
+      strip(0.88, HOUSE.eaves, 0.07, LINING);
+      strip(0, 0.13, 0.1, TRIM);
+      strip(0.86, 0.93, 0.11, TRIM);
+      strip(HOUSE.eaves - 0.11, HOUSE.eaves, 0.12, TRIM);
+      const n = Math.floor((to - from) / 0.32);
+      if (!y0) for (let i = 1; i < n; i++) room.box(at(from + ((to - from) * i) / n, 0.49, e * 0.074), [0.03, Math.min(0.72, y1 - 0.14), 0.012], '#bcd3c5', [0, turn, 0]);
+    }
   };
   const holes = [
     ...(w.doors ?? []).map(([t, wide]) => ({ t, wide, y0: 0, y1: 2.1 })),
@@ -68,15 +88,37 @@ function wall(k: Kit, w: HouseWall): void {
     const trim = k.of('Plain');
     for (const e of [-1, 1]) trim.box(at(t + (e * wide) / 2, (y0 + y1) / 2, 0), [0.08, y1 - y0, 0.2], TRIM, [0, turn, 0]);
     trim.box(at(t, y1, 0), [wide + 0.2, 0.09, 0.22], TRIM, [0, turn, 0]);
+    // Over it a fretwork transom, to let the breeze through: a sun with its rays, outside only.
+    if (!w.inside) {
+      const [lo, hi] = [y1 + 0.09, y1 + 0.42];
+      trim.box(at(t, (lo + hi) / 2, 0.075), [wide, hi - lo, 0.02], '#3d5a52', [0, turn, 0]);
+      for (const y of [lo, hi]) trim.box(at(t, y, 0.1), [wide + 0.1, 0.04, 0.05], TRIM, [0, turn, 0]);
+      const rays = Math.round(wide / 0.16);
+      for (let i = 0; i <= rays; i++) trim.bar(at(t + (i / rays - 0.5) * wide * 0.3, lo, 0.1), at(t + (i / rays - 0.5) * wide, hi, 0.1), 0.028, 0.03, TRIM);
+    }
     if (!y0) {
-      // The door stands open against the wall outside.
-      if (!w.inside) trim.box(at(t + wide / 2 + wide * 0.46, 1.03, 0.13), [wide * 0.88, 2.02, 0.05], SHUTTER, [0, turn, 0]);
+      // The door stands open against the wall outside: framed, two carved panels, a brass ring.
+      if (!w.inside) {
+        const c = t + wide / 2 + wide * 0.46;
+        trim.box(at(c, 1.03, 0.13), [wide * 0.88, 2.02, 0.05], SHUTTER, [0, turn, 0]);
+        for (const [y, h] of [[0.55, 0.72], [1.48, 0.86]]) {
+          trim.box(at(c, y, 0.16), [wide * 0.62, h, 0.02], '#a94f2b', [0, turn, 0]);
+          trim.box(at(c, y, 0.172), [wide * 0.4, h * 0.62, 0.02], '#e09a4e', [0, turn, 0]);
+          trim.box(at(c, y, 0.185), [0.2, 0.2, 0.02], '#f0d29a', [0, turn, Math.PI / 4]);
+        }
+        trim.ball(at(c + wide * 0.36, 1.02, 0.18), 0.04, '#e0b040', [1, 1, 1], 8);
+      }
       continue;
     }
     trim.box(at(t, y0, 0.04), [wide + 0.24, 0.07, 0.3], TRIM, [0, turn, 0]);
     trim.box(at(t, (y0 + y1) / 2, 0), [0.04, y1 - y0, 0.05], TRIM, [0, turn, 0]);
     trim.box(at(t, y0 + (y1 - y0) * 0.68, 0), [wide, 0.04, 0.05], TRIM, [0, turn, 0]);
     // Louvred shutters folded back outside, a curtain gathered at each side within.
+    if (!w.inside) {
+      // A flower box under the sill.
+      trim.box(at(t, y0 - 0.2, 0.24), [wide * 0.86, 0.2, 0.24], '#8a5a34', [0, turn, 0]);
+      for (let i = 0; i < wide * 9; i++) trim.ball(at(t + ((i + 0.5) / (wide * 9) - 0.5) * wide * 0.8, y0 - 0.05 + 0.05 * Math.sin(i * 2.3), 0.24 + 0.05 * Math.cos(i * 3.1)), 0.075, ['#3f7a3a', '#e8557f', '#4d8a42', '#f2b63a'][i % 4], [1, 0.85, 1], 6);
+    }
     for (const e of [-1, 1]) {
       const c = t + e * (wide / 2 + wide * 0.23);
       trim.box(at(c, (y0 + y1) / 2, 0.1), [wide * 0.44, y1 - y0, 0.035], SHUTTER, [0, turn, 0]);
@@ -92,7 +134,7 @@ function house(k: Kit): void {
   for (const w of HOUSE_WALLS) wall(k, w);
   const { u: U, v0, v1, eaves, ridge } = HOUSE;
   const vm = (v0 + v1) / 2;
-  const [paint, plain, room, roof] = [k.of('WallPaint'), k.of('Plain'), k.of('Room'), k.of('RoofBlue')];
+  const [paint, plain, room, roof] = [k.of('WallPaint'), k.of('Plain'), k.of('Room'), k.of('Shingle')];
   for (const [u, v] of [[-U, v0], [U, v0], [-U, v1], [U, v1]]) plain.box([u, Y + eaves / 2, v], [0.2, eaves, 0.2], TRIM);
   // Floor and ceiling.
   room.box([0, Y + 0.012, vm], [U * 2 - 0.1, 0.02, v1 - v0 - 0.1], '#a9764a');
@@ -108,18 +150,38 @@ function house(k: Kit): void {
   const fall = (ridge - eaves) / (v1 - vm);
   const slope = (a: [v: number, y: number], b: [v: number, y: number]) => {
     const w = U + over;
-    for (const [d, c, s] of [[0.09, '#3f78a8', roof], [0, '#caa77a', k.of('Beam')]] as const) s.quad([-w, Y + a[1] + d, a[0]], [w, Y + a[1] + d, a[0]], [w, Y + b[1] + d, b[0]], [-w, Y + b[1] + d, b[0]], c, true);
+    for (const [d, c, s] of [[0.09, TILE, roof], [0, '#caa77a', k.of('Beam')]] as const) s.quad([-w, Y + a[1] + d, a[0]], [w, Y + a[1] + d, a[0]], [w, Y + b[1] + d, b[0]], [-w, Y + b[1] + d, b[0]], c, true);
     for (const e of [-1, 1]) plain.bar([e * w, Y + a[1] + 0.02, a[0]], [e * w, Y + b[1] + 0.02, b[0]], 0.05, 0.24, TRIM);
   };
   slope([vm, ridge], [v0 - over, eaves - fall * over]);
   slope([vm, ridge], [v1, eaves]);
   slope([v1, eaves], [15.5, eaves - 0.35]);
-  plain.bar([-U - over, Y + ridge + 0.12, vm], [U + over, Y + ridge + 0.12, vm], 0.34, 0.1, '#33628c');
+  plain.bar([-U - over, Y + ridge + 0.12, vm], [U + over, Y + ridge + 0.12, vm], 0.34, 0.1, RIDGE);
   for (const e of [-1, 1]) plain.bar([-U - over, Y + ridge + 0.1, vm], [-U - over - 0.0, Y + ridge + 0.75, vm + e * 0.5], 0.06, 0.12, TRIM), plain.bar([U + over, Y + ridge + 0.1, vm], [U + over, Y + ridge + 0.75, vm + e * 0.5], 0.06, 0.12, TRIM); // crossed finials
+  // Along the ridge a row of carved crests; under the gables' bargeboards a fringe.
+  for (let u = -U - 0.3; u <= U + 0.31; u += 0.53) plain.lathe([u, Y + ridge + 0.15, vm], [[0.07, 0], [0.09, 0.05], [0.03, 0.14], [0.055, 0.2], [0.005, 0.3]], RIDGE, 7);
+  for (const s of [-1, 1]) for (const e of [-1, 1]) for (let i = 1; i < 12; i++) {
+    const q = i / 12;
+    plain.box([s * (U + over), Y + ridge - q * (ridge - eaves) - 0.16, vm + e * q * (v1 - vm)], [0.045, 0.17, 0.17], TRIM, [Math.PI / 4, 0, 0]);
+  }
+  frontGable(k);
+  wing(k);
   // Porch posts with brackets, and a carved fascia.
   for (const u of [-5.4, -2, 2, 5.4]) {
     plain.box([u, Y + 1.18, 15.2], [0.13, 2.36, 0.13], TRIM);
     for (const e of [-1, 1]) plain.bar([u, Y + 1.85, 15.2], [u + e * 0.45, Y + 2.3, 15.2], 0.06, 0.06, TRIM);
+  }
+  // Turned balusters of the frieze between them, and ferns hung from it.
+  for (const [a, b] of [[-5.4, -2], [2, 5.4]]) {
+    plain.bar([a, Y + 2.02, 15.2], [b, Y + 2.02, 15.2], 0.06, 0.05, TRIM);
+    for (let u = a + 0.17; u < b; u += 0.17) plain.box([u, Y + 2.17, 15.2], [0.045, 0.27, 0.045], TRIM);
+    const u = (a + b) / 2;
+    plain.rod([u, Y + 1.72, 15.2], [u, Y + 2, 15.2], 0.008, 0.008, '#3a3a34', 4);
+    plain.lathe([u, Y + 1.5, 15.2], [[0.03, 0], [0.15, 0.08], [0.17, 0.2], [0.01, 0.2]], '#8a5a34', 12);
+    for (let i = 0; i < 16; i++) {
+      const [w, r] = [i * 2.4, 0.2 + 0.1 * ((i * 0.618) % 1)];
+      plain.tube([[u, Y + 1.7, 15.2], [u + Math.cos(w) * r * 0.7, Y + 1.82, 15.2 + Math.sin(w) * r * 0.7], [u + Math.cos(w) * r * 1.4, Y + 1.5, 15.2 + Math.sin(w) * r * 1.4]], [[0.015, 0.01], [0.045, 0.01], [0.01, 0.006]], i % 2 ? '#4f8a3c' : '#6aa348', 5, 0.3);
+    }
   }
   plain.box([0, Y + eaves - 0.42, 15.52], [(U + over) * 2, 0.2, 0.05], TRIM);
   for (let u = -U - over + 0.15; u < U + over; u += 0.3) plain.box([u, Y + eaves - 0.55, 15.52], [0.15, 0.15, 0.04], TRIM, [0, 0, Math.PI / 4]);
@@ -127,14 +189,81 @@ function house(k: Kit): void {
   k.of('Lit').ball([0, Y + 2.1, 14], 0.13, '#fff1cf', [1, 1, 1], 12);
   plain.rod([0, Y + 2.2, 14], [0, Y + 2.5, 14], 0.012, 0.012, '#222', 5);
   plain.lathe([3.4, Y + 4.1, 7.6], [[0.02, 0], [0.3, 0.06], [0.46, 0.18]], '#d5d8da', 18);
-  k.of('Pile').box([-8.1, Y - 0.15, 7.4], [2, 0.2, 2], '#9a7a55');
-  for (const [u, v] of [[-8.9, 6.6], [-8.9, 8.2]]) k.of('Pile').rod([u, -4, v], [u, Y - 0.2, v], 0.13, 0.12, '#7a6248', 8);
-  plain.lathe([-8.1, Y - 0.05, 7.4], [[0.75, 0], [0.8, 0.1], [0.77, 0.5], [0.8, 0.55], [0.77, 1], [0.8, 1.05], [0.76, 1.5], [0.3, 1.75], [0.01, 1.78]], '#2f74a8', 22);
+  k.of('Pile').box([-12.3, Y - 0.15, 7.4], [2, 0.2, 2], '#9a7a55');
+  for (const [u, v] of [[-13.1, 6.6], [-13.1, 8.2], [-11.5, 6.6], [-11.5, 8.2]]) k.of('Pile').rod([u, -4, v], [u, Y - 0.2, v], 0.13, 0.12, '#7a6248', 8);
+  plain.lathe([-12.3, Y - 0.05, 7.4], [[0.75, 0], [0.8, 0.1], [0.77, 0.5], [0.8, 0.55], [0.77, 1], [0.8, 1.05], [0.76, 1.5], [0.3, 1.75], [0.01, 1.78]], '#2f74a8', 22);
+}
+
+/** The gable over the front steps, let into the porch roof: a rising sun in fretwork. */
+function frontGable(k: Kit): void {
+  const { eaves, ridge, v0, v1 } = HOUSE;
+  const [plain, roof] = [k.of('Plain'), k.of('Shingle')];
+  const [wide, low, high, front] = [2.1, eaves - 0.35, 3.9, 16];
+  // Where its slopes run into the porch roof, the break above the front wall, and the main roof.
+  const pitch = (ridge - eaves) / ((v1 - v0) / 2);
+  const [back, turn] = [v1 - (high - eaves) / pitch, (wide * (high - eaves)) / (high - low)];
+  for (const [lift, c, s] of [[0.09, TILE, roof], [0, '#caa77a', k.of('Beam')]] as const) for (const e of [-1, 1]) {
+    const p = ([u, y, v]: V): V => [u * e, Y + y + lift, v];
+    const [top, end, bend, foot, eave] = ([[0, high, front], [0, high, back], [turn, eaves, v1], [wide, low, 15.5], [wide, low, front]] as V[]).map(p);
+    s.quad(top, end, bend, foot, c, true);
+    s.quad(top, foot, eave, eave, c, true);
+  }
+  const [y0, y1] = [Y + low, Y + high];
+  plain.quad([-wide + 0.15, y0, 15.7], [wide - 0.15, y0, 15.7], [0, y1 - 0.12, 15.7], [0, y1 - 0.12, 15.7], '#5f9a8a', true);
+  for (const r of [0.34, 0.42]) for (let i = 0; i < 14; i++) {
+    const [a, b] = [i, i + 1].map((q) => (q / 14) * Math.PI);
+    plain.bar([Math.cos(a) * r, y0 + 0.12 + Math.sin(a) * r, 15.74], [Math.cos(b) * r, y0 + 0.12 + Math.sin(b) * r, 15.74], 0.05, 0.05, r < 0.4 ? '#e8b13a' : TRIM);
+  }
+  for (let i = 0; i <= 12; i++) {
+    const a = (i / 12) * Math.PI;
+    // Each ray as far as the bargeboard.
+    const far = Math.min(1.75, (high - low - 0.3) / (Math.sin(a) + ((high - low) / wide) * Math.abs(Math.cos(a)) + 1e-6));
+    plain.bar([Math.cos(a) * 0.44, y0 + 0.12 + Math.sin(a) * 0.44, 15.74], [Math.cos(a) * far, y0 + 0.12 + Math.sin(a) * far, 15.74], i % 2 ? 0.05 : 0.09, 0.04, i % 2 ? '#e8b13a' : TRIM);
+  }
+  plain.box([0, y0 + 0.04, 15.76], [wide * 2, 0.16, 0.1], TRIM);
+  for (const e of [-1, 1]) {
+    plain.bar([0, y1 + 0.02, front], [e * wide, y0 + 0.02, front], 0.06, 0.24, TRIM);
+    for (let i = 1; i < 9; i++) plain.box([(e * wide * i) / 9, y1 - ((y1 - y0) * i) / 9 - 0.16, front], [0.15, 0.15, 0.045], TRIM, [0, 0, Math.PI / 4]);
+    plain.bar([0, y1 + 0.05, front], [e * 0.36, y1 + 0.62, front], 0.1, 0.06, TRIM); // crossed horns
+  }
+  plain.bar([0, y1 + 0.12, front], [0, y1 + 0.12, back], 0.28, 0.1, RIDGE);
+}
+
+/** The kitchen wing's own roof, gable and floor; its walls are among HOUSE_WALLS. */
+function wing(k: Kit): void {
+  const { u0, v0, v1, ridge } = WING;
+  const { u: U, eaves } = HOUSE;
+  const [plain, room] = [k.of('Plain'), k.of('Room')];
+  const [vm, um, over] = [(v0 + v1) / 2, (u0 - U) / 2, 0.55];
+  const fall = (ridge - eaves) / (v1 - vm);
+  for (const [d, c, s] of [[0.09, TILE, k.of('Shingle')], [0, '#caa77a', k.of('Beam')]] as const) for (const e of [-1, 1]) {
+    s.quad([u0 - over, Y + ridge + d, vm], [-U, Y + ridge + d, vm], [-U, Y + eaves - over * fall + d, vm + e * (v1 - vm + over)], [u0 - over, Y + eaves - over * fall + d, vm + e * (v1 - vm + over)], c, true);
+  }
+  k.of('WallPaint').quad([u0, Y + eaves, v0], [u0, Y + eaves, v1], [u0, Y + ridge, vm], [u0, Y + ridge, vm], WALL, true);
+  plain.bar([u0 - over, Y + ridge + 0.12, vm], [-U, Y + ridge + 0.12, vm], 0.3, 0.1, RIDGE);
+  for (const e of [-1, 1]) {
+    const low: V = [u0 - over, Y + eaves - over * fall + 0.02, vm + e * (v1 - vm + over)];
+    plain.bar([u0 - over, Y + ridge + 0.02, vm], low, 0.05, 0.22, TRIM);
+    plain.bar(low, [-U, low[1], low[2]], 0.05, 0.16, TRIM);
+    plain.bar([u0 - over, Y + ridge + 0.05, vm], [u0 - over, Y + ridge + 0.6, vm + e * 0.36], 0.06, 0.1, TRIM);
+    plain.box([u0, Y + eaves / 2, e > 0 ? v1 : v0], [0.2, eaves, 0.2], TRIM);
+  }
+  // A round vent in the gable, and the hob's flue.
+  for (let i = 0; i < 12; i++) plain.bar([u0 - 0.03, Y + eaves + 0.55, vm], [u0 - 0.03, Y + eaves + 0.55 + Math.sin(i * 0.524) * 0.36, vm + Math.cos(i * 0.524) * 0.36], 0.04, 0.04, TRIM);
+  plain.add(new THREE.TorusGeometry(0.38, 0.045, 6, 20), TRIM, new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(u0 - 0.03, Y + eaves + 0.55, vm), true);
+  plain.rod([-8.95, Y + 2.8, 7.1], [-8.95, Y + 4.25, 7.1], 0.11, 0.11, '#9aa1a5', 12);
+  plain.lathe([-8.95, Y + 4.3, 7.1], [[0.2, 0], [0.02, 0.14]], '#7d8488', 12);
+  // Tiles underfoot, in two shades.
+  for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) {
+    const [du, dv] = [(-U - u0) / 9, (v1 - v0) / 9];
+    room.box([u0 + (i + 0.5) * du, Y + 0.012, v0 + (j + 0.5) * dv], [du - 0.012, 0.02, dv - 0.012], (i + j) % 2 ? '#d9cdb4' : '#b4664a');
+  }
+  room.box([um, Y + eaves, vm], [-U - u0, 0.06, v1 - v0], '#f4eedf');
 }
 
 function inside(k: Kit): void {
   const [s, lit] = [k.of('Room'), k.of('Lit')];
-  const { bed, wardrobe, kitchen, table, sofa, shelf, cabinet } = FURNITURE;
+  const { bed, wardrobe, kitchen, table, sofa, shelf, cabinet, fridge, desk, coffee, plant, bedside, dresser } = FURNITURE;
   const legs = ({ u, v, w, d }: { u: number; v: number; w: number; d: number }, h: number, c: string) => {
     for (const e of [-1, 1]) for (const f of [-1, 1]) s.rod([u + e * (w / 2 - 0.08), Y, v + f * (d / 2 - 0.08)], [u + e * (w / 2 - 0.08), Y + h, v + f * (d / 2 - 0.08)], 0.03, 0.035, c, 8);
   };
@@ -171,6 +300,76 @@ function inside(k: Kit): void {
   s.lathe([table.u, Y + 0.76, table.v], [[0.05, 0], [0.09, 0.04], [0.09, 0.1], [0.03, 0.15], [0.01, 0.18]], '#e9e6dc', 16);
   for (const [a, b] of [[-0.45, 0.2], [0.42, -0.18]]) s.lathe([table.u + a, Y + 0.76, table.v + b], [[0.03, 0], [0.042, 0.07], [0.036, 0.07], [0.028, 0.01]], '#dfe9e8', 12);
   for (const [a, c] of [[-0.18, '#d9402f'], [-0.08, '#e8b13a'], [-0.13, '#7a9a35']] as const) s.ball([table.u + a + 0.45, Y + 0.8, table.v + 0.2 + (a + 0.13)], 0.045, c, [1, 1, 1], 10);
+  // Chairs drawn up to it, their backs carved.
+  for (const [a, b, turn] of [[-0.32, 0.62, Math.PI], [0.32, 0.62, Math.PI], [-0.32, -0.62, 0], [0.32, -0.62, 0]]) {
+    const [u, v, back] = [table.u + a, table.v + b, turn ? 1 : -1];
+    s.pad([u, Y + 0.45, v], [0.4, 0.05, 0.38], 0.02, '#c98a4b');
+    for (const e of [-1, 1]) {
+      s.rod([u + e * 0.17, Y, v - back * 0.15], [u + e * 0.17, Y + 0.44, v - back * 0.15], 0.018, 0.022, '#7a4a2a', 6);
+      s.rod([u + e * 0.17, Y, v + back * 0.17], [u + e * 0.17, Y + 0.98, v + back * 0.21], 0.02, 0.02, '#7a4a2a', 6);
+    }
+    for (const y of [0.66, 0.92]) s.pad([u, Y + y, v + back * 0.2], [0.36, 0.09, 0.025], 0.01, '#8a5a34');
+    for (const e of [-0.09, 0, 0.09]) s.box([u + e, Y + 0.79, v + back * 0.2], [0.03, 0.2, 0.015], '#8a5a34');
+  }
+  // Refrigerator, hood over the hob, pans on a rail, tiles behind the worktop.
+  s.pad([fridge.u, Y + 0.88, fridge.v], [fridge.w, 1.76, fridge.d], 0.05, '#e9eceb');
+  for (const [y, h] of [[0.58, 1.08], [1.46, 0.56]]) s.pad([fridge.u + fridge.w / 2 + 0.01, Y + y, fridge.v], [0.035, h, fridge.d - 0.05], 0.015, '#f6f8f7');
+  for (const [y, h] of [[0.85, 0.36], [1.36, 0.22]]) s.pad([fridge.u + fridge.w / 2 + 0.05, Y + y, fridge.v - 0.27], [0.025, h, 0.025], 0.008, '#a9b0b4');
+  for (const [a, y, c] of [[0.05, 1.52, '#e2b22c'], [0.16, 1.42, '#c8643a'], [0.12, 1.02, '#3f6f8e']] as const) s.box([fridge.u + fridge.w / 2 + 0.03, Y + y, fridge.v + a], [0.01, 0.07, 0.06], c);
+  s.lathe([kitchen.u - 0.02, Y + 1.58, kitchen.v - 0.65], [[0.4, 0], [0.4, 0.06], [0.14, 0.34], [0.12, 1.1]], '#b5bcc0', 4, false);
+  for (let i = 0; i < 13; i++) for (let j = 0; j < 3; j++) s.box([kitchen.u - 0.305, Y + 1.0 + j * 0.155, kitchen.v - 1.2 + i * 0.2], [0.012, 0.145, 0.19], (i + j) % 2 ? '#f4efe2' : '#7fb0ae');
+  s.rod([-7.7, Y + 2.2, 6.2], [-6.9, Y + 2.2, 6.2], 0.012, 0.012, '#7d6a4a', 6);
+  for (const [i, c] of ['#3a3f45', '#b06a3a', '#c9ced1'].entries()) {
+    s.rod([-7.6 + i * 0.3, Y + 1.92, 6.2], [-7.6 + i * 0.3, Y + 2.2, 6.2], 0.01, 0.01, '#55504a', 5);
+    s.add(new THREE.CylinderGeometry(0.13 - i * 0.015, 0.11 - i * 0.015, 0.05, 16), c, place([-7.6 + i * 0.3, Y + 1.8, 6.19], [Math.PI / 2, 0, 0]), true);
+  }
+  // Coffee table with a tray, a newspaper and a bowl.
+  s.pad([coffee.u, Y + 0.4, coffee.v], [coffee.w, 0.05, coffee.d], 0.02, '#9a6536');
+  s.pad([coffee.u, Y + 0.16, coffee.v], [coffee.w - 0.12, 0.03, coffee.d - 0.14], 0.01, '#8a5a34');
+  legs(coffee, 0.39, '#7a4a2a');
+  s.lathe([coffee.u, Y + 0.425, coffee.v - 0.25], [[0.05, 0], [0.12, 0.05], [0.14, 0.09], [0.12, 0.08], [0.02, 0.02]], '#c9973f', 16);
+  s.box([coffee.u + 0.02, Y + 0.432, coffee.v + 0.25], [0.26, 0.012, 0.36], '#e9e6dc', [0, 0.25, 0]);
+  s.box([coffee.u + 0.02, Y + 0.44, coffee.v + 0.3], [0.2, 0.004, 0.12], '#7d8488', [0, 0.25, 0]);
+  // Desk under the window: the radio, a lamp, books; its chair.
+  s.pad([desk.u, Y + 0.74, desk.v], [desk.w, 0.05, desk.d], 0.015, '#8a5a34');
+  legs(desk, 0.72, '#6a3f22');
+  s.pad([desk.u + 0.55, Y + 0.6, desk.v], [0.5, 0.24, desk.d - 0.08], 0.015, '#96602f');
+  s.pad([desk.u - 0.5, Y + 0.89, desk.v - 0.05], [0.44, 0.25, 0.16], 0.03, '#b5483a');
+  s.add(new THREE.CylinderGeometry(0.08, 0.08, 0.02, 16), '#2a2522', place([desk.u - 0.6, Y + 0.89, desk.v + 0.035], [Math.PI / 2, 0, 0]), true);
+  s.box([desk.u - 0.42, Y + 0.92, desk.v + 0.035], [0.17, 0.07, 0.01], '#f0e4bd');
+  for (const [i, c] of ['#3f6f8e', '#7a9a55', '#c8643a', '#e2b22c', '#6a3f6a'].entries()) s.box([desk.u + 0.32 + i * 0.055, Y + 0.89, desk.v - 0.12], [0.045, 0.22 + 0.03 * (i % 3), 0.17], c);
+  s.pad([desk.u - 0.05, Y + 0.45, desk.v + 0.55], [0.42, 0.06, 0.38], 0.02, '#c98a4b');
+  for (const e of [-1, 1]) for (const f of [-1, 1]) s.rod([desk.u - 0.05 + e * 0.17, Y, desk.v + 0.55 + f * 0.15], [desk.u - 0.05 + e * 0.15, Y + 0.43, desk.v + 0.55 + f * 0.13], 0.018, 0.02, '#7a4a2a', 6);
+  // A palm in a glazed jar.
+  s.lathe([plant.u, Y, plant.v], [[0.12, 0], [0.2, 0.18], [0.2, 0.32], [0.14, 0.4], [0.17, 0.43], [0.01, 0.4]], '#35607a', 18);
+  for (let i = 0; i < 13; i++) {
+    const [a, up] = [i * 2.4, 1.05 + 0.35 * ((i * 0.618) % 1)];
+    s.tube([[plant.u, Y + 0.4, plant.v], [plant.u + Math.cos(a) * 0.12, Y + up, plant.v + Math.sin(a) * 0.12], [plant.u + Math.cos(a) * 0.36, Y + up - 0.12, plant.v + Math.sin(a) * 0.36]], [[0.012, 0.008], [0.06, 0.008], [0.008, 0.005]], i % 2 ? '#3f7a3a' : '#5c9a48', 6, 0.3);
+  }
+  // Bedroom: a table and lamp by the bed, a dresser with its looking-glass, a mat.
+  s.pad([bedside.u, Y + 0.26, bedside.v], [bedside.w, 0.52, bedside.d], 0.02, '#8a5a34');
+  s.box([bedside.u, Y + 0.36, bedside.v - bedside.d / 2 - 0.005], [0.34, 0.16, 0.02], '#a06c40');
+  s.lathe([bedside.u, Y + 0.52, bedside.v], [[0.07, 0], [0.03, 0.05], [0.05, 0.12], [0.015, 0.2]], '#3f8f8a', 12);
+  lit.lathe([bedside.u, Y + 0.72, bedside.v], [[0.13, 0], [0.08, 0.16]], '#ffe6b0', 14);
+  s.pad([dresser.u, Y + 0.38, dresser.v], [dresser.w, 0.76, dresser.d], 0.02, '#8a5a34');
+  for (const e of [-1, 1]) for (const y of [0.22, 0.54]) {
+    s.pad([dresser.u + e * 0.28, Y + y, dresser.v + dresser.d / 2], [0.5, 0.27, 0.025], 0.01, '#a06c40');
+    s.ball([dresser.u + e * 0.28, Y + y, dresser.v + dresser.d / 2 + 0.025], 0.018, '#d9b24a', [1, 1, 1], 7);
+  }
+  s.tube([[dresser.u + 0.36, Y + 0.76, dresser.v], [dresser.u + 0.36, Y + 1.0, dresser.v - 0.02], [dresser.u + 0.36, Y + 1.24, dresser.v - 0.04]], [[0.05, 0.015], [0.19, 0.016], [0.06, 0.015]], '#c9973f', 18);
+  s.tube([[dresser.u + 0.36, Y + 0.84, dresser.v + 0.01], [dresser.u + 0.36, Y + 1.0, dresser.v], [dresser.u + 0.36, Y + 1.18, dresser.v - 0.02]], [[0.05, 0.016], [0.155, 0.017], [0.06, 0.016]], '#bcd8e2', 18);
+  for (const [i, c] of ['#d98aa8', '#7fb0ae', '#e2b84c'].entries()) s.lathe([dresser.u - 0.4 + i * 0.14, Y + 0.76, dresser.v], [[0.035, 0], [0.04, 0.07], [0.015, 0.1], [0.018, 0.13]], c, 10);
+  s.pad([3.0, Y + 0.035, 8.7], [1.5, 0.02, 1.1], 0.008, '#2f6f6d');
+  s.pad([3.0, Y + 0.044, 8.7], [1.26, 0.016, 0.86], 0.006, '#e9dcc0');
+  s.pad([3.0, Y + 0.052, 8.7], [0.9, 0.014, 0.5], 0.005, '#c8643a');
+  // Overhead: dark beams across the ceiling. On the wall a brass gong, a clock and a rack of hats.
+  for (const v of [7.3, 8.95, 10.6, 12.1]) s.box([0, Y + 2.62, v], [HOUSE.u * 2 - 0.15, 0.13, 0.13], '#6a4327');
+  for (const u of [-8, -6.4]) s.box([u, Y + 2.62, (WING.v0 + WING.v1) / 2], [0.12, 0.13, WING.v1 - WING.v0 - 0.15], '#6a4327');
+  s.add(new THREE.CylinderGeometry(0.3, 0.3, 0.05, 28), '#c9973f', place([-3.95, Y + 1.72, 12.47], [Math.PI / 2, 0, 0]), true).ball([-3.95, Y + 1.72, 12.44], 0.09, '#e6bd62', [1, 1, 0.6], 12);
+  s.add(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 24), '#6a3f22', place([-0.95, Y + 2.3, 6.1], [Math.PI / 2, 0, 0]), true);
+  s.add(new THREE.CylinderGeometry(0.145, 0.145, 0.045, 24), '#f7f3e6', place([-0.95, Y + 2.3, 6.105], [Math.PI / 2, 0, 0]), true);
+  s.box([-0.95, Y + 2.345, 6.135], [0.014, 0.09, 0.008], '#222');
+  s.box([-0.915, Y + 2.3, 6.135], [0.07, 0.014, 0.008], '#222');
   // Settee and cushions.
   s.pad([sofa.u, Y + 0.3, sofa.v], [sofa.w, 0.26, sofa.d], 0.07, '#3f6f8e');
   s.pad([sofa.u - sofa.w / 2 + 0.1, Y + 0.62, sofa.v], [0.2, 0.62, sofa.d], 0.08, '#386480');
@@ -212,9 +411,9 @@ function inside(k: Kit): void {
     colors.forEach((c, i) => s.box([u + face * 0.018, Y + y + h / 2 - (h * (i + 0.5)) / colors.length, v], [0.01, h / colors.length, w], c));
   };
   picture(1.78, 1.6, 7.2, 0.9, 0.6, ['#f0b04a', '#e07a4a', '#35607a', '#24475c'], 1);
-  picture(-4.9, 1.65, 10.95, 0.62, 0.5, ['#a9d2e4', '#dfe9e8', '#5f8a4a'], 1);
+  picture(1.6, 1.85, 11.3, 1.1, 0.5, ['#a9d2e4', '#dfe9e8', '#5f8a4a'], -1);
   // Hanging lamps and a fan.
-  for (const [u, v] of [[-2.2, 8.2], [-2.6, 10.9], [3.3, 9.2]]) {
+  for (const [u, v] of [[-7, 8.6], [-2.6, 10.9], [3.3, 9.2], [-3.1, 7.9]]) {
     s.rod([u, Y + 2.15, v], [u, Y + 2.67, v], 0.01, 0.01, '#222', 4);
     s.lathe([u, Y + 1.98, v], [[0.2, 0], [0.16, 0.1], [0.04, 0.18]], '#c98a4a', 16);
     lit.ball([u, Y + 2.0, v], 0.07, '#fff1cf', [1, 0.8, 1], 10);
@@ -254,6 +453,12 @@ function decks(k: Kit): void {
     rail([e * 1.15, g.y0, g.v0], [e * 1.15, g.y1, g.v1]);
     rail([e * 1.2, steps.y0, steps.v0], [e * 1.2, steps.y1, steps.v1]);
   }
+  // Braces between the piles under the deck.
+  for (const v of [d.v0 + 0.4, d.v1 - 0.4]) for (let u = d.u0 + 0.3; u < d.u1 - 3; u += 3.5) {
+    pile.bar([u, 0.5, v], [u + 3.4, d.y0 - 0.35, v], 0.07, 0.1, '#7a6248');
+    pile.bar([u + 3.4, 0.5, v], [u, d.y0 - 0.35, v], 0.07, 0.1, '#7a6248');
+  }
+  sunDeck(k);
   // Along the jetty: cleats, tyres to lie against, and lamps.
   for (const v of [21.6, 27, 32.4]) for (const e of [-1, 1]) {
     plain.rod([e * 1.02, j.y0 + 0.07, v - 1.3], [e * 1.02, j.y0 + 0.07, v - 0.95], 0.03, 0.03, '#3a3f45', 8);
@@ -285,6 +490,63 @@ function decks(k: Kit): void {
     const v = 7.4 + i * 0.8;
     plain.quad([7.3, Y + 1.9, v], [7.3, Y + 1.9, v + 0.6], [7.42, Y + 1.15, v + 0.56], [7.36, Y + 1.1, v + 0.04], c, true);
   }
+}
+
+/** The open deck in front of the kitchen: a table under a parasol, deck chairs, fishing gear, and lights strung over it. */
+function sunDeck(k: Kit): void {
+  const [plain, lit, deck] = [k.of('Plain'), k.of('Lit'), k.of('Deck')];
+  const { parasol: p, crates: c } = FURNITURE;
+  plain.lathe([p.u, Y + 0.7, p.v], [[0.02, 0], [0.56, 0.005], [0.57, 0.03], [0.02, 0.045]], '#e9e2cf', 24);
+  plain.lathe([p.u, Y, p.v], [[0.28, 0], [0.24, 0.06], [0.05, 0.09]], '#4b5058', 16);
+  plain.rod([p.u, Y, p.v], [p.u, Y + 2.5, p.v], 0.028, 0.024, '#c9b28a', 8);
+  for (let i = 0; i < 8; i++) {
+    const at = (j: number, r: number, y: number): V => [p.u + Math.cos((j * Math.PI) / 4) * r, Y + y, p.v + Math.sin((j * Math.PI) / 4) * r];
+    plain.quad(at(i, 1.5, 2.02), at(i + 1, 1.5, 2.02), at(i + 1, 0.02, 2.52), at(i, 0.02, 2.52), i % 2 ? '#f4efe0' : '#d8573a', true);
+    plain.quad(at(i, 1.5, 2.02), at(i + 1, 1.5, 2.02), at(i + 1, 1.51, 1.86), at(i, 1.51, 1.86), i % 2 ? '#d8573a' : '#f4efe0', true);
+  }
+  plain.lathe([p.u + 0.2, Y + 0.745, p.v + 0.15], [[0.05, 0], [0.08, 0.02], [0.09, 0.16], [0.05, 0.2]], '#9fd0d8', 14);
+  for (const [a, b] of [[-0.28, 0.1], [0.05, -0.32]]) plain.lathe([p.u + a, Y + 0.745, p.v + b], [[0.03, 0], [0.036, 0.1], [0.03, 0.1], [0.026, 0.01]], '#f0b04a', 10);
+  // Two slung chairs, looking out at the river.
+  for (const [u, v, turn, cloth] of [[-9.7, 12.2, 0.5, '#3f8f8a'], [-6.9, 13.7, -0.35, '#e2b22c']] as const) {
+    const at = (x: number, y: number, z: number): V => [u + x * Math.cos(turn) + z * Math.sin(turn), Y + y, v - x * Math.sin(turn) + z * Math.cos(turn)];
+    for (const e of [-0.3, 0.3]) {
+      plain.bar(at(e, 0.03, 0.45), at(e, 0.95, -0.5), 0.05, 0.04, '#9a6536');
+      plain.bar(at(e, 0.03, -0.4), at(e, 0.42, 0.5), 0.05, 0.04, '#9a6536');
+    }
+    const seat: V[] = [[0, 0.93, -0.48], [0, 0.55, -0.22], [0, 0.33, 0.06], [0, 0.4, 0.48]];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) {
+      const [x0, x1] = [-0.27 + j * 0.135, -0.135 + j * 0.135];
+      plain.quad(at(x0, seat[i][1], seat[i][2]), at(x1, seat[i][1], seat[i][2]), at(x1, seat[i + 1][1], seat[i + 1][2]), at(x0, seat[i + 1][1], seat[i + 1][2]), j % 2 ? '#f4efe0' : cloth, true);
+    }
+  }
+  // Crates and crab pots, floats on a net thrown over the rail.
+  for (const [u, y, v, turn] of [[-0.22, 0.2, -0.2, 0.1], [0.3, 0.2, 0.24, -0.25], [-0.1, 0.6, 0, 0.4]]) {
+    for (let i = 0; i < 3; i++) for (const e of [-1, 1]) {
+      const [cs, sn] = [Math.cos(turn), Math.sin(turn)];
+      deck.box([c.u + u + e * 0.24 * sn, Y + y - 0.13 + i * 0.13, c.v + v + e * 0.24 * cs], [0.52, 0.1, 0.025], '#c09a68', [0, turn, 0]);
+      deck.box([c.u + u + e * 0.25 * cs, Y + y - 0.13 + i * 0.13, c.v + v - e * 0.25 * sn], [0.025, 0.1, 0.48], '#b08a58', [0, turn, 0]);
+    }
+  }
+  for (const [i, col] of ['#e0531f', '#f2c41d', '#e0531f', '#ffffff'].entries()) plain.ball([c.u - 0.72, Y + 0.72 - 0.12 * (i % 2), c.v - 1.6 + i * 0.42], 0.11, col, [1, 1, 1], 10);
+  for (let i = 0; i < 9; i++) plain.bar([c.u - 0.69, Y + 0.98, c.v - 1.8 + i * 0.2], [c.u - 0.7, Y + 0.25, c.v - 1.9 + i * 0.2 + 0.2 * (i % 2)], 0.012, 0.012, '#4f7f7a');
+  // Bulbs on a line from post to post and back to the eaves.
+  const posts: V[] = [[-5.4, Y + 2.35, 15.2], [-10.85, Y + 2.7, 15.85], [-10.85, Y + 2.7, 10.9], [-5.6, Y + 2.45, 10.6]];
+  for (const q of posts.slice(1, 3)) plain.rod([q[0], Y, q[2]], q, 0.045, 0.035, '#7a6248', 8);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 14; j++) {
+    const on = (t: number): V => [posts[i][0] + (posts[i + 1][0] - posts[i][0]) * t, posts[i][1] + (posts[i + 1][1] - posts[i][1]) * t - 0.42 * Math.sin(t * Math.PI), posts[i][2] + (posts[i + 1][2] - posts[i][2]) * t];
+    const [a, b] = [on(j / 14), on((j + 1) / 14)];
+    plain.bar(a, b, 0.012, 0.012, '#23262b');
+    if (j) lit.ball([a[0], a[1] - 0.06, a[2]], 0.05, ['#ffe2a0', '#ffb98a', '#ffe2a0', '#bfe8d0'][j % 4], [1, 1.2, 1], 7);
+  }
+  // A songbird's cage by the front door.
+  const cage: V = [-1.35, Y + 1.72, 14.6];
+  for (let i = 0; i < 12; i++) {
+    const [x, z] = [Math.cos(i * 0.524) * 0.15, Math.sin(i * 0.524) * 0.15];
+    plain.tube([[cage[0] + x, cage[1], cage[2] + z], [cage[0] + x, cage[1] + 0.28, cage[2] + z], [cage[0], cage[1] + 0.44, cage[2]]], [0.006, 0.006, 0.006], '#c9973f', 4);
+  }
+  plain.lathe(cage, [[0.01, -0.02], [0.16, -0.01], [0.16, 0.02], [0.01, 0.02]], '#8a5a34', 14);
+  plain.rod([cage[0], cage[1] + 0.44, cage[2]], [cage[0], Y + 2.42, cage[2]], 0.006, 0.006, '#23262b', 4);
+  plain.ball([cage[0], cage[1] + 0.13, cage[2]], 0.045, '#e8b13a', [0.8, 1, 1.4], 8);
 }
 
 function yard(k: Kit): void {

@@ -14,6 +14,8 @@ export interface Person {
   stride: (metres: number | null) => void;
   /** Both arms up, waving for help at time `t`. */
   wave: (t: number) => void;
+  /** Astride a saddle, both hands on the bars; or off it, sitting as before. */
+  mount: (on: boolean) => void;
   /** Both hands on a fishing rod held out in front, turned `lean` (-1 left to 1 right) and drawn back by `pull`, 0 to 1. */
   hold: (lean: number, pull: number) => void;
   /** What turns at the hips: whatever is worn goes in here. */
@@ -330,7 +332,10 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
     arms[1].rotation.x = 0.95; // one hand back on the tiller
     arms[1].rotation.z = -0.25;
   }
-  const rest = arms.map((a) => a.rotation.clone());
+  let rest = arms.map((a) => a.rotation.clone());
+  const seated = rest;
+  /** How far the trunk leans of itself. */
+  let lean = 0;
   const reach = child ? [-1, 1].map((x) => jointed(limb, body, x, cloth, new THREE.Color('#d3a740'), skin)) : [];
   root.traverse((o) => { o.castShadow = false; });
 
@@ -353,6 +358,13 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
       body.rotation.set(0, -swing * 0.12, 0);
       body.position.y = HIP + (metres === null ? 0 : Math.abs(Math.cos(k)) * 0.03 - 0.015);
     },
+    mount(on) {
+      lean = on ? 0.24 : 0;
+      body.rotation.x = lean;
+      legs.forEach((l, i) => l.rotation.set(on ? 0.42 : 0, on ? (i ? 0.42 : -0.42) : 0, 0));
+      rest = on ? arms.map((_, i) => new THREE.Euler(i ? -0.95 : -0.72, 0, (i ? 1 : -1) * 0.42)) : seated;
+      arms.forEach((a, i) => a.rotation.copy(rest[i]));
+    },
     wave(t) {
       arms.forEach((a, i) => { a.rotation.set(-2.7 + 0.45 * Math.sin(t * 7 + i * 2), 0, 0); });
     },
@@ -363,7 +375,7 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
         body.rotation.z += z * 0.6;
         return;
       }
-      body.rotation.set(x, 0, z);
+      body.rotation.set(x + lean, 0, z);
       const out = Math.hypot(ax, az) * 0.6; // thrown wide to keep the balance
       arms.forEach((a, i) => { a.rotation.set(rest[i].x - x * 0.5 - ax * 0.5 - out, 0, rest[i].z + az * 0.5 + (i ? 1 : -1) * out); });
     },

@@ -1,5 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
-import type { ClientMessages, ServerMessages, WireSnapshot } from '../shared/net';
+import type { ClientMessages, RaceState, ServerMessages, WireSnapshot } from '../shared/net';
 import type { SpawnPose } from '../shared/world';
 import type { BoatInput } from '../shared/boat';
 import type { Look } from '../shared/rig';
@@ -21,6 +21,8 @@ export interface NetHandlers {
   onNames: (names: [id: number, name: string][]) => void;
   onLooks: (looks: [id: number, look: Look][]) => void;
   onLeft: (id: number) => void;
+  /** The room's race has changed, or is over (null). */
+  onRace: (race: RaceState | null) => void;
   onStatus: (connected: boolean) => void;
   /** The server is full. */
   onBusy: () => void;
@@ -35,6 +37,10 @@ export interface Net {
   /** Place this player's boat at a pose (restore a save, or reset); `done` gets the world
    * time the server did it. */
   sendSpawn: (pose: SpawnPose, done: (t: number) => void) => void;
+  /** Host: call the room to a race on this course, or call it off with null. */
+  sendRace: (course: number | null) => void;
+  /** In or out of the room's race. */
+  sendEnter: (on: boolean) => void;
   /** The network round trip, seconds, smoothed. */
   rtt: () => number;
   dispose: () => void;
@@ -48,6 +54,7 @@ export function deliver<K extends keyof ServerMessages>(h: NetHandlers, type: K,
     names: h.onNames,
     looks: h.onLooks,
     left: (m) => h.onLeft(m.id),
+    race: h.onRace,
     busy: h.onBusy,
   };
   to[type](data);
@@ -72,6 +79,8 @@ export function netOver(emit: Emit, live: () => boolean, close: () => void): Net
     sendName: (name) => emit('name', name),
     sendLook: (look) => emit('look', look),
     sendSpawn: (pose, done) => emit('spawn', pose, done),
+    sendRace: (course) => emit('race', course === null ? null : { course }),
+    sendEnter: (on) => emit('enter', on),
     rtt: () => Math.max(0, rtt),
     dispose: () => {
       clearInterval(timer);
@@ -84,7 +93,7 @@ export function connect(handlers: NetHandlers): Net {
   const socket: Socket = io(SERVER);
   socket.on('connect', () => handlers.onStatus(true));
   socket.on('disconnect', () => handlers.onStatus(false));
-  for (const type of ['welcome', 'snapshot', 'names', 'looks', 'left', 'busy'] as const) socket.on(type, (data) => deliver(handlers, type, data));
+  for (const type of ['welcome', 'snapshot', 'names', 'looks', 'left', 'race', 'busy'] as const) socket.on(type, (data) => deliver(handlers, type, data));
   const emit: Emit = (type, data, ack) => {
     const args = data === undefined ? [] : [data];
     socket.emit(type, ...args, ...(ack ? [ack] : []));

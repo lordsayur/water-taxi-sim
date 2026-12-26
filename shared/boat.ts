@@ -51,6 +51,9 @@ export interface FloaterSpec {
   offset: number;
   drag: V3;
   angularDamping: number;
+  /** How hard a wave face throws the hull up as she drives into it, N per m/s and wet point: what
+   * makes a fast boat leap from crest to crest. None when left out. */
+  slap?: number;
 }
 
 export interface Body {
@@ -60,6 +63,10 @@ export interface Body {
   omega: V3;
   /** What boat this is; the standard one when left out. */
   hull?: HullShape;
+  /** Seconds she has been clear of the water, 0 afloat. Counted by stepBoat. */
+  air?: number;
+  /** Seconds left of the extra push a ridden hull gets for a clean, long jump (see BOOST). */
+  boost?: number;
 }
 
 export function createBody(pos: V3, yaw = 0): Body {
@@ -75,7 +82,8 @@ export function stepBody(
   t: number,
   water: WaterFn,
   extra: [V3, V3][] = [],
-): void {
+): number {
+  let wetPoints = 0;
   let force: V3 = [0, -spec.mass * G, 0];
   let torque: V3 = [0, 0, 0];
 
@@ -85,6 +93,7 @@ export function stepBody(
     const s = water(wp[0], wp[2], t);
     const depth = s.height - wp[1] + spec.offset;
     if (depth <= 0) continue;
+    wetPoints++;
 
     const mag = RHO * G * spec.area * Math.min(depth, spec.maxDepth);
     const buoy: V3 = [s.nx * mag, s.ny * mag, s.nz * mag];
@@ -96,6 +105,11 @@ export function stepBody(
     const drag = rotate(body.q, dragLocal);
 
     const f = v3.add(buoy, drag);
+    if (spec.slap) {
+      // Off the face of the wave (or up a ramp) she drives into; never sucked down behind it.
+      const into = -v3.dot(rel, [s.nx, s.ny, s.nz]);
+      if (into > 0) { const push = spec.slap * into * wet; f[0] += push * s.nx; f[1] += push * s.ny; f[2] += push * s.nz; }
+    }
     force = v3.add(force, f);
     torque = v3.add(torque, v3.cross(r, f));
   }
@@ -123,6 +137,7 @@ export function stepBody(
   ];
   const ql = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
   body.q = [q[0] / ql, q[1] / ql, q[2] / ql, q[3] / ql];
+  return wetPoints;
 }
 
 export const BOAT = {
@@ -160,10 +175,12 @@ export interface HullShape {
   bow: V3;
   /** That capsule's radius, metres. */
   radius: number;
+  /** Ridden, not sat in: she leans into her turns, and her rider holds her level in the air. */
+  ridden?: boolean;
 }
 
-/** `mass` in kg; `drag` is what holds her back going ahead, per wet point. */
-export function shapeHull(length: number, beam: number, mass: number, drag: number): HullShape {
+/** `mass` in kg; `drag` is what holds her back going ahead, per wet point; `slap` as in FloaterSpec. */
+export function shapeHull(length: number, beam: number, mass: number, drag: number, slap = 0): HullShape {
   const points: V3[] = [];
   for (const z of [-3.2, -1.1, 1.1, 3.0]) {
     const x = (z === 3.0 ? 0.35 : 0.5) * beam;
@@ -184,6 +201,7 @@ export function shapeHull(length: number, beam: number, mass: number, drag: numb
       offset: BOAT.offset,
       drag: [BOAT.drag[0] * length, BOAT.drag[1] * length * beam, drag],
       angularDamping: BOAT.angularDamping,
+      slap,
     },
     outline: [...side, ...side.map(([x, z]): [number, number] => [-x, z]).reverse()],
     // The bow end stops short of the stem, which rides up over what it meets.
@@ -213,7 +231,7 @@ export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, wa
 
   const extra: [V3, V3][] = [];
   if (s.height > wProp[1]) {
-    const mag = BOAT.thrust * input.throttle * (input.power ?? 1);
+    const mag = BOAT.thrust * input.throttle * (input.power ?? 1) * (boat.boost ? BOOST.push : 1);
     // The more push for her weight the less helm she is given, or it would throw her over.
     const angle = (input.steer * BOAT.maxSteer) / Math.max(1, ((input.power ?? 1) * BOAT.mass) / spec.mass) ** 3;
     const dir = rotate(boat.q, [Math.sin(angle), 0, Math.cos(angle)]);
@@ -228,7 +246,36 @@ export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, wa
     const arm = rotate(boat.q, [0, 0, prop[2]]);
     extra.push([arm, side], [v3.scale(arm, -1), v3.scale(side, -1)]);
   }
-  stepBody(spec, boat, dt, t, water, extra);
+  if (boat.hull?.ridden) balance(boat, input.steer, dt);
+  boat.boost = Math.max(0, (boat.boost ?? 0) - dt);
+  const flown = boat.air ?? 0;
+  boat.air = stepBody(spec, boat, dt, t, water, extra) ? 0 : flown + dt;
+  if (boat.hull?.ridden && !boat.air && flown > BOOST.air && rotate(boat.q, [0, 1, 0])[1] > 0.7) boat.boost = BOOST.lasts;
+}
+
+/** A jump of `air` seconds landed upright pushes her on, `push` times as hard, for a while: what the ramps are for. */
+export const BOOST = { air: 0.9, lasts: 2, push: 1.35 };
+
+/** How far a ridden hull leans into a turn at speed, radians, and how fast and how firmly she is held to it. */
+const LEAN = { most: 0.5, stiff: 30, damp: 9 };
+/** The turned jet: the rate it swings her round at speed, rad/s, and how firmly. */
+const SWING = { rate: 1.15, firm: 8 };
+/** Wind and spray against her and her rider, 1/m: skimming the crests she has next to no water to hold her. */
+const WIND = 0.006;
+/** The rider's weight: over into the turn on the water, level and a little nose up in the air. */
+function balance(boat: Body, steer: number, dt: number): void {
+  const [f, l] = [rotate(boat.q, [0, 0, 1]), rotate(boat.q, [1, 0, 0])];
+  const up = rotate(boat.q, [0, 1, 0]);
+  const flying = (boat.air ?? 0) > 0.05;
+  boat.vel = v3.scale(boat.vel, 1 / (1 + WIND * Math.hypot(...boat.vel) * dt));
+  const roll = Math.atan2(l[1], up[1]);
+  const lean = flying ? 0 : LEAN.most * steer * Math.min(1, horizontalSpeed(boat) / 12);
+  const about = (axis: V3, push: number) => { boat.omega = v3.add(boat.omega, v3.scale(axis, push * dt)); };
+  about(f, LEAN.stiff * (lean - roll) - LEAN.damp * v3.dot(boat.omega, f));
+  const nose = Math.asin(Math.max(-1, Math.min(1, f[1])));
+  // Level in the air; on the water only kept from burying her nose or going over backwards.
+  if (flying || Math.abs(nose) > 0.35) about(l, 14 * (nose - 0.08) - 5 * v3.dot(boat.omega, l));
+  if (!flying) about([0, 1, 0], SWING.firm * (-SWING.rate * steer * Math.min(1, horizontalSpeed(boat) / 7) - boat.omega[1]));
 }
 
 export function horizontalSpeed(boat: Body): number {

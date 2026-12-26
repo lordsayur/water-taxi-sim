@@ -1,3 +1,6 @@
+import { newCrew, drum, type Crew } from './regatta';
+import { RAMP, RAMPS, overRamps } from './ramps';
+import { HULLS, powerOf } from './rig';
 import { BOAT, HULL_RADIUS, collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBoat, type Body, type BoatInput, type Pillar, type Wall, type WaterFn } from './boat';
 import { CANAL, QUAY, WORLD_CENTER, WORLD_RADIUS, containBoat } from './islands';
 
@@ -11,9 +14,15 @@ export interface Course {
   /** Start line, and the way the boats face there. */
   start: { x: number; z: number; yaw: number };
   gates: { x: number; z: number; r: number }[];
+  /** Everyone races in one of these, lent to those who have none; any boat when left out. */
+  craft?: 'jetski' | 'regatta';
+  /** Straight down a lane each, over the lines the gates stand on. */
+  lanes?: boolean;
 }
 
 const PI = Math.PI;
+/** Once round the jet ski circuit from the start: over a ramp on each straight, wide bends between. */
+const LAP = [[455, 258, 16], [515, 258, 16], [548, 225, 16], [515, 192, 16], [455, 192, 16], [395, 192, 16], [362, 225, 16], [395, 258, 16]];
 export const COURSES: Course[] = [
   {
     name: 'Waterfront Sprint',
@@ -33,7 +42,26 @@ export const COURSES: Course[] = [
     start: { x: -20, z: 330, yaw: -PI / 2 },
     gates: [[-85, 340, 18], [-80, 400, 14], [44, 400, 9], [172, 400, 9], [278, 400, 14], [265, 335, 16], [120, 330, 12], [-20, 330, 14]].map(([x, z, r]) => ({ x, z, r })),
   },
+  {
+    name: 'Jet Ski Jump',
+    about: 'Three laps with two ramps. Land a long jump upright for a boost',
+    start: { x: 395, z: 258, yaw: PI / 2 },
+    gates: [...LAP, ...LAP, ...LAP].map(([x, z, r]) => ({ x, z, r })),
+    craft: 'jetski',
+  },
+  {
+    name: 'Regatta Kampong Ayer',
+    about: 'A 290 m sprint in lanes. Paddle on the beat of the drum',
+    start: { x: 552, z: 145, yaw: PI },
+    gates: [[552, 0, 30], [552, -145, 30]].map(([x, z, r]) => ({ x, z, r })),
+    craft: 'regatta',
+    lanes: true,
+  },
 ];
+/** Crews go all out in a regatta race: more than on the way to it, as a share of the standard engine. */
+export const RACE_PUSH = 0.95;
+/** The push everyone gets on a course that lends the boats; undefined where they bring their own. */
+export const racePower = ({ craft }: Course): number | undefined => craft && (craft === 'regatta' ? RACE_PUSH : powerOf({ boat: craft, engine: 'outboard60' }));
 
 export const RIVALS = [
   { name: 'Awang Mamat', skill: 0.97 },
@@ -45,6 +73,8 @@ export const PRIZES = [2000, 1000, 500];
 export const COUNTDOWN = 4;
 
 export interface Racer {
+  /** In a friends' room, which player. */
+  id?: number;
   name: string;
   boat: Body;
   /** Next gate to pass. */
@@ -52,7 +82,7 @@ export interface Racer {
   /** Race time at the finish, or null. */
   finished: number | null;
   /** AI only. */
-  ai: { skill: number; power: number; path: [number, number][]; at: number; slow: number; back: number } | null;
+  ai: { skill: number; power: number; path: [number, number][]; at: number; slow: number; back: number; crew?: Crew } | null;
 }
 
 export interface Race {
@@ -97,7 +127,9 @@ export function navGrid({ pillars, walls }: Water): Float32Array {
     }
   };
   for (const p of pillars) mark(p.x, p.z, p.r);
-  for (const w of walls) {
+  // A ramp is no place to sail through: a row of posts down its middle.
+  const long = RAMPS.map(({ x, z, yaw }): Wall => ({ x1: x - Math.sin(yaw) * RAMP.run, z1: z - Math.cos(yaw) * RAMP.run, x2: x + Math.sin(yaw) * RAMP.run, z2: z + Math.cos(yaw) * RAMP.run, r: RAMP.half }));
+  for (const w of [...walls, ...long]) {
     const n = Math.max(1, Math.ceil(Math.hypot(w.x2 - w.x1, w.z2 - w.z1) / CELL));
     for (let k = 0; k <= n; k++) mark(w.x1 + ((w.x2 - w.x1) * k) / n, w.z1 + ((w.z2 - w.z1) * k) / n, w.r);
   }
@@ -164,19 +196,39 @@ export function findPath(grid: Float32Array, a: [number, number], b: [number, nu
   });
 }
 
+/** A smooth line through every point (Catmull-Rom), a couple of metres a step. */
+function through(p: [number, number][], step = 2): [number, number][] {
+  const at = (i: number) => p[Math.max(0, Math.min(p.length - 1, i))];
+  return p.slice(1).flatMap((c, i) => {
+    const [a, b, d] = [at(i - 1), at(i), at(i + 2)];
+    const n = Math.ceil(Math.hypot(c[0] - b[0], c[1] - b[1]) / step);
+    return Array.from({ length: n }, (_, k): [number, number] => {
+      const t = (k + 1) / n;
+      const f = (j: 0 | 1) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t ** 3);
+      return [f(0), f(1)];
+    });
+  });
+}
+
 /** The way round a whole course, gate to gate. */
 export function courseRoute(course: Course, grid: Float32Array): [number, number][] {
   const stops: [number, number][] = [[course.start.x, course.start.z], ...course.gates.map((g): [number, number] => [g.x, g.z])];
+  if (course.craft) return through(stops); // laid out on open water, over the ramps
   return stops.slice(1).flatMap((b, i) => findPath(grid, stops[i], b) ?? [b]);
 }
 
 // --- racing ------------------------------------------------------------------------------
 
-/** Where racer `i` lines up: side by side, 5 m apart. */
+/** Boats that fit on a grid: a full friends' room. */
+export const GRID = 8;
+/** Metres between lanes. */
+export const LANE = 7;
+/** Where racer `i` lines up: four side by side, 5 m apart, and four behind; or a lane each. */
 export function gridSlot(course: Course, i: number): { x: number; z: number; yaw: number } {
   const { x, z, yaw } = course.start;
-  const side = [-0.5, 0.5, 1.5, -1.5][i] * 5;
-  return { x: x + Math.cos(yaw) * side, z: z - Math.sin(yaw) * side, yaw };
+  const side = [-0.5, 0.5, 1.5, -1.5, 2.5, -2.5, 3.5, -3.5][course.lanes ? i : i % 4] * (course.lanes ? LANE : 5);
+  const back = course.lanes ? 0 : Math.floor(i / 4) * 12;
+  return { x: x + Math.cos(yaw) * side - Math.sin(yaw) * back, z: z - Math.sin(yaw) * side - Math.cos(yaw) * back, yaw };
 }
 
 /** Line up for a race. `power` is the engine the rivals bring (see BoatInput). */
@@ -190,7 +242,10 @@ export function createRace(course: Course, player: Body, name: string, grid: Flo
       racer(name, player, null),
       ...RIVALS.map((r, i) => {
         const s = gridSlot(course, i + 1);
-        return racer(r.name, createBoat([s.x, 0, s.z], s.yaw), { skill: r.skill, power, path, at: 0, slow: 0, back: 0 });
+        // Each keeps to a line of their own where there is one: their lane, or their part of the ramp.
+        const [ox, oz] = course.lanes ? [s.x - course.start.x, s.z - course.start.z] : [0, course.craft ? (i - 1) * 2.4 : 0];
+        const own = path.map(([x, z]): [number, number] => [x + ox, z + oz]);
+        return racer(r.name, createBoat([s.x, 0, s.z], s.yaw, course.craft && HULLS[course.craft].shape), { skill: r.skill, power: racePower(course) ?? power, path: own, at: 0, slow: 0, back: 0, crew: course.craft === 'regatta' ? newCrew() : undefined });
       }),
     ],
   };
@@ -220,8 +275,10 @@ export function drive(r: Racer, dt: number): BoatInput {
     ai.back -= dt;
     return { throttle: BOAT.reverse, steer: Math.max(-1, Math.min(1, err * 2)) };
   }
+  const steer = Math.max(-1, Math.min(1, -err * 2.2));
+  if (ai.crew) return { throttle: drum(ai.crew, ai.skill, off(ai.path.length - 1), dt), power: ai.power, steer };
   const bend = Math.min(1, Math.abs(err) / 0.9);
-  return { throttle: ai.skill * (1 - 0.55 * bend), power: ai.power, steer: Math.max(-1, Math.min(1, -err * 2.2)) };
+  return { throttle: ai.skill * (1 - 0.55 * bend), power: ai.power, steer };
 }
 
 /** Whether racer `r` should ease off: touching or about to touch a boat whose middle is ahead of
@@ -229,11 +286,19 @@ export function drive(r: Racer, dt: number): BoatInput {
 const givesWay = (r: Racer, all: Racer[]): boolean => {
   const h = headingOf(r.boat);
   return all.some(({ boat: o }) => {
+    if (o.hull?.ridden) return false; // nimble enough to go round each other
     const [dx, dz] = [o.pos[0] - r.boat.pos[0], o.pos[2] - r.boat.pos[2]];
     const [ahead, beside] = [dx * Math.sin(h) + dz * Math.cos(h), Math.abs(dx * Math.cos(h) - dz * Math.sin(h))];
     return o !== r.boat && ahead > 0 && ahead < 9.5 && beside < 2.2;
   });
 };
+
+/** Whether a boat at (x, z) is through the course's gate `i`: near enough, or over its line in a lane. */
+export function passed(course: Course, i: number, x: number, z: number): boolean {
+  const g = course.gates[i];
+  if (course.lanes) return (x - g.x) * Math.sin(course.start.yaw) + (z - g.z) * Math.cos(course.start.yaw) >= 0;
+  return Math.hypot(x - g.x, z - g.z) <= g.r;
+}
 
 /** Advance the race by one step: the rivals' boats, contact, gates. The caller steps the
  * player's own boat. Returns the racers who finished on this step. */
@@ -244,7 +309,7 @@ export function stepRace(race: Race, dt: number, sea: number, water: (i: number)
     if (!r.ai) return;
     const input = go && r.finished === null ? drive(r, dt) : { throttle: 0, steer: 0 };
     if (input.throttle > 0 && givesWay(r, race.racers)) input.throttle *= 0.45;
-    stepBoat(r.boat, dt, sea, input, water(i));
+    stepBoat(r.boat, dt, sea, input, overRamps(water(i)));
     collidePillars(r.boat, world.pillars);
     collideWalls(r.boat, world.walls);
     containBoat(r.boat);
@@ -256,8 +321,7 @@ export function stepRace(race: Race, dt: number, sea: number, water: (i: number)
   if (!go) return [];
   return race.racers.filter((r) => {
     if (r.finished !== null) return false;
-    const g = race.course.gates[r.gate];
-    if (Math.hypot(r.boat.pos[0] - g.x, r.boat.pos[2] - g.z) > g.r) return false;
+    if (!passed(race.course, r.gate, r.boat.pos[0], r.boat.pos[2])) return false;
     if (++r.gate < race.course.gates.length) return false;
     r.finished = race.t;
     return true;

@@ -31,7 +31,7 @@ export interface Floor { u0: number; u1: number; v0: number; v1: number; y0: num
 const JETTY_Y = 1;
 export const FLOORS = {
   gangway: { u0: -1.1, u1: 1.1, v0: -2.6, v1: 4, y0: 0.55, y1: DECK_Y },
-  deck: { u0: -7, u1: 7, v0: 4, v1: 16, y0: DECK_Y, y1: DECK_Y },
+  deck: { u0: -11, u1: 7, v0: 4, v1: 16, y0: DECK_Y, y1: DECK_Y },
   steps: { u0: -1.2, u1: 1.2, v0: 16, v1: 18.6, y0: DECK_Y, y1: JETTY_Y },
   jetty: { u0: -1.2, u1: 1.2, v0: 18.6, v1: 36, y0: JETTY_Y, y1: JETTY_Y },
   head: { u0: -2.8, u1: 2.8, v0: 36, v1: 39.5, y0: JETTY_Y, y1: JETTY_Y },
@@ -44,17 +44,32 @@ export const HOUSE = { u: 5, v0: 6, v1: 12.6, eaves: 2.7, ridge: 5 };
 export const HOUSE_WALLS: HouseWall[] = [
   { a: [-5, 12.6], b: [5, 12.6], doors: [[5, 1.4]], windows: [[2.2, 1.8], [8.1, 1.7]] },
   { a: [-5, 6], b: [5, 6], doors: [[5, 1.3]], windows: [[2, 1.5], [8.1, 1.5]] },
-  { a: [-5, 6], b: [-5, 12.6], windows: [[1.8, 1.4], [4.7, 1.4]] },
+  { a: [-5, 10.2], b: [-5, 12.6], windows: [[1.2, 1.1]] },
   { a: [5, 6], b: [5, 12.6], windows: [[3.3, 1.8]] },
   { a: [1.7, 6], b: [1.7, 12.6], doors: [[3.3, 1.2]], inside: true },
+  // The kitchen wing: through from the living room, and out to the back of the deck.
+  { a: [-5, 6], b: [-5, 10.2], doors: [[2.2, 1.4]], inside: true },
+  { a: [-9.4, 10.2], b: [-5, 10.2], windows: [[2.1, 1.8]] },
+  { a: [-9.4, 6], b: [-5, 6], doors: [[3.3, 1.1]] },
+  { a: [-9.4, 6], b: [-9.4, 10.2], windows: [[2.6, 1.4]] },
 ];
+/** That wing, u0 to the house's side, under a lower roof of its own. */
+export const WING = { u0: -9.4, v0: 6, v1: 10.2, ridge: 4 };
 
 /** What stands in the way indoors and on the deck: middle and size. Keys are what client/home.ts draws there. */
 export const FURNITURE = {
   bed: { u: 3.95, v: 11, w: 1.7, d: 2.3 },
   wardrobe: { u: 4.6, v: 6.7, w: 0.6, d: 1.1 },
-  kitchen: { u: -4.55, v: 7.6, w: 0.7, d: 2.6 },
-  table: { u: -2.2, v: 8.2, w: 1.5, d: 0.9 },
+  kitchen: { u: -9, v: 7.8, w: 0.7, d: 2.6 },
+  fridge: { u: -8.98, v: 9.65, w: 0.7, d: 0.72 },
+  table: { u: -7, v: 8.6, w: 1.3, d: 0.9 },
+  desk: { u: -3.1, v: 6.42, w: 1.7, d: 0.6 },
+  coffee: { u: -2.85, v: 10.95, w: 0.6, d: 1.15 },
+  plant: { u: -4.55, v: 9.55, w: 0.42, d: 0.42 },
+  bedside: { u: 2.8, v: 11.95, w: 0.42, d: 0.42 },
+  dresser: { u: 3.1, v: 6.38, w: 1.15, d: 0.46 },
+  parasol: { u: -8.4, v: 13.2, w: 1.15, d: 1.15 },
+  crates: { u: -10.2, v: 15.1, w: 1.1, d: 1.1 },
   sofa: { u: -4.45, v: 11, w: 0.85, d: 2 },
   shelf: { u: 1.35, v: 11.3, w: 0.45, d: 1.7 },
   cabinet: { u: 1.44, v: 7.35, w: 0.42, d: 1.96 },
@@ -124,7 +139,7 @@ export function blocked(u: number, v: number, wide = WIDE): boolean {
 }
 
 /** Furniture with room on top of it, metres above the floor. */
-const TOPS: Partial<Record<keyof typeof FURNITURE, number>> = { table: 0.755, kitchen: 0.92, bench: 0.47 };
+const TOPS: Partial<Record<keyof typeof FURNITURE, number>> = { table: 0.755, kitchen: 0.92, bench: 0.47, desk: 0.765, coffee: 0.425, bedside: 0.525, parasol: 0.745 };
 /** How high a thing put down at (u, v) stands, or null if there is no room for it there. */
 export function restAt(u: number, v: number): number | null {
   for (const [k, top] of Object.entries(TOPS)) {
@@ -156,27 +171,28 @@ export function wet(x: number, z: number): boolean {
 }
 
 /** Under the roof, porch included, where a camera behind one's back would be outside the wall. */
-export const indoors = (u: number, v: number): boolean => Math.abs(u) < HOUSE.u + 0.7 && v > HOUSE.v0 - 0.7 && v < 15.5;
+export const indoors = (u: number, v: number): boolean => v > HOUSE.v0 - 0.7 && ((Math.abs(u) < HOUSE.u + 0.7 && v < 15.5) || (u > WING.u0 - 0.7 && u < 0 && v < WING.v1 + 0.7));
 
 // --- the boats ----------------------------------------------------------------------------
 
 export interface Berth { x: number; z: number; yaw: number }
-/** Every kind of boat has a place of her own, three a side, bow to the jetty. */
-const SLOTS: HullKey[] = ['plank', 'speed', 'temuai', 'tourist', 'racer', 'regatta'];
+/** Every kind of boat has a place of her own, three a side and one at the end, bow to the jetty. */
+const SLOTS: HullKey[] = ['plank', 'speed', 'temuai', 'tourist', 'racer', 'regatta', 'jetski'];
 const slotOf = (key: HullKey) => {
+  if (key === 'jetski') return { side: 1, v: 37.8 }; // at the jetty's head, where there is room for one so small
   const i = SLOTS.indexOf(key);
   return { side: i % 2 ? 1 : -1, v: 21.6 + Math.floor(i / 2) * 5.4 };
 };
 export function homeBerth(key: HullKey): Berth {
   const { side, v } = slotOf(key);
-  const [x, z] = toWorld(side * (FLOORS.jetty.u1 + 0.6 + 4 * HULLS[key].shape.length), v);
+  const [x, z] = toWorld(side * ((key === 'jetski' ? FLOORS.head : FLOORS.jetty).u1 + 0.6 + 4 * HULLS[key].shape.length), v);
   const [bx, bz] = toWorld(0, v);
   return { x, z, yaw: Math.atan2(bx - x, bz - z) };
 }
 /** Where one stands on the jetty to step into her. */
 export function boardingSpot(key: HullKey): Walker {
   const { side, v } = slotOf(key);
-  return { u: side * 0.7, v, y: JETTY_Y };
+  return { u: key === 'jetski' ? 2.3 : side * 0.7, v, y: JETTY_Y };
 }
 
 /** Metres from the jetty at which, nearly stopped, one can moor. */

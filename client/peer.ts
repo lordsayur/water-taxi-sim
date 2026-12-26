@@ -102,7 +102,7 @@ export function hostRoom(handlers: RoomHandlers): Net {
 
     peer.on('open', () => {
       if (room || s.over()) return; // back in touch with the room service, not a new room
-      room = new Room(MAX_FRIENDS);
+      room = new Room(MAX_FRIENDS, true);
       s.onClose(steadyTimer(TICK_MS, () => room!.tick()));
       handlers.onStatus(true);
       handlers.onOpen(code);

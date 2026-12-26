@@ -27,6 +27,14 @@ test('one can walk from the jetty through both rooms to the fire on the islet', 
   assert.ok(w.y < 1.1 && w.y > 0.5, `on the ground, at ${w.y}`);
 });
 
+test('the kitchen wing opens on the living room and on the back of the deck, and the sun deck is walked to', () => {
+  const w: Walker = { u: 0, v: 9.3, y: FLOORS.deck.y0 };
+  follow(w, [[-2, 8.2], [-5.5, 8.2], [-6.1, 7], [-6.1, 5]]);
+  assert.ok(indoors(-7, 8) && !indoors(-7, 13));
+  Object.assign(w, { u: 0, v: 14 });
+  follow(w, [[-5, 13], [-6.6, 11.6], [-9.8, 11.4]]);
+});
+
 test('nobody walks through walls, off the deck or into the river', () => {
   const w: Walker = { u: -3.5, v: 14, y: FLOORS.deck.y0 };
   for (let i = 0; i < 200; i++) walk(w, 0, -0.05);

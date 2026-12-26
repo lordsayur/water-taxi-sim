@@ -1,6 +1,7 @@
 import type { PlayerSnapshot, SpawnPose, WorldSnapshot } from './world';
 import type { BoatInput, Q, V3 } from './boat';
 import type { Pose } from './predict';
+import { COURSES } from './race';
 import { readLook, type Look } from './rig';
 
 // The wire contract between client and server. Kept tiny and JSON-only so both
@@ -48,6 +49,18 @@ export function snapshotFor(id: number, snap: WorldSnapshot, wire: WireBoat[], f
   return { t: Math.round(snap.t * 1e4) / 1e4, full: boats === wire, boats };
 }
 
+/** A race among the players of a room (shared/room.ts), all times on the world's clock. */
+export interface RaceState {
+  /** Which of COURSES. */
+  course: number;
+  /** When the gathering ends and everyone who is in is put on the grid. */
+  closes: number;
+  /** The starting signal; null while gathering. */
+  go: number | null;
+  /** Who is in, in grid order: gates passed, and seconds from the signal to the finish. */
+  racers: [id: number, gate: number, finished: number | null][];
+}
+
 /** Client -> server message names and payloads. */
 export interface ClientMessages {
   /** The client's latest control input, applied on every server tick until replaced. */
@@ -62,6 +75,10 @@ export interface ClientMessages {
    * and acknowledges with the world time it did so.
    */
   spawn: SpawnPose;
+  /** Host only, in a friends' room: call everyone to a race on COURSES[course], or call it off. */
+  race: { course: number } | null;
+  /** In or out of the race being gathered, or out of the one being run. */
+  enter: boolean;
   /** Answered at once, empty: the client times the round trip. */
   sync: undefined;
 }
@@ -78,6 +95,8 @@ export interface ServerMessages {
   looks: [id: number, look: Look][];
   /** A player left; drop their boat. */
   left: { id: number };
+  /** The race in this room, sent on every change of it; null when there is none. */
+  race: RaceState | null;
   /** No room; the server closes the connection after this. */
   busy: undefined;
 }
@@ -97,6 +116,13 @@ export function readMessage(type: unknown, data: unknown): Message | null {
     case 'left': return Number.isFinite(d.id) ? [type, { id: d.id as number }] : null;
     case 'names': return ['names', pairs.map(([id, name]) => [id, String(name).slice(0, 16)])];
     case 'looks': return ['looks', pairs.map(([id, look]) => [id, readLook(look)])];
+    case 'race': {
+      if (data === null) return ['race', null];
+      const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+      const ok = num(d.course) && !!COURSES[d.course] && num(d.closes) && (d.go === null || num(d.go)) && Array.isArray(d.racers) && d.racers.length <= MAX_FRIENDS
+        && d.racers.every((r) => Array.isArray(r) && r.length === 3 && num(r[0]) && num(r[1]) && r[1] >= 0 && (r[2] === null || num(r[2])));
+      return ok ? ['race', { course: d.course, closes: d.closes, go: d.go, racers: d.racers } as RaceState] : null;
+    }
     case 'snapshot': {
       const ok = Number.isFinite(d.t) && Array.isArray(d.boats) && d.boats.length <= MAX_FRIENDS && d.boats.every((b) => Array.isArray(b) && b.length === 11 && b.every(Number.isFinite));
       return ok ? ['snapshot', { t: d.t, full: d.full === true, boats: d.boats } as WireSnapshot] : null;

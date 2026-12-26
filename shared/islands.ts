@@ -1,5 +1,6 @@
 import { HULL_RADIUS, type Body } from './boat';
 import type { Collider } from './prefabs';
+import { collideRamps } from './ramps';
 
 // Open-water scenery: islands the boat bumps off, and a circular world edge.
 // ponytail: hand-placed round islands, no heightmap or authored mesh; upgrade
@@ -72,8 +73,9 @@ export const QUAY = { x: -300, z0: -200, z1: 215, back: -520 };
 /** Sungai Kianggeh: a canal running inland from the river wall to x1. */
 export const CANAL = { z0: -125, z1: -95, x1: -440 };
 
-/** Keep the boat inside the world: pull it onto the rim and cancel outward speed. */
+/** Keep the boat out of the ramps and inside the world: pull it onto the rim and cancel outward speed. */
 export function containBoat(boat: Body): boolean {
+  collideRamps(boat);
   const dx = boat.pos[0] - WORLD_CENTER[0];
   const dz = boat.pos[2] - WORLD_CENTER[1];
   // Up the Kianggeh the banks do the containing.

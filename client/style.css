@@ -2316,3 +2316,145 @@ body.touch .fish-card {
     font-size: 1.05rem;
   }
 }
+
+/* The regatta: a drum to strike on the beat, where the throttle would be, and how the crew are doing. */
+#crew {
+  position: fixed;
+  bottom: calc(3.6rem + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 11;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 1.6rem;
+  color: #eef4f8;
+  font: 650 13px/1.2 var(--type);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+#crew[hidden],
+body.picking #crew,
+body.paddling :is(#throttle, #toots) {
+  display: none !important;
+}
+#drum {
+  position: relative;
+  flex: none;
+  width: 7rem;
+  height: 7rem;
+  border: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fdf3dc 0 58%, #7a1f33 60% 72%, #f0c04a 74%);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.45);
+  font-size: 2.6rem;
+  line-height: 1;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+#drum:active {
+  scale: 0.94;
+}
+/* Closes on the drum's rim at the beat. */
+#drum-ring {
+  position: absolute;
+  inset: 0;
+  border: 4px solid var(--gold);
+  border-radius: 50%;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+#crew-side {
+  display: grid;
+  gap: 0.4rem;
+  width: 11.5rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 1rem;
+  background: rgba(7, 24, 36, 0.72);
+}
+#crew-side label {
+  display: grid;
+  grid-template-columns: 4.6rem 1fr;
+  align-items: center;
+}
+#crew-side label i {
+  height: 9px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.16);
+}
+#crew-side label b {
+  display: block;
+  height: 100%;
+  background: var(--brass);
+  transform-origin: left;
+}
+#crew-side #crew-breath { background: #57c97a; }
+#crew-side #crew-breath.low { background: #ff5a4a; }
+#drum-call {
+  min-height: 1.3em;
+  color: #ffb3a8;
+  font-size: 17px;
+  font-weight: 800;
+  text-align: center;
+}
+#drum-call.perfect { color: var(--gold); }
+#drum-call.good { color: #8fe0a4; }
+#pace {
+  display: grid;
+  grid-template-columns: 2.75rem 1fr 2.75rem;
+  align-items: center;
+  text-align: center;
+}
+#pace button {
+  height: 2.75rem;
+  border: 0;
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  font: 800 22px/1 var(--type);
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+body.touch #crew {
+  bottom: calc(1.4rem + env(safe-area-inset-bottom));
+  left: calc(1.6rem + env(safe-area-inset-left));
+  flex-direction: row;
+  gap: 1.8rem;
+  transform: none;
+}
+@media (orientation: portrait) {
+  body.touch #crew {
+    bottom: calc(8rem + env(safe-area-inset-bottom));
+  }
+}
+.race-card .pair {
+  display: flex;
+  grid-column: 1 / -1;
+  margin-top: 0.4rem;
+}
+.race-card .pair button {
+  flex: 1;
+}
+#friends-race,
+#friends-pick:not([hidden]) {
+  display: grid;
+  gap: 0.5rem;
+}
+#friends-race[hidden] {
+  display: none;
+}
+#friends-course {
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 0.7rem;
+  background: #16232e;
+  color: inherit;
+  font: inherit;
+}

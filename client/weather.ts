@@ -80,6 +80,16 @@ COATS.Ragged = /* glsl */ `
     float edge = abs(dot(normalize(vWNor), normalize(cameraPosition - vWPos)));
     if (fine > edge * 1.5 + 0.3) discard;
     c *= 0.75 + 0.5 * fine;` + COATS.Leaf;
+// Wooden shingles in staggered courses, each its own shade, with moss where the rain lies.
+COATS.Shingle = /* glsl */ `
+    vec2 fall = length(vWNor.xz) > 0.05 ? normalize(vWNor.xz) : vec2(1.0, 0.0);
+    float down = dot(vWPos.xz, fall) / 0.27; float row = floor(down); float e = fract(down);
+    float side = dot(vWPos.xz, vec2(-fall.y, fall.x)) / 0.24 + 0.5 * mod(row, 2.0); float s = fract(side);
+    float aa = 1.0 - smoothstep(0.15, 0.6, max(fwidth(down), fwidth(side)));
+    c *= mix(0.95, 0.72 + 0.46 * wHash(vec3(floor(side), row, 2.0)), aa);
+    c *= 1.0 - 0.5 * aa * max(1.0 - smoothstep(0.0, 0.16, 1.0 - e), 1.0 - smoothstep(0.0, 0.07, min(s, 1.0 - s)));
+    c = mix(c, vec3(0.12, 0.16, 0.06), 0.4 * smoothstep(0.6, 0.85, wNoise(vec3(vWPos.xz * 0.7, 3.0))));
+    nudge.xz += fall * 0.25 * aa * (e - 0.5);`;
 COATS.Concrete = COATS.Pile;
 COATS.Beam = COATS.Deck;
 COATS.WallWhite = COATS.Plain;

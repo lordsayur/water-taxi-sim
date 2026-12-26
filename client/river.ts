@@ -1,11 +1,13 @@
 import * as THREE from 'three';
+import { GRID, LANE, type Course } from '../shared/race';
+import { RAMP, RAMPS, deckAt, type Ramp } from '../shared/ramps';
 import { PONTOON, SERVICES, type Service } from '../shared/harbour';
 import type { Vessel } from '../shared/traffic';
 import { SHIP } from '../shared/traffic';
 import { DECK_Y } from '../shared/prefabs';
 import { WORLD_CENTER } from '../shared/islands';
 import { HULLS } from '../shared/rig';
-import { HELM, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
+import { HELM, helmOf, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
 import { buildPerson } from './people';
 import { PAINT, Solid, baked, place, type V } from './solid';
 import { lightAtNight } from './weather';
@@ -13,7 +15,7 @@ import { lightAtNight } from './weather';
 // What shares the river with the player: the other boats, the cruise ship, the hoops to steer
 // through, and the pontoons where a boat is fuelled, mended and fitted out.
 
-export type CraftKind = 'taxi' | 'fisher' | 'police' | 'launch' | 'racer' | 'regatta';
+export type CraftKind = 'taxi' | 'fisher' | 'police' | 'launch' | 'racer' | 'regatta' | 'jetski';
 export interface Craft {
   root: THREE.Group;
   /** Turns the blue or orange light, if she has one. */
@@ -30,7 +32,9 @@ const LOOKS: Record<CraftKind, { fit: Partial<Fit>; paint?: Partial<BoatPaint>; 
   launch: { fit: { canopy: 'temuai', engine: 'outboard90' }, paint: { ...WHITE, band: '#f07a1c', canopy: '#f07a1c', wood: '#dfe4e8' }, beacon: '#ff9a1f' },
   racer: { fit: { engine: 'outboard90', extras: 'none' } },
   regatta: { fit: fitOf('regatta', 'outboard60', 'none'), paint: { ...HULLS.regatta.paint, strake: '#b3261e', band: '#f0c22e' } },
+  jetski: { fit: fitOf('jetski', 'outboard60', 'none') },
 };
+const SKI_PAINTS: Partial<BoatPaint>[] = [{ strake: '#e23b2a', band: '#15171b', stripe: '#ffd23f' }, { strake: '#ffd23f', band: '#1c3f94', stripe: '#ffffff' }, { strake: '#35b36a', band: '#0f3f2a', stripe: '#f4f5f6' }];
 
 /** A crewed boat, all but its lamp in one mesh. */
 export function buildCraft(kind: CraftKind, i: number): Craft {
@@ -41,6 +45,14 @@ export function buildCraft(kind: CraftKind, i: number): Craft {
     mask.scale.set(HULLS.regatta.shape.beam, 1, HULLS.regatta.shape.length);
     root.add(mask);
     return { root, beacon: null, stroke };
+  }
+  if (kind === 'jetski') {
+    const root = new THREE.Group();
+    const [ski, rider] = [new THREE.Mesh(boatGeometry({ ...HULLS.jetski.paint, ...SKI_PAINTS[i % 3] }, fit), PAINT), buildPerson('boatman', ['#e8e4da', '#3b6ea5', '#b5483a'][i % 3], { sit: true, seed: i })];
+    rider.root.position.set(...helmOf('jetski'));
+    rider.mount(true);
+    root.add(ski, rider.root);
+    return { root, beacon: null };
   }
   const whole = new THREE.Group();
   whole.add(new THREE.Mesh(boatGeometry(paint ?? LIVERIES[(i + 1) % LIVERIES.length], fit), PAINT));
@@ -276,22 +288,88 @@ export function makeHoops(scene: THREE.Scene): (list: Hoop[]) => void {
   };
 }
 
-/** Chequered flags on buoys either side of a race start; shown when `on`. */
-export function makeStarts(scene: THREE.Scene, starts: { x: number; z: number; yaw: number }[]): (on: boolean) => void {
-  const s = new Solid();
-  for (const { x, z, yaw } of starts) for (const e of [-1, 1]) {
-    const [bx, bz] = [x + Math.cos(yaw) * e * 13, z - Math.sin(yaw) * e * 13];
+/** Chequered flags on buoys either side of every race's start, shown when `on`; and what stands on
+ * the courses all the time: the jumping ramps, and the regatta's lanes with a finishing line. */
+export function makeStarts(scene: THREE.Scene, courses: Course[]): (on: boolean) => void {
+  const [s, fixed] = [new Solid(), new Solid()];
+  const flag = (s: Solid, bx: number, bz: number, yaw: number) => {
     s.rod([bx, -0.5, bz], [bx, 0.6, bz], 0.9, 0.7, '#e0531f', 12);
     s.rod([bx, 0.5, bz], [bx, 6, bz], 0.07, 0.05, '#f1f1ee', 6);
     for (let i = 0; i < 6; i++) for (let j = 0; j < 4; j++) {
       const at = (u: number, v: number): V => [bx + Math.cos(yaw) * u * 0.45, 5.9 - v * 0.45, bz - Math.sin(yaw) * u * 0.45 + 0.14 * Math.sin(u * 1.3)];
       s.quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), (i + j) % 2 ? '#15181c' : '#ffffff', true);
     }
+  };
+  for (const { start: { x, z, yaw }, lanes, gates } of courses) {
+    const half = lanes ? (GRID / 2) * LANE : 13;
+    for (const e of [-1, 1]) flag(s, x + Math.cos(yaw) * e * half, z - Math.sin(yaw) * e * half, yaw);
+    if (!lanes) continue;
+    const end = gates[gates.length - 1];
+    const long = Math.hypot(end.x - x, end.z - z);
+    /** `side` across the lanes, `on` metres down them. */
+    const at = (side: number, y: number, on: number): V => [x + Math.cos(yaw) * side + Math.sin(yaw) * on, y, z - Math.sin(yaw) * side + Math.cos(yaw) * on];
+    for (let i = 0; i <= GRID; i++) for (let k = 0; k <= 12; k++) {
+      const on = (k / 12) * long;
+      // Red for the last stretch, as on a rowing course.
+      fixed.ball(at((i - GRID / 2) * LANE, 0.08, on), i % GRID ? 0.26 : 0.42, k > 8 ? '#d8342a' : i % GRID ? '#f4f1e6' : '#f2b01e', [1, 1, 1], 9);
+    }
+    for (const e of [-1, 1]) {
+      const [bx, , bz] = at(e * half, 0, long);
+      flag(fixed, bx, bz, yaw);
+      fixed.rod(at(e * (half + 1.6), -4, long), at(e * (half + 1.6), 7.4, long), 0.2, 0.15, '#7a1f33', 8);
+    }
+    // Bunting from post to post over the line, high enough to paddle under.
+    const sag = (k: number) => at((k * 2 - 1) * (half + 1.6), 7.2 - 1.6 * Math.sin(k * Math.PI), long);
+    for (let i = 0; i < 48; i++) {
+      const [a, b] = [sag(i / 48), sag((i + 1) / 48)];
+      fixed.bar(a, b, 0.035, 0.035, '#f4f1e6');
+      const mid: V = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 0.75, (a[2] + b[2]) / 2];
+      fixed.quad(a, b, mid, mid, ['#f2c41d', '#15181c', '#ffffff', '#c23b2c'][i % 4], true);
+    }
   }
-  const m = s.mesh();
-  m.castShadow = false;
-  scene.add(m);
+  for (const r of RAMPS) ramp(fixed, r);
+  const [m, f] = [s.mesh(), fixed.mesh()];
+  m.castShadow = f.castShadow = false;
+  scene.add(m, f);
   return (on) => { m.visible = on; };
+}
+
+/** A jumping ramp: planked deck on a steel frame and floats, chevrons up it, striped sides. */
+function ramp(s: Solid, { x, z, yaw }: Ramp): void {
+  const { half, run, foot, lip } = RAMP;
+  const at = (across: number, y: number, along: number): V => [x + Math.cos(yaw) * across + Math.sin(yaw) * along, y, z - Math.sin(yaw) * across + Math.cos(yaw) * along];
+  const planks = 22;
+  for (let i = 0; i < planks; i++) {
+    const [a, b] = [i, i + 0.94].map((k) => -run + (k / planks) * 2 * run);
+    const tone = new THREE.Color('#c98a4b').multiplyScalar(0.86 + 0.06 * ((i * 5) % 4));
+    s.quad(at(-half, deckAt(a), a), at(-half, deckAt(b), b), at(half, deckAt(b), b), at(half, deckAt(a), a), tone, true);
+  }
+  // Chevrons pointing up it.
+  for (let k = 0; k < 3; k++) for (const e of [-1, 1]) {
+    const c = -run + 3.6 + k * 2.6;
+    const p = (across: number, along: number) => at(e * across, deckAt(along) + 0.02, along);
+    s.quad(p(0, c + 1.3), p(2.6, c), p(2.6, c - 0.7), p(0, c + 0.6), k === 2 ? '#d8342a' : '#ffffff', true);
+  }
+  for (const e of [-1, 1]) {
+    // Striped skirts, a rail of rubber along the edge, floats and braces under it.
+    const n = 10;
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [i, i + 1].map((k) => -run + (k / n) * 2 * run);
+      const drop = (v: number) => Math.min(deckAt(v) - 0.02, -0.6);
+      s.quad(at(e * half, deckAt(a), a), at(e * half, deckAt(b), b), at(e * half, drop(b), b), at(e * half, drop(a), a), i % 2 ? '#ffffff' : '#1c6fa8', true);
+      s.bar(at(e * half, deckAt(a) + 0.05, a), at(e * half, deckAt(b) + 0.05, b), 0.22, 0.12, '#f2b01e');
+    }
+    s.rod(at(e * (half + 0.45), -0.05, -run + 1), at(e * (half + 0.45), -0.05, run), 0.42, 0.42, '#e0531f', 12);
+    s.rod(at(e * (half + 0.45), 0.2, run), at(e * (half + 0.45), lip + 1.9, run), 0.06, 0.05, '#f1f1ee', 6);
+    s.quad(at(e * (half + 0.45), lip + 1.85, run), at(e * (half + 0.45), lip + 1.1, run), at(e * (half + 1.7), lip + 1.45, run), at(e * (half + 1.7), lip + 1.45, run), '#d8342a', true);
+  }
+  // The back, open, with its trestles.
+  for (let k = -2; k <= 2; k++) {
+    s.bar(at(k * half * 0.48, -0.6, run - 0.1), at(k * half * 0.48, lip - 0.05, run - 0.1), 0.16, 0.16, '#6b4a30');
+    if (k < 2) s.bar(at(k * half * 0.48, -0.4, run - 0.1), at((k + 1) * half * 0.48, lip - 0.2, run - 0.1), 0.09, 0.09, '#8a6340');
+  }
+  s.bar(at(-half, lip - 0.08, run), at(half, lip - 0.08, run), 0.2, 0.2, '#f2b01e');
+  s.bar(at(-half, foot, -run), at(half, foot, -run), 0.2, 0.14, '#6b4a30');
 }
 
 // --- pontoons ------------------------------------------------------------------------------------

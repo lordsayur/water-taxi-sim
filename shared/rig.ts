@@ -15,7 +15,7 @@ export interface Engine {
 }
 /** Keys are engine parts of client/boatModel.ts. */
 export const ENGINES = {
-  longtail: { name: 'Longtail 25 hp', price: 4000, power: 0.72, thirst: 0.45 },
+  longtail: { name: 'Longtail 25 hp', price: 4000, power: 0.66, thirst: 0.45 },
   outboard60: { name: 'Outboard 60 hp', price: 0, power: 1, thirst: 1 },
   outboard90: { name: 'Outboard 90 hp', price: 25000, power: 1.15, thirst: 1.3 },
   outboard150: { name: 'Outboard 150 hp', price: 70000, power: 1.3, thirst: 1.7 },
@@ -40,10 +40,12 @@ export interface HullKind {
   roofed?: boolean;
   /** Driven by a crew with paddles, at this share of the standard engine's push: no engine, fuel or roof. */
   paddled?: number;
+  /** A water jet built into her, at this share of the standard engine's push, with this thirst: no engine or roof to choose. */
+  jet?: { power: number; thirst: number };
   /** Her colours when new, where they are not the standard boat's. */
-  paint?: Partial<Record<PaintKey, string>>;
+  paint?: Partial<Record<PaintKey | 'bottom', string>>;
 }
-export type HullKey = 'plank' | 'temuai' | 'speed' | 'racer' | 'tourist' | 'regatta';
+export type HullKey = 'plank' | 'temuai' | 'speed' | 'racer' | 'tourist' | 'regatta' | 'jetski';
 /** Keys are hull parts of client/boatModel.ts.
  * ponytail: no published measurements of a Brunei racing perahu were found, only crews of 10 to 30;
  * 14 m by 1.3 m for a crew of 14 is judged by eye. */
@@ -54,7 +56,10 @@ export const HULLS: Record<HullKey, HullKind> = {
   racer: { name: 'Slim racer', about: '2 seats, light and fast', price: 80000, seats: 2, shape: shapeHull(1.06, 0.92, 740, 70), paint: { strake: '#a8382b', band: '#23303f', stripe: '#f0e6cf', inside: '#6f9aa8', seat: '#c98a4b' } },
   tourist: { name: 'River cruise boat', about: '12 seats and a canopy, 12 m, too wide for the lanes', price: 180000, seats: 12, roofed: true, shape: shapeHull(1.5, 1.5, 2300, 92), paint: { strake: '#20407a', band: '#16294d', stripe: '#f2efe4', wood: '#e8e4d8', inside: '#cfd8dc', seat: '#c98a4b', canopy: '#2b5fa3' } },
   regatta: { name: 'Regatta perahu', about: 'crew of 14 with paddles, 14 m: no passengers, no fuel', price: 120000, seats: 0, paddled: 0.5, shape: shapeHull(1.75, 0.9, 1500, 90), paint: { strake: '#f0c22e', band: '#1a1a1a', stripe: '#f4f1e6', wood: '#8a4f28', inside: '#8a5a34', seat: '#b98350' } },
+  jetski: { name: 'Jet ski', about: 'rider only, 3.2 m, the fastest thing on the river: she leaps over waves', price: 90000, seats: 0, jet: { power: 0.66, thirst: 1.1 }, shape: { ...shapeHull(0.4, 0.8, 380, 15, 330), ridden: true }, paint: { strake: '#f4f5f6', band: '#0f8fb8', stripe: '#ff5a1f', wood: '#1b1e23', bottom: '#1b1e23', inside: '#2a2f36', seat: '#16181c' } },
 };
+/** Nothing about her can be swapped: no engine, no roof, nowhere to stand things. */
+export const fixed = (k: HullKey): boolean => !!HULLS[k].paddled || !!HULLS[k].jet;
 
 export const VEST_PRICE = 1000;
 export const MAX_VESTS = 12;
@@ -242,9 +247,9 @@ export function takeOut(rig: Rig, key: HullKey): void {
   Object.assign(rig, next, { boat: key });
 }
 /** The push of whatever drives her, as a share of the standard engine's. */
-export const powerOf = ({ boat, engine }: Pick<Rig, 'boat' | 'engine'>): number => HULLS[boat].paddled ?? ENGINES[engine].power;
+export const powerOf = ({ boat, engine }: Pick<Rig, 'boat' | 'engine'>): number => HULLS[boat].paddled ?? HULLS[boat].jet?.power ?? ENGINES[engine].power;
 /** Whether passengers stay dry in her. */
-export const hasRoof = ({ boat, roof }: Pick<Rig, 'boat' | 'roof'>): boolean => !!HULLS[boat].roofed || (roof !== 'none' && !HULLS[boat].paddled);
+export const hasRoof = ({ boat, roof }: Pick<Rig, 'boat' | 'roof'>): boolean => !!HULLS[boat].roofed || (roof !== 'none' && !fixed(boat));
 
 /** How a boat looks to everyone else, and what she is as far as the water cares. */
 export interface Look {
@@ -279,7 +284,7 @@ export const soundness = (hull: number): number => 0.4 + 0.6 * Math.min(1, hull 
 /** Burn fuel for `dt` seconds at this throttle. */
 export function burn(rig: Rig, throttle: number, dt: number): void {
   if (HULLS[rig.boat].paddled) return;
-  rig.fuel = Math.max(0, rig.fuel - BURN * ENGINES[rig.engine].thirst * Math.abs(throttle) * dt);
+  rig.fuel = Math.max(0, rig.fuel - BURN * (HULLS[rig.boat].jet ?? ENGINES[rig.engine]).thirst * Math.abs(throttle) * dt);
 }
 
 /** Speed in m/s a hull shrugs off: landing at a stair is under this. */

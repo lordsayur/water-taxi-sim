@@ -4,6 +4,7 @@ import { HULLS, type EngineKey, type HullKey, type Look, type PropKey, type Roof
 import { SHEET } from '../shared/drawing';
 import { paintDrawing } from './pad';
 import { buildPerson } from './people';
+import { SADDLE, jetskiHull } from './jetski';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PAINT, Solid, baked, place, type V } from './solid';
 
@@ -320,6 +321,8 @@ export const aboard = ([x, y, z]: V, hull: HullKey): V => [x * HULLS[hull].shape
 export const seatsOf = (hull: HullKey): V[] => (hull === 'tourist' ? CRUISE : SEATS).slice(0, HULLS[hull].seats).map((s) => aboard(s, hull));
 export const facing = ([x]: V): number => (x > 0 ? -Math.PI / 2 : Math.PI / 2);
 export const HELM: V = [-0.26, SEAT_Y, -3.28];
+/** Where whoever steers this boat sits. */
+export const helmOf = (hull: HullKey): V => (HULLS[hull].jet ? SADDLE : aboard(HELM, hull));
 /** On her foredeck, clear of any roof: where the child dances, and where one stands to fish. */
 export const FOREDECK: V = [0, lines(0.85).top, lines(0.85).z];
 /** The benches run from the platform to the bow; the platform from PLATFORM[0] to the benches. */
@@ -534,10 +537,11 @@ const badge = (p: BoatPaint, cowl: string, flash: string): BoatPaint => (p.cowl 
 
 /** Every slot and what can go in it. `none` leaves the slot empty. */
 export const PARTS = {
-  hull: { plank: (p) => hull(p), temuai: temuaiHull, speed: speedHull, racer: racerHull, tourist: touristHull, regatta: regattaHull } satisfies Record<HullKey, Part>,
-  deck: { boards: deck },
-  bow: { foredeck },
+  hull: { plank: (p) => hull(p), temuai: temuaiHull, speed: speedHull, racer: racerHull, tourist: touristHull, regatta: regattaHull, jetski: jetskiHull } satisfies Record<HullKey, Part>,
+  deck: { none: () => new THREE.Group(), boards: deck },
+  bow: { none: () => new THREE.Group(), foredeck },
   seats: {
+    none: () => new THREE.Group(),
     thwarts,
     benches: (p) => benches(p).mesh(),
     cushions: (p) => {
@@ -570,6 +574,7 @@ export const PARTS = {
     },
   },
   engine: {
+    none: () => new THREE.Group(),
     outboard60: (p, o) => outboard(p, 1, '60', tillerOf(o)),
     outboard25: (p, o) => outboard(p, 0.78, '', tillerOf(o)),
     outboard90: (p, o) => outboard(badge(p, '#20242a', '#e2b22c'), 1.16, '90', tillerOf(o)),
@@ -1234,7 +1239,7 @@ function trimmings(o: BoatOptions): THREE.Group {
   const [s, lit] = [new Solid(), new Solid()];
   const { beam: wide, length } = HULLS[o.hull].shape;
   const stretch = new THREE.Matrix4().makeScale(wide, 1, length);
-  for (const k of o.props) {
+  if (!HULLS[o.hull].jet) for (const k of o.props) {
     const [a, b] = [new Solid(), new Solid()];
     PROPS[k](a, b, o);
     const made = [[a, s], [b, lit]].flatMap(([from, to]) => (from.empty ? [] : [{ geo: from.geometry(), to }]));
@@ -1257,6 +1262,7 @@ function trimmings(o: BoatOptions): THREE.Group {
   }
   if (!s.empty) g.add(s.mesh());
   if (!lit.empty) g.add(lit.mesh(LIT));
+  if (HULLS[o.hull].jet) return g; // no flat sides to letter
   if (o.props.includes('banner')) {
     const cloth = bannerCloth(o);
     cloth.position.set(BANNER[0] * wide, BANNER[1], BANNER[2] * length);
@@ -1309,11 +1315,13 @@ export interface Boat {
 /** A boat as someone has her: for buildBoat, or `wear` on one already built. */
 export const optionsOf = ({ boat, engine, roof, style: { paint, ...trim }, wear }: Look): Partial<Omit<BoatOptions, 'paint'>> & { paint: Partial<BoatPaint> } => ({ ...fitOf(boat, engine, roof), paint, ...trim, wear });
 /** What goes in the slots of this hull: a rowed boat has thwarts and an oar, a cruiser her own canopy. */
-export const fitOf = (hull: HullKey, engine: EngineKey, roof: RoofKey): Pick<Fit, 'hull' | 'engine' | 'canopy' | 'seats' | 'extras'> => {
-  const { paddled, roofed } = HULLS[hull];
+export const fitOf = (hull: HullKey, engine: EngineKey, roof: RoofKey): Pick<Fit, 'hull' | 'deck' | 'bow' | 'engine' | 'canopy' | 'seats' | 'extras'> => {
+  const { paddled, roofed, jet } = HULLS[hull];
+  if (jet) return { hull, deck: 'none', bow: 'none', engine: 'none', canopy: 'none', seats: 'none', extras: 'none' };
+  const deck = { deck: 'boards', bow: 'foredeck' } as const;
   return paddled
-    ? { hull, engine: 'oar', canopy: 'none', seats: 'thwarts', extras: 'none' }
-    : { hull, engine, canopy: roofed && roof === 'none' ? 'awning' : roof, seats: hull === 'tourist' ? 'cushions' : 'benches', extras: 'working' };
+    ? { ...deck, hull, engine: 'oar', canopy: 'none', seats: 'thwarts', extras: 'none' }
+    : { ...deck, hull, engine, canopy: roofed && roof === 'none' ? 'awning' : roof, seats: hull === 'tourist' ? 'cushions' : 'benches', extras: 'working' };
 };
 
 /** Build a boat. Anything not given comes from BASE_BOAT. */
@@ -1327,6 +1335,7 @@ export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: 
   // Everything but the engine and the trim is stretched to the size of the hull.
   const shell = new THREE.Group();
   root.add(shell);
+  const mask = waterMask();
   const scars = new THREE.Group();
   scars.name = 'wear';
   shell.add(scars);
@@ -1364,7 +1373,8 @@ export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: 
     if (!make) throw new Error(`no ${slot} part called "${options[slot]}"`);
     g.add(make(options.paint, options));
     if (slot !== 'hull') return;
-    const { shape: { beam: wide, length }, paddled } = HULLS[options.hull];
+    const { shape: { beam: wide, length }, paddled, jet } = HULLS[options.hull];
+    mask.visible = scars.visible = !jet; // decked over, and no planks to scratch
     shell.scale.set(wide, 1, length);
     slots.engine.position.set(ENGINE_AT[0], ENGINE_AT[1], STERN * length + ENGINE_AT[2]);
     empty(crew);
@@ -1417,7 +1427,7 @@ export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: 
   for (const slot of Object.keys(PARTS) as Slot[]) fill(slot);
   adorn();
   scar();
-  shell.add(waterMask());
+  shell.add(mask);
   // Boats move but the shadow map is only redrawn now and then, so they do not cast.
   root.traverse((o) => { o.castShadow = false; });
   return boat;

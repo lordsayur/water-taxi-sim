@@ -37,7 +37,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Water Taxi" />
-    <link rel="stylesheet" href="./style.css?v=22" />
+    <link rel="stylesheet" href="./style.css?v=23" />
   </head>
   <body>
     <canvas id="app"></canvas>
@@ -87,6 +87,15 @@
       <button id="leave-stay" type="button">Stay in the game</button>
     </dialog>
     <div id="turn" role="status" hidden>🔄 Turn your phone sideways for the best view</div>
+    <div id="crew" hidden>
+      <div id="crew-side">
+        <div id="drum-call" aria-live="off"></div>
+        <label>Together<i><b id="crew-unison"></b></i></label>
+        <label>Breath<i><b id="crew-breath"></b></i></label>
+        <div id="pace"><button id="pace-down" type="button" aria-label="Slower">−</button><span id="pace-name" aria-live="polite">Race</span><button id="pace-up" type="button" aria-label="Faster">+</button></div>
+      </div>
+      <button id="drum" type="button" aria-label="Stroke, on the beat"><i id="drum-ring"></i>🥁</button>
+    </div>
     <div id="race-count" aria-live="assertive"></div>
     <div id="loading" role="status">
       <h1>Water Taxi<small>Kampong Ayer</small></h1>
@@ -112,7 +121,7 @@
           <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
           <li>🎣 or <kbd>F</kbd> fishes, from a stopped boat with no passengers or from your jetty. Drag to aim, hold the big button (or <kbd>Space</kbd>) and let go to throw. When the float goes under, press at once. Hold to reel in; lean the rod against the fish with the left joystick (or <kbd>A</kbd>/<kbd>D</kbd>), and let go when the bar turns red.</li>
@@ -301,6 +310,14 @@
           <div id="friends-in" hidden>
             <output id="friends-room" aria-label="Room code"></output>
             <button id="friends-invite" type="button">🔗 Invite with a link</button>
+            <div id="friends-race" hidden>
+              <div id="friends-who" class="hint" role="status"></div>
+              <div id="friends-pick">
+                <label for="friends-course">Race together</label>
+                <select id="friends-course"></select>
+                <button id="friends-start" type="button">🏁 Start the race</button>
+              </div>
+            </div>
             <button id="friends-leave" type="button" class="ghost">Leave the room</button>
           </div>
           <div class="hint">Up to 8 boats. The room runs on the device of whoever opened it: if they leave, it closes. Friends' devices connect to each other, so they can see each other's internet address.</div>
@@ -329,7 +346,7 @@
           <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
           <li>🎣 or <kbd>F</kbd> fishes, from a stopped boat with no passengers or from your jetty. Drag to aim, hold the big button (or <kbd>Space</kbd>) and let go to throw. When the float goes under, press at once. Hold to reel in; lean the rod against the fish with the left joystick (or <kbd>A</kbd>/<kbd>D</kbd>), and let go when the bar turns red.</li>
