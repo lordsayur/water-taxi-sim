@@ -7,7 +7,7 @@ import { SERVICES, alongside, serviceAt } from '../shared/harbour';
 import { COURSES, findPath, navGrid } from '../shared/race';
 import { ENGINES, HOLED, HULLS, MAX_VESTS, STICKERS, TANK, burn, fillUp, handOutVests, inspect, knock, mend, newRig, readLook, readRig, soundness, stickerNeeds, type HullKey, type StickerKey } from '../shared/rig';
 import { TOURS } from '../shared/tours';
-import { SHIP, callTow, createTraffic, smallBoats, stepTow, stepTraffic, type Point } from '../shared/traffic';
+import { SHIP, callTow, isCapsized, createTraffic, smallBoats, stepTow, stepTraffic, type Point } from '../shared/traffic';
 import { createWake, waterAt } from '../shared/waves';
 
 const docks = worldDocks();
@@ -102,6 +102,26 @@ test('damaged: any boat is towed to a workshop, upright and quickly', () => {
     const { me, s, up } = towedFrom(at, 'workshop', hull);
     assert.equal(serviceAt(me.pos[0], me.pos[2], 0)?.kind, 'workshop', `from ${at}`);
     assert.ok(s < 120 && up > 0.6, `${hull} from ${at}: ${s.toFixed(0)} s, up ${up.toFixed(2)}`);
+  }
+});
+
+test('capsized: the launch comes and turns her upright where she lies', () => {
+  for (const help of ['right', 'fuel'] as const) {
+    const t = createTraffic(docks, grid, world);
+    const me = createBoat([-60, 0, 20], 0.7);
+    const [x, y, z, w] = me.q;
+    me.q = [y, -x, w, -z]; // half a turn about her length
+    assert.ok(isCapsized(me) && callTow(t, [-60, 20], help));
+    const dt = 1 / 120;
+    let [s, seen] = [0, false];
+    for (; t.tow && t.tow.phase !== 'done' && s < 200; s += dt) {
+      assert.ok(stepTow(t, me, dt, s, water), 'gave up');
+      seen ||= t.tow.phase === 'righting';
+      stepBoat(me, dt, s, { throttle: 0, steer: 0 }, water);
+    }
+    assert.ok(seen && rotate(me.q, [0, 1, 0])[1] > 0.7, `${help}: upright after ${s.toFixed(0)} s`);
+    if (help === 'right') assert.ok(s < 40 && Math.hypot(me.pos[0] + 60, me.pos[2] - 20) < 30, `${s.toFixed(0)} s, at ${me.pos.map(Math.round)}`);
+    else assert.equal(serviceAt(me.pos[0], me.pos[2], 0)?.kind, 'fuel', 'and then the tow she was called for');
   }
 });
 

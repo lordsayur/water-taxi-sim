@@ -630,7 +630,7 @@ export function buildOceanScene(
 
   function setHull(world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number) {
     (waterUniforms.uHull.value as THREE.Matrix4).copy(world).invert().premultiply(new THREE.Matrix4().makeScale(1 / size.beam, 1, 1 / size.length)); // to the standard hull
-    waterUniforms.uHullOn.value = 1;
+    waterUniforms.uHullOn.value = world.elements[5] > 0.5 ? 1 : 0; // on her side the river has her
     waterUniforms.uGlow.value.copy(glow);
     waterUniforms.uSpot.value = spot * (1 - daylight.uDay.value);
   }

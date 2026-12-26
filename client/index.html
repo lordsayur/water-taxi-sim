@@ -37,31 +37,22 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Water Taxi" />
-    <link rel="stylesheet" href="./style.css?v=11" />
+    <link rel="stylesheet" href="./style.css?v=13" />
   </head>
   <body>
     <canvas id="app"></canvas>
     <div id="hud">
       <div class="hud-card">
-        <div id="hud-name"></div>
-        <div class="hud-row">
-          <span id="hud-score" aria-label="Money">B$0.00</span><span id="hud-owed" hidden>loan</span><span id="hud-gains" aria-hidden="true"></span>
-          <span class="chip" title="Trips">🛶 <span id="hud-delivered">0</span></span>
-          <span class="chip" title="Time">⏱ <span id="hud-time">0:00</span></span>
-        </div>
-        <div class="hud-row gauges">
-          <span aria-hidden="true">⛽</span><i role="meter" aria-label="Fuel" aria-valuemin="0" aria-valuemax="100"><b id="fuel-bar"></b></i>
-          <span aria-hidden="true">🛠️</span><i role="meter" aria-label="Hull" aria-valuemin="0" aria-valuemax="100"><b id="hull-bar"></b></i>
-        </div>
+        <div class="hud-row"><span id="hud-score" aria-label="Money">B$0.00</span><span id="hud-gains" aria-hidden="true"></span><span id="hud-online"></span></div>
+        <div class="gauge"><span aria-hidden="true">⛽</span><i role="meter" aria-label="Fuel" aria-valuemin="0" aria-valuemax="100"><b id="fuel-bar"></b></i></div>
+        <div class="gauge" hidden><span aria-hidden="true">🛠️</span><i role="meter" aria-label="Hull" aria-valuemin="0" aria-valuemax="100"><b id="hull-bar"></b></i></div>
       </div>
-      <div id="hud-objective">Pick up at…</div>
-      <div id="hud-prompt"></div>
+      <div id="hud-job">
+        <div id="guide" hidden><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span></div>
+        <div id="hud-prompt"></div>
+      </div>
     </div>
-    <div id="hud-speed">
-      <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" pathLength="100"/><circle id="speed-arc" cx="50" cy="50" r="43" pathLength="100"/></svg>
-      <span id="hud-speed-value">0</span><span id="hud-speed-unit">km/h</span>
-    </div>
-    <div id="guide"><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span></div>
+    <div id="hud-speed"><span id="hud-speed-value">0</span> <small>km/h</small></div>
     <div id="picker" role="group" aria-label="What you can do here" hidden>
       <div class="picker-head"><b id="picker-title"></b><span id="picker-note"></span></div>
       <div id="picker-list"></div>
@@ -95,7 +86,7 @@
           <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
           <li>Drive gently. A hard knock or a sharp turn can throw someone in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a spotlight and more. Win races and finish tours for special stickers.</li>
           <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
           <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>
@@ -186,6 +177,7 @@
         </div>
         <div data-page="rescue" hidden>
           <div id="rescue-note" class="hint"></div>
+          <button id="rescue-right" type="button" hidden>🛟 Turn my boat upright · free</button>
           <button id="rescue-workshop" type="button">🔧 Tow to the workshop · free</button>
           <button id="rescue-fuel" type="button" class="ghost">⛽ Tow to fuel · free</button>
           <div class="hint">The hull loses strength when you hit walls, stairs, boats or driftwood. Below 40% the engine slows down until you mend her at a workshop.</div>
@@ -207,7 +199,7 @@
           <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
           <li>Drive gently. A hard knock or a sharp turn can throw someone in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a spotlight and more. Win races and finish tours for special stickers.</li>
           <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
           <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>

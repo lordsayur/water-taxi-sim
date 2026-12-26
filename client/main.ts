@@ -36,7 +36,7 @@ import { makeBirds, makeRain } from './climate';
 import { JONG_BATU_LEGEND, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
 import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANK, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, inspect, knock, lookOf, mend, readRig, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type RoofKey, type StickerKey } from '../shared/rig';
-import { callTow, createTraffic, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Vessel } from '../shared/traffic';
+import { callTow, createTraffic, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Vessel } from '../shared/traffic';
 import { addLandmarks } from './landmarks';
 import { skyAt } from './daylight';
 import { VILLAGE_MANIFEST, archLift } from '../shared/villageManifest';
@@ -404,11 +404,8 @@ if (isTouch) {
 const layouts = worldLayouts();
 const game: GameState = createGame(docks, layouts, 0);
 const hud = {
-  name: document.getElementById('hud-name'),
   score: document.getElementById('hud-score'),
-  delivered: document.getElementById('hud-delivered'),
-  time: document.getElementById('hud-time'),
-  objective: document.getElementById('hud-objective'),
+  online: document.getElementById('hud-online'),
   prompt: document.getElementById('hud-prompt'),
   speed: document.getElementById('hud-speed-value'),
   guide: document.getElementById('guide'),
@@ -642,14 +639,13 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     const want = g.deliver.has(i);
     const wait = g.pickup.has(i);
     if (want) ring(d.pos[0], d.pos[2], big ? 11 : 7, '#ffd23f');
-    else if (wait) ring(d.pos[0], d.pos[2], big ? 11 : 7, '#6ee27a');
+    else if (wait && big) ring(d.pos[0], d.pos[2], 11, '#6ee27a');
     dot(d.pos[0], d.pos[2], big ? 5 : 3, want ? '#ffd23f' : wait ? '#6ee27a' : '#8fd3ff');
     const [px, py] = at(d.pos[0], d.pos[2]);
-    const n = game.waiting.filter((w) => w.from === i).length;
-    c.fillStyle = '#fff';
-    c.font = big ? '600 23px system-ui' : '10px system-ui';
-    if (n && !big) c.fillText(String(n), px + 5, py - 4);
     if (big) {
+      const n = game.waiting.filter((w) => w.from === i).length;
+      c.fillStyle = '#fff';
+      c.font = '600 23px system-ui';
       // Names go on the water side of their jetty, nudged past any already written.
       const text = `${d.name.replace(/^Kg /, '')}${n ? ` (${n})` : ''}`;
       write(text, Math.sin(d.yaw) < -0.5 ? px - 13 - c.measureText(text).width : px + 13, py);
@@ -774,14 +770,16 @@ const vestButton = () => {
 /** Seconds she has lain on her side or upside down, and how many before help is offered. */
 let capsized = 0;
 const CAPSIZED_FOR = 3;
+/** Help is called and not yet done with her. */
+const helped = () => !!rescue || (!!traffic.tow && traffic.tow.phase !== 'done');
 
 function currentPanel(): Panel | null {
-  if (capsized > CAPSIZED_FOR && !rescue) return { title: 'Capsized!', note: 'Your boat has turned over', buttons: [{ label: '🔄 Turn her upright', act: levelBoat }] };
   if (raceNews) return { title: 'Race finished', note: raceNews, buttons: [{ label: 'Close', act: () => { raceNews = ''; } }] };
+  if (capsized > CAPSIZED_FOR) return null; // first things first: the phone, and Rescue on it
   if (rig.fuel <= 0 && !rescue && !traffic.tow) {
     return { title: 'Out of fuel', note: 'They tow you to the nearest station', buttons: [{ label: '🛟 Call river assistance', price: 'free', act: () => callForHelp('fuel') }] };
   }
-  if (race || rescue || (traffic.tow && traffic.tow.phase !== 'done')) return null;
+  if (race || helped()) return null;
   // The legend, told on arrival; it goes away with the boat, and is told again another time.
   const near = Math.hypot(boat.pos[0] - JONG_BATU.x, boat.pos[2] - JONG_BATU.z);
   if (near > 90) waved.delete('legend');
@@ -909,6 +907,8 @@ const gaugeBars = { fuel: document.getElementById('fuel-bar'), hull: document.ge
 function gauge(which: keyof typeof gaugeBars, k: number) {
   const bar = gaugeBars[which];
   const text = `${Math.round(k * 100)}%`;
+  // The hull keeps out of the way until it matters.
+  if (which === 'hull') bar?.closest('.gauge')?.toggleAttribute('hidden', k > 0.4);
   if (!bar || bar.style.width === text) return;
   bar.style.width = text;
   bar.classList.toggle('low', k < (which === 'hull' ? HOLED / 100 : 0.25));
@@ -924,92 +924,95 @@ function updateHud(prompt: string) {
     return Math.hypot(boat.pos[0] - b[0], boat.pos[2] - b[2]);
   };
   const nearest = (ids: number[]) => ids.reduce((a, b) => (away(b) < away(a) ? b : a));
-  const metres = (i: number) => `${Math.max(10, Math.round(away(i) / 10) * 10)} m`;
-  let objective = 'Cruise';
-  /** What the guide arrow points at. */
-  let aim: { x: number; z: number; label: string; look: '' | 'pickup' | 'race' | 'sos' | 'mine' } | null = null;
-  const far = (x: number, z: number) => `${Math.max(10, Math.round(Math.hypot(boat.pos[0] - x, boat.pos[2] - z) / 10) * 10)} m`;
+  const metres = (i: number) => `${Math.max(10, Math.round(away(i) / 10) * 10)}\u00a0m`;
+  /** The one line on what to do now. Empty: nothing to do. */
+  let job = '';
+  /** What its arrow points at, if anywhere. */
+  let aim: { x: number; z: number; look: '' | 'pickup' | 'race' | 'sos' | 'mine' } | null = null;
+  const far = (x: number, z: number) => `${Math.max(10, Math.round(Math.hypot(boat.pos[0] - x, boat.pos[2] - z) / 10) * 10)}\u00a0m`;
   const toDock = (i: number, look: '' | 'pickup') => {
     const b = berthPoint(docks[i]);
-    aim = { x: b[0], z: b[2], label: `${docks[i].name} · ${metres(i)}`, look };
+    aim = { x: b[0], z: b[2], look };
+    job = `${docks[i].name} · ${metres(i)}`;
   };
   const [swimmer, sight] = [game.overboard[0], sights()[0]];
   const me = race?.racers[0];
   const gate = race && me ? race.course.gates[Math.min(me.gate, race.course.gates.length - 1)] : null;
-  if (race && me && gate) {
+  const sos = capsized > CAPSIZED_FOR && !helped();
+  document.body.classList.toggle('sos', sos);
+  if (sos) {
+    job = '🛟 Capsized! Open the phone and tap Rescue';
+    prompt = '';
+  } else if (race && me && gate) {
     const place = standings(race).indexOf(me);
-    objective = race.t < 0 ? `${race.course.name}: get ready` : `${ORDINAL[place]} of ${race.racers.length} · gate ${Math.min(me.gate + 1, race.course.gates.length)}/${race.course.gates.length} · ${race.t.toFixed(0)}s`;
-    aim = { x: gate.x, z: gate.z, label: `Gate ${me.gate + 1} · ${Math.round(Math.hypot(boat.pos[0] - gate.x, boat.pos[2] - gate.z))} m`, look: 'race' };
+    job = race.t < 0 ? 'Get ready' : `${ORDINAL[place]} of ${race.racers.length} · gate ${Math.min(me.gate + 1, race.course.gates.length)}/${race.course.gates.length} · ${race.t.toFixed(0)}s`;
+    aim = { x: gate.x, z: gate.z, look: 'race' };
   } else if (rescue || traffic.tow) {
-    objective = traffic.tow?.phase === 'towing' ? `Under tow to ${traffic.tow.to.name} · ${far(...alongside(traffic.tow.to))}` : traffic.tow?.phase === 'done' ? `At ${traffic.tow.to.name}` : `River assistance is on the way${traffic.tow ? ` · ${far(...traffic.tow.v.at)}` : ''}`;
+    job = traffic.tow?.phase === 'towing' ? `Under tow to ${traffic.tow.to.name} · ${far(...alongside(traffic.tow.to))}` : traffic.tow?.phase === 'righting' ? 'Hold on: turning your boat upright' : traffic.tow?.phase === 'done' ? (traffic.tow.right ? 'Upright again' : `At ${traffic.tow.to.name}`) : `River assistance is on the way${traffic.tow ? ` · ${far(...traffic.tow.v.at)}` : ''}`;
   } else if (swimmer) {
     const { x, z, at } = swimmer.fell!;
-    objective = `Passenger overboard! Come alongside slowly · ${Math.max(0, Math.ceil(SWIM_TIME - (t - at)))}s`;
-    aim = { x, z, label: `Overboard · ${Math.round(Math.hypot(boat.pos[0] - x, boat.pos[2] - z))} m`, look: 'sos' };
+    job = `Overboard! Come slowly · ${far(x, z)} · ${Math.max(0, Math.ceil(SWIM_TIME - (t - at)))}s`;
+    aim = { x, z, look: 'sos' };
   } else if (sight) {
-    objective = `Show them ${sight.name} · ${far(sight.x, sight.z)}`;
-    aim = { x: sight.x, z: sight.z, label: `📷 ${far(sight.x, sight.z)}`, look: '' };
+    job = `📷 ${sight.name} · ${far(sight.x, sight.z)}`;
+    aim = { x: sight.x, z: sight.z, look: '' };
   } else if (game.aboard.length) {
-    const to = nearest(game.aboard.map((c) => c.to));
-    toDock(to, '');
-    objective = `Deliver to ${docks[to].name} · ${metres(to)}`;
+    toDock(nearest(game.aboard.map((c) => c.to)), '');
+    job = `Drop off: ${job}`;
   } else if (game.waiting.length) {
     const from = nearest(game.waiting.map((c) => c.from));
     toDock(from, 'pickup');
     const oldest = Math.min(...game.waiting.filter((c) => c.from === from).map((c) => c.waitSince));
-    objective = `Pick up at ${docks[from].name} · ${metres(from)} · leaves in ${Math.max(0, Math.ceil(WAIT_TIMEOUT - (t - oldest)))}s`;
+    const left = Math.max(0, Math.ceil(WAIT_TIMEOUT - (t - oldest)));
+    job = `Pick up: ${job}${left < 20 ? ` · ${left}s left` : ''}`;
   }
-  // The player's own waypoint takes the arrow; the job stays written up top.
+  // The player's own waypoint comes before the job.
   const [mine] = waypoints;
-  if (mine && !race && !swimmer && !rescue && !traffic.tow) aim = { ...mine, label: `📍 ${mine.name} · ${far(mine.x, mine.z)}`, look: 'mine' };
-  if (!prompt && !race) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
-  if (!prompt && !rescue && !traffic.tow && rig.fuel < TANK * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
+  if (mine && !sos && !race && !swimmer && !rescue && !traffic.tow) {
+    aim = { ...mine, look: 'mine' };
+    job = `📍 ${mine.name} · ${far(mine.x, mine.z)}`;
+  }
+  if (!prompt && !race && !sos) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
+  if (sos) prompt = '';
+  else if (!prompt && !rescue && !traffic.tow && rig.fuel < TANK * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
   else if (!prompt && !race && !rescue && !traffic.tow && rig.hull < HOLED) prompt = `🔧 Damaged hull. ${slowed()}. Free tow: phone > Rescue`;
   gauge('fuel', rig.fuel / TANK);
   gauge('hull', rig.hull / 100);
-  const status = !net ? '' : connected ? ` · online${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}` : ' · connecting…';
+  const status = !net ? '' : connected ? `online${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}` : 'connecting…';
   showMoney();
-  const key = `${myName}|${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${status}`;
+  const key = `${job}|${prompt}|${status}|${aim?.look}`;
   // Speed changes every frame, so it updates outside the change gate; the rest
   // only touches the DOM when a displayed value actually differs.
   const kmh = Math.round(horizontalSpeed(boat) * 3.6);
   if (hud.speed && hud.speed.textContent !== String(kmh)) {
     hud.speed.textContent = String(kmh);
-    speedArc.style.strokeDashoffset = String(100 - Math.min(75, kmh));
   }
-  // Guide arrow: points at the target relative to the camera, so "where to go" is
+  // The arrow points at the target relative to the camera, so "where to go" is
   // always on screen; yellow to deliver, green to pick up.
-  if (hud.guide) {
-    hud.guide.style.display = aim ? 'flex' : 'none';
-    if (aim) {
-      camera.getWorldDirection(camDir);
-      const rel = Math.atan2(aim.x - boat.pos[0], aim.z - boat.pos[2]) - Math.atan2(camDir.x, camDir.z);
-      hud.guide.className = aim.look;
-      hud.guideArrow!.style.transform = `rotate(${-rel}rad)`;
-      hud.guideText!.textContent = aim.label;
-    }
+  if (aim) {
+    camera.getWorldDirection(camDir);
+    hud.guideArrow!.style.transform = `rotate(${Math.atan2(camDir.x, camDir.z) - Math.atan2(aim.x - boat.pos[0], aim.z - boat.pos[2])}rad)`;
   }
   if (key === lastHud) return;
   lastHud = key;
-  if (hud.name) hud.name.textContent = myName;
-  hud.delivered!.textContent = String(game.delivered);
-  hud.time!.textContent = `${Math.floor(game.elapsed / 60)}:${String(Math.floor(game.elapsed % 60)).padStart(2, '0')}`;
-  // A new job or a new message slides in; one that only counts down does not.
-  const [job] = objective.split(' · ');
-  if (job !== lastJob) slideIn(hud.objective!);
-  lastJob = job;
-  hud.objective!.textContent = objective + status;
+  hud.online!.textContent = status;
+  hud.guide!.className = aim ? aim.look : sos ? 'still sos' : 'still';
+  hud.guide!.hidden = !job;
+  hud.guideText!.textContent = job;
+  // A new job slides in; one that only counts down does not.
+  const [what] = job.split(' · ');
+  if (what !== lastJob) slideIn(hud.guide!);
+  lastJob = what;
   if (hud.prompt!.textContent !== prompt) {
     hud.prompt!.textContent = prompt;
     if (prompt) slideIn(hud.prompt!);
   }
 }
 
-const speedArc = document.getElementById('speed-arc')!;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 let lastJob = '';
 const slideIn = (e: HTMLElement) => {
-  if (!calm.matches) e.animate([{ opacity: 0, transform: 'translateX(-1.2rem)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(0.2, 1.3, 0.4, 1)' });
+  if (!calm.matches) e.animate([{ opacity: 0, transform: 'translateY(-0.8rem)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(0.2, 1.3, 0.4, 1)' });
 };
 /** The money runs up or down to what it is, and what came or went floats off it. */
 let [purse, counted] = [NaN, NaN];
@@ -1028,7 +1031,6 @@ function showMoney() {
   purse = calm.matches || Math.abs(left) < 6 ? game.score : purse + left * 0.14;
   hud.score!.textContent = bnd(Math.round(purse));
   hud.score!.classList.toggle('owed', game.score < 0);
-  document.getElementById('hud-owed')!.hidden = game.score >= 0;
 }
 
 let prompt = '';
@@ -1159,10 +1161,10 @@ function feelTurn(dt: number) {
 }
 
 /** Help on its way without a launch to watch (online, or nowhere to sail one): when it lands. */
-let rescue: { at: number; kind: 'fuel' | 'workshop' } | null = null;
+let rescue: { at: number; kind: Help } | null = null;
 /** What a damaged hull is doing to the boat, in words. */
 const slowed = () => `Engine power down ${Math.round((1 - soundness(rig.hull)) * 100)}%`;
-function callForHelp(kind: 'fuel' | 'workshop') {
+function callForHelp(kind: Help) {
   endRace();
   if (!net && callTow(traffic, [boat.pos[0], boat.pos[2]], kind)) return say('River assistance is on the way', 5);
   rescue = { at: t + (kind === 'fuel' ? 20 : 12), kind };
@@ -1172,15 +1174,17 @@ function towed({ name }: Service) {
   saveCareer();
   say(`Towed to ${name}. No charge`, 6);
 }
+const UPRIGHT = 'River assistance turned your boat upright. No charge';
 /** The launch, and the rope to it. True while the rope is on. */
 function runTow(): boolean {
   const { tow } = traffic;
   if (!tow) return false;
   const was = tow.phase;
   if (!stepTow(traffic, boat, STEP, sea, riverWater)) {
-    rescue = { at: t + 6, kind: tow.to.kind };
+    rescue = { at: t + 6, kind: tow.right ? 'right' : tow.to.kind };
     say('The launch cannot get through: another one is coming', 5);
   } else if (was === 'towing' && tow.phase === 'done') towed(tow.to);
+  else if (was === 'righting' && tow.phase === 'done') say(UPRIGHT, 5);
   return tow.phase === 'towing';
 }
 
@@ -1296,7 +1300,7 @@ function drawTraffic() {
   }
   const { tow } = traffic;
   launchCraft.root.visible = show && !!tow;
-  rope.visible = show && tow?.phase === 'towing';
+  rope.visible = show && (tow?.phase === 'towing' || tow?.phase === 'righting');
   if (tow) {
     ride(launchCraft.root, tow.v.body);
     launchCraft.root.updateMatrixWorld();
@@ -1997,12 +2001,13 @@ function paintYard(): void {
 
 /** River assistance: free, to the workshop for a damaged boat and to fuel for an empty one. */
 function paintRescue(): void {
-  const [busy, dry, holed] = [!!rescue || (!!traffic.tow && traffic.tow.phase !== 'done'), rig.fuel <= 0, rig.hull < HOLED];
-  document.getElementById('rescue-note')!.textContent = busy ? 'River assistance is already with you.' : dry ? 'Your tank is empty: get fuel first.' : holed ? `Hull at ${Math.round(rig.hull)}%. ${slowed()}. The launch tows you in for nothing.` : `Hull at ${Math.round(rig.hull)}%: sound enough for full speed. They tow boats under ${HOLED}%.`;
-  (document.getElementById('rescue-workshop') as HTMLButtonElement).disabled = busy || dry || !holed;
-  (document.getElementById('rescue-fuel') as HTMLButtonElement).disabled = busy || !dry;
+  const [busy, over, dry, holed] = [helped(), capsized > 0, rig.fuel <= 0, rig.hull < HOLED];
+  document.getElementById('rescue-note')!.textContent = busy ? 'River assistance is already with you.' : over ? 'Your boat has turned over. The launch comes and turns her upright, for nothing.' : dry ? 'Your tank is empty: get fuel first.' : holed ? `Hull at ${Math.round(rig.hull)}%. ${slowed()}. The launch tows you in for nothing.` : `Hull at ${Math.round(rig.hull)}%: sound enough for full speed. They tow boats under ${HOLED}%.`;
+  (document.getElementById('rescue-workshop') as HTMLButtonElement).disabled = busy || over || dry || !holed;
+  (document.getElementById('rescue-fuel') as HTMLButtonElement).disabled = busy || over || !dry;
+  document.getElementById('rescue-right')!.hidden = busy || !over;
 }
-for (const kind of ['workshop', 'fuel'] as const) document.getElementById(`rescue-${kind}`)!.addEventListener('click', () => {
+for (const kind of ['right', 'workshop', 'fuel'] as const) document.getElementById(`rescue-${kind}`)!.addEventListener('click', () => {
   callForHelp(kind);
   openPhone(null);
 });
@@ -2346,7 +2351,7 @@ const riverWater = (x: number, z: number, time: number) => (Math.abs(x - boat.po
 
 /** What the engine makes of the levers: nothing on a dry tank or under tow, less with a holed hull. */
 function helm(throttle: number, steer: number): BoatInput {
-  const dead = rig.fuel <= 0 || traffic.tow?.phase === 'towing';
+  const dead = rig.fuel <= 0 || capsized > 0 || traffic.tow?.phase === 'towing';
   // Online the server knows the engine from the look it was sent.
   return { throttle: dead ? 0 : throttle * soundness(rig.hull), steer: traffic.tow?.phase === 'towing' ? 0 : steer, power: ENGINES[rig.engine].power };
 }
@@ -2372,7 +2377,7 @@ function tick(input: BoatInput) {
   // Tied up while she is worked on.
   if (phonePage === 'boat' && !input.throttle) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
   containBoat(boat);
-  capsized = 1 - 2 * (boat.q[0] ** 2 + boat.q[2] ** 2) < 0.2 ? capsized + STEP : 0;
+  capsized = isCapsized(boat) ? capsized + STEP : 0;
   emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
   for (const d of debris) {
     stepBody(d.spec, d.body, STEP, sea, debrisWater);
@@ -2389,11 +2394,17 @@ function tick(input: BoatInput) {
   const { pos } = boat;
   applyEvents([...stepTours(game, pos[0], pos[2]), ...stepOverboard(game, pos[0], pos[2], horizontalSpeed(boat), t)]);
   if (rescue && t > rescue.at) {
-    const s = nearestService(rescue.kind, pos[0], pos[2]);
+    const { kind } = rescue;
     rescue = null;
-    const [x, z] = alongside(s);
-    place({ x, z, yaw: 0 });
-    towed(s);
+    if (kind === 'right') {
+      levelBoat();
+      say(UPRIGHT, 5);
+    } else {
+      const s = nearestService(kind, pos[0], pos[2]);
+      const [x, z] = alongside(s);
+      place({ x, z, yaw: 0 });
+      towed(s);
+    }
   }
   const [next] = waypoints;
   if (next && Math.hypot(pos[0] - next.x, pos[2] - next.z) < 18) {

@@ -217,7 +217,9 @@ export function loopThrough(p: Point[], step = 6): Point[] {
 }
 
 export interface Tow {
-  phase: 'coming' | 'towing' | 'done';
+  phase: 'coming' | 'righting' | 'towing' | 'done';
+  /** Called only to turn her upright: no tow after it. */
+  right: boolean;
   v: Vessel;
   /** Where it takes the boat. */
   to: Service;
@@ -427,14 +429,24 @@ const LAUNCH = {
   fuel: { come: 10, tow: 9, callOut: 230 },
   workshop: { come: 13, tow: 10, callOut: 60 },
 };
+/** What the river rescue is called for. */
+export type Help = keyof typeof LAUNCH | 'right';
+/** On her side or upside down: she will not come back up by herself. */
+export const isCapsized = (b: Body): boolean => rotate(b.q, [0, 1, 0])[1] < 0.2;
+/** Radians a second the launch rolls her over at, and how long it tries, seconds. */
+const RIGHTING = { rate: 1.2, patience: 10 };
 /** Two big engines on her: their push, and what turning one against the other gives, newton metres. */
 const TWIN = { power: 3, turn: 15000 };
 /** The rope: metres when hauled in, how stiff and how damped; and between the two boats' middles with it out. */
 const LINE = { length: 5, k: 8000, c: 3800 };
 const ROPE = LINE.length + 7.8;
+/** Roll a second taken off her for each radian of heel, while on the rope. */
+const STEADY = 12;
 
 /** Send for the launch. False if there is no way for it to come or go. */
-export function callTow(t: Traffic, at: Point, kind: keyof typeof LAUNCH = 'fuel'): boolean {
+export function callTow(t: Traffic, at: Point, help: Help = 'fuel'): boolean {
+  const right = help === 'right';
+  const kind = right ? 'workshop' : help;
   const s = nearestService(kind, at[0], at[1]);
   const path = way(t.grid, alongside(s), at);
   if (!path || path.length < 2) return false;
@@ -445,7 +457,7 @@ export function callTow(t: Traffic, at: Point, kind: keyof typeof LAUNCH = 'fuel
   const next = path[Math.min(path.length - 1, from + 2)];
   const v = vessel('River Assistance', path[from], Math.atan2(next[0] - path[from][0], next[1] - path[from][1]), [], false, TWIN.power);
   follow(v, path.slice(from));
-  t.tow = { phase: 'coming', v, to: s, line: 0, clock: 0 };
+  t.tow = { phase: 'coming', right, v, to: s, line: 0, clock: 0 };
   return true;
 }
 
@@ -465,6 +477,14 @@ function pull(tow: Tow, player: Body, dt: number): void {
   const J = v3.scale(n, Math.max(0, Math.min(9000, LINE.k * (len - tow.line) + LINE.c * parting)) * dt);
   applyImpulse(player, rb, J, 1);
   applyImpulse(a, ra, J, -1);
+}
+
+/** Upright again and nothing to tow: the launch goes home. */
+function letGo(t: Traffic, tow: Tow): true {
+  tow.phase = 'done';
+  tow.clock = 0;
+  follow(tow.v, way(t.grid, tow.v.at, alongside(tow.to)) ?? []);
+  return true;
 }
 
 /** Run the rescue, for a player's boat stepped by the caller. False when the launch cannot get
@@ -488,6 +508,11 @@ export function stepTow(t: Traffic, player: Body, dt: number, sea: number, water
     t.tow = null;
     return false;
   }
+  if (tow.phase !== 'righting' && isCapsized(player) && (towing || (arrived(v) && dist(v.at, at) <= 30))) {
+    tow.phase = 'righting';
+    tow.clock = 0;
+    return true;
+  }
   if (tow.phase === 'coming') {
     if (!arrived(v)) return true;
     if (dist(v.at, at) > 30) { // drifted off meanwhile: after her
@@ -495,6 +520,7 @@ export function stepTow(t: Traffic, player: Body, dt: number, sea: number, water
       if (path) follow(v, path, { near: ROPE });
       return true;
     }
+    if (tow.right) return letGo(t, tow);
     const berth = alongside(to);
     // On past the berth by the length of the rope, so the boat behind ends up at it.
     const below: Point = [berth[0], berth[1] - 12];
@@ -504,7 +530,22 @@ export function stepTow(t: Traffic, player: Body, dt: number, sea: number, water
     tow.line = Math.hypot(...v3.sub(v3.add(v.body.pos, ra), v3.add(player.pos, rb)));
     return true;
   }
+  if (tow.phase === 'righting') {
+    // Rolled about her own length, the short way round, until the water takes over.
+    const [side, up] = [rotate(player.q, [1, 0, 0])[1], rotate(player.q, [0, 1, 0])[1]];
+    player.omega = v3.scale(rotate(player.q, [0, 0, 1]), up > 0.85 ? 0 : side > 0 ? -RIGHTING.rate : RIGHTING.rate);
+    if (up > 0.85) {
+      if (tow.right) return letGo(t, tow);
+      tow.phase = 'coming'; // now for the tow
+    } else if (tow.clock > RIGHTING.patience) {
+      t.tow = null;
+      return false;
+    }
+    return true;
+  }
   pull(tow, player, dt);
+  // Someone from the launch sits against her heel, or a sharp turn on the rope rolls her over.
+  player.omega = v3.add(player.omega, v3.scale(rotate(player.q, [0, 0, 1]), -STEADY * rotate(player.q, [1, 0, 0])[1] * dt));
   if (serviceAt(...at, Math.hypot(player.vel[0], player.vel[2]))?.name === to.name && (arrived(v) || dist(at, alongside(to)) < 3)) {
     tow.phase = 'done';
     tow.clock = 0;
