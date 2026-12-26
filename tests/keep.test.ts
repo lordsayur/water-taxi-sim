@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STEPS, deviceOf, packSave, readSave } from '../client/keep';
+import { STEPS, stepsFor, deviceOf, packSave, readSave } from '../client/keep';
 import { newRig, takeOut } from '../shared/rig';
 
 test('progress survives the trip as a code, and nothing else gets in', () => {
@@ -26,5 +26,7 @@ test('each device is told its own way to install', () => {
   assert.deepEqual([deviceOf(mac, 5, false), deviceOf(mac, 0, false)], ['apple', 'desktop']);
   assert.equal(deviceOf('Mozilla/5.0 (Linux; Android 15; K) Chrome/140 Mobile Safari/537.36', 5, false), 'android');
   // Where storage is not shared, the first step must be to take the progress along.
-  for (const d of ['apple', 'inside'] as const) assert.match(STEPS[d][0], /Copy my progress/);
+  for (const d of ['apple', 'inside'] as const) assert.equal(STEPS[d][0].act, 'copy');
+  // And someone new, with nothing to take along, is not asked to.
+  assert.ok(stepsFor('apple', false).length >= 3 && stepsFor('apple', false).every((s) => !s.carry && !s.act));
 });

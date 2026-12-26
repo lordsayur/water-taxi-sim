@@ -974,8 +974,8 @@ const helped = () => !!rescue || (!!traffic.tow && traffic.tow.phase !== 'done')
 /** When the player last said no to installing, and how long that holds. */
 const NUDGE_KEY = 'water-taxi:install-asked';
 const NUDGE_AGAIN = 7 * 24 * 3600e3;
-/** A few fares in there is something to lose: ask them to install the game, once a week at most. */
-const nudging = () => installable() && game.delivered >= 2 && Date.now() - (Number(localStorage.getItem(NUDGE_KEY)) || 0) > NUDGE_AGAIN;
+/** A fare in, there is something to lose: ask them to install the game, once a week at most. */
+const nudging = () => installable() && game.delivered >= 1 && Date.now() - (Number(localStorage.getItem(NUDGE_KEY)) || 0) > NUDGE_AGAIN;
 const nudged = () => localStorage.setItem(NUDGE_KEY, String(Date.now()));
 
 function currentPanel(): Panel | null {
@@ -1069,7 +1069,7 @@ function currentPanel(): Panel | null {
     return { title: '✨ New version ready', note: 'It takes a few seconds. Your boats and money stay', buttons: [{ label: 'Update now', act: () => location.reload() }, { label: 'Later', act: () => void waved.add('update') }] };
   }
   if (speed < 3 && !game.aboard.length && nudging()) {
-    return { title: '📲 Keep your boats and money safe', note: 'They are kept only in this browser. Install the game so they are not cleared', buttons: [{ label: 'Show me how', act: () => { nudged(); openPhone('keep'); } }, { label: 'Not now', act: nudged }] };
+    return { title: '📲 Keep your boats and money safe', note: 'They are kept only in this browser. Install the game so they are not cleared', buttons: [{ label: 'Show me how', act: () => { nudged(); openPhone('install'); } }, { label: 'Not now', act: nudged }] };
   }
   return null;
 }
@@ -2029,16 +2029,19 @@ document.getElementById('name-restore')!.addEventListener('click', () => {
   closePrompt();
   openPhone('keep');
 });
+document.getElementById('name-install')!.addEventListener('click', () => {
+  openPhone('install');
+});
 nameInput?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') submitPrompt();
 });
 
 // The phone: everything that is not driving lives in it, one page per app. null is put away.
-type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat' | 'garage' | 'keep' | 'inbox' | 'notice' | 'ad' | 'hull' | 'contacts' | 'chat' | 'catch';
+type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat' | 'garage' | 'keep' | 'install' | 'inbox' | 'notice' | 'ad' | 'hull' | 'contacts' | 'chat' | 'catch';
 let phonePage: Page | null = null;
 const phone = document.getElementById('phone')!;
 const phoneTitle = document.getElementById('phone-title')!;
-const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop', garage: 'My boats', keep: 'Keep my progress', inbox: 'Inbox', notice: 'Message', ad: 'Advertisement', hull: 'My boats', contacts: 'Messages', chat: 'mama', catch: 'Fishing' };
+const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop', garage: 'My boats', keep: 'Keep my progress', install: 'Install the app', inbox: 'Inbox', notice: 'Message', ad: 'Advertisement', hull: 'My boats', contacts: 'Messages', chat: 'mama', catch: 'Fishing' };
 function openPhone(page: Page | null): void {
   if ((page === 'boat') !== (phonePage === 'boat')) visitYard(page === 'boat');
   phonePage = page;
@@ -2060,6 +2063,7 @@ function openPhone(page: Page | null): void {
     keepSay('');
     void paintInstall();
   }
+  if (page === 'install') void paintInstall();
   if (page === 'inbox') paintInbox();
   if (page === 'race') paintRaces();
   if (page === 'friends') paintFriends();
@@ -2072,6 +2076,7 @@ document.getElementById('phone-close')?.addEventListener('click', () => openPhon
 document.getElementById('phone-back')?.addEventListener('click', () => openPhone(phonePage === 'report' ? 'feedback' : phonePage === 'notice' ? 'inbox' : phonePage === 'hull' ? 'garage' : phonePage === 'chat' ? 'contacts' : phonePage === 'boat' || phonePage === 'ad' ? null : 'home'));
 document.getElementById('phone-home')?.addEventListener('click', () => openPhone(phonePage === 'home' ? null : 'home'));
 for (const b of phone.querySelectorAll<HTMLElement>('[data-app]')) b.addEventListener('click', () => openPhone(b.dataset.app as Page));
+for (const b of phone.querySelectorAll<HTMLElement>('[data-to]')) b.addEventListener('click', () => openPhone(b.dataset.to as Page));
 
 // Billboards: a tap on one, as against a drag to look round, opens it on the phone.
 setUpLeaving();
@@ -2906,23 +2911,34 @@ const keepLoad = document.getElementById('keep-load')!;
 let agreed = '';
 function keepSay(text: string): void {
   document.getElementById('keep-said')!.textContent = text;
-  keepLoad.textContent = 'Load';
+  keepLoad.textContent = keepCode.value ? 'Load' : 'Paste';
   agreed = '';
 }
 keepCode.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }); // typing is not driving
 keepCode.addEventListener('input', () => keepSay(''));
-document.getElementById('keep-copy')!.addEventListener('click', async () => {
+async function copyProgress(): Promise<boolean> {
   const code = packSave({ name: myName, money: game.score, rig, best: bestTimes });
   try {
     await navigator.clipboard.writeText(code);
     keepSay('✓ Copied. Paste it in the other game, or keep it in a message to yourself.');
+    return true;
   } catch {
+    openPhone('keep');
     keepCode.value = code;
     keepCode.select();
     keepSay('Could not copy by itself: copy the text in the box.');
+    return false;
   }
-});
-keepLoad.addEventListener('click', () => {
+}
+document.getElementById('keep-copy')!.addEventListener('click', () => void copyProgress());
+keepLoad.addEventListener('click', async () => {
+  if (!keepCode.value) {
+    keepCode.value = (await navigator.clipboard?.readText?.().catch(() => '')) ?? ''; // none inside some apps
+    if (!keepCode.value) {
+      keepCode.focus();
+      return keepSay('Hold your finger on the box and choose Paste.');
+    }
+  }
   const s = readSave(keepCode.value);
   if (!s) return keepSay('That is not a whole progress code. Copy it again and paste all of it.');
   const boats = (r: typeof rig) => r.owned.filter((k) => k in HULLS).length;
@@ -3737,5 +3753,5 @@ async function start(): Promise<void> {
   splash.classList.add('gone');
   setTimeout(() => splash.remove(), 700);
 }
-setUpApp(() => say('✨ A new version is ready: stop to update, or see Settings', 6));
+setUpApp(() => say('✨ A new version is ready: stop to update, or see Settings', 6), copyProgress);
 void start();

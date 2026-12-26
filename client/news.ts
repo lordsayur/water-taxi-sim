@@ -14,33 +14,29 @@ export interface Notice {
   /** Overtaken by a later one: kept to look back at, never announced. */
   old?: boolean;
   /** A page of the phone to go on to. */
-  go?: { label: string; page: 'keep' };
+  go?: { label: string; page: 'install' };
 }
 const plain = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 /** The message about moving into the installed app, for whoever has not. */
-export const INSTALL_ID = 'install-1';
+export const INSTALL_ID = 'install-2';
 const INSTALL: Notice = {
   id: INSTALL_ID,
   icon: '📲',
-  title: 'Move the game to your home screen',
-  date: '2026-12-26',
+  title: 'Do not lose your boats: install the app',
+  date: '2026-12-27',
   html: `
     <p>Your money and boats are kept in this browser, and a browser may clear them. The installed app keeps them safer, fills the screen and plays without internet.</p>
-    <h3>How to move</h3>
-    <ol>
-      <li>Open <b>Backup</b> on the phone and tap <b>Copy my progress</b>.</li>
-      <li>Follow the steps there to install. They are the ones for your device.</li>
-      <li>Open the new Water Taxi icon. If your money and boats are not there, open <b>Backup</b>, paste, and tap <b>Load</b>.</li>
-    </ol>
-    <p><b>On an iPhone, copy first:</b> the installed app starts empty.</p>`,
-  go: { label: '💾 Open Backup', page: 'keep' },
+    <p>It is free, needs no app store and takes a minute. The guide has pictures for iPhone, Android and computers.</p>
+    <p><b>On an iPhone, copy your progress first:</b> the installed app starts empty. It is the first step in the guide.</p>`,
+  go: { label: '📲 Show me how, with pictures', page: 'install' },
 };
 
 export const VERSION = releases[0].version;
 /** Newest first. ponytail: written into the build; upgrade path is a `notices` table in Supabase, which is why it is async. */
 export async function loadNotices(): Promise<Notice[]> {
   return [
+    INSTALL, // first, so it is the one announced until it is read; dropped once installed
     ...releases.map((r, i): Notice => ({
       id: `release-${r.version}`,
       icon: '✨',
@@ -49,7 +45,6 @@ export async function loadNotices(): Promise<Notice[]> {
       old: i > 0,
       html: `<ul>${r.notes.map((n) => `<li>${plain(n)}</li>`).join('')}</ul>`,
     })),
-    INSTALL,
   ];
 }
 

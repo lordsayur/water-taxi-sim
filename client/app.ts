@@ -1,8 +1,8 @@
-import { STEPS, deviceOf } from './keep';
+import { stepsFor, deviceOf, type Device } from './keep';
 import { VERSION } from './news';
 
 // The game as an app: kept on the device by client/sw.js so it plays with no signal, put on the
-// home screen from Backup on the phone, and turned sideways on a phone.
+// home screen from Install on the phone, and turned sideways on a phone.
 
 interface InstallPrompt extends Event {
   prompt: () => Promise<unknown>;
@@ -20,11 +20,32 @@ export const installable = (): boolean => device !== 'app' && (device !== 'deskt
 export const installed = device === 'app';
 
 /** Fill in how safe the progress is here, and how to install the game on this device. */
+let copyProgress: () => Promise<boolean> = async () => false;
+/** Whose steps are on the page: this device's, until another is picked. */
+let shown: Device = device;
 export async function paintInstall(): Promise<void> {
-  const steps = offer ? [] : STEPS[device];
-  el('keep-install').hidden = !offer;
-  el('keep-steps').replaceChildren(...steps.map((s) => Object.assign(document.createElement('li'), { textContent: s })));
-  el('keep-how').hidden = !steps.length;
+  const own = shown === device;
+  document.body.classList.toggle('uninstalled', installable());
+  document.querySelector<HTMLElement>('.devices')!.hidden = device === 'inside'; // out of there first
+  el('install-go').hidden = !(own && offer);
+  // Someone helping a friend with another phone is shown every step.
+  const steps = own && offer ? [] : stepsFor(shown, !own || !!localStorage.getItem('water-taxi:name'));
+  el('install-steps').replaceChildren(...steps.map((s) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<b></b><p></p>${s.art ? `<div class="art" aria-hidden="true">${s.art}</div>` : ''}`; // the art is ours, in keep.ts
+    li.querySelector('b')!.textContent = s.text;
+    li.querySelector('p')!.textContent = s.more ?? '';
+    if (s.act) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: s.act === 'copy' ? '📋 Copy my progress' : '🔗 Copy the link' });
+      b.addEventListener('click', async () => {
+        const done = s.act === 'copy' ? await copyProgress() : await navigator.clipboard?.writeText(location.origin + location.pathname).then(() => true, () => false);
+        b.textContent = done ? '✓ Copied' : `Could not copy${s.act === 'link' ? `: ${location.host}${location.pathname}` : ''}`;
+      });
+      li.append(b);
+    }
+    return li;
+  }));
+  for (const b of document.querySelectorAll<HTMLElement>('[data-device]')) b.setAttribute('aria-pressed', String(b.dataset.device === shown));
   const sure = device === 'app' || (await navigator.storage?.persisted?.().catch(() => false));
   el('keep-note').textContent = sure
     ? '✓ Your money and boats are saved on this device. Copy your progress now and then, in case you lose it or change phones.'
@@ -86,8 +107,14 @@ export async function forceUpdate(): Promise<void> {
   location.reload();
 }
 
-/** `onUpdate` is called once, when a new version is ready. */
-export function setUpApp(onUpdate: () => void): void {
+/** `onUpdate` is called once, when a new version is ready; `copy` puts the player's progress on the clipboard. */
+export function setUpApp(onUpdate: () => void, copy: () => Promise<boolean>): void {
+  copyProgress = copy;
+  void paintInstall();
+  for (const b of document.querySelectorAll<HTMLElement>('[data-device]')) b.addEventListener('click', () => {
+    shown = b.dataset.device as Device;
+    void paintInstall();
+  });
   paintUpdate();
   el('settings-update').addEventListener('click', () => void (updateReady ? location.reload() : forceUpdate()));
   // Ask the browser not to clear us out when space runs short. Firefox would put up a question, so there it waits for a tap.
@@ -102,17 +129,20 @@ export function setUpApp(onUpdate: () => void): void {
   }
 
   addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault(); // the button in Backup asks instead, not the browser over the game
+    e.preventDefault(); // the button in Install asks instead, not the browser over the game
     offer = e as InstallPrompt;
     void paintInstall();
   });
   addEventListener('appinstalled', () => {
     offer = null;
+    el('install-done').hidden = false;
     void paintInstall();
   });
-  el('keep-install').addEventListener('click', () => {
+  el('install-go').addEventListener('click', () => {
     void offer?.prompt();
+    offer = null; // it asks only once: after a no, the steps
     persist();
+    void paintInstall();
   });
 
   // Sideways. A browser only lets a page turn the screen when it fills it, and only answering a

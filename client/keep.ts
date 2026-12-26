@@ -39,12 +39,45 @@ export function deviceOf(agent: string, touchPoints: number, standalone: boolean
   return /Android/.test(agent) ? 'android' : 'desktop';
 }
 
-const CARRY = ['Tap “Copy my progress” below.', 'Open the new Water Taxi icon, tap “Bring my progress over”, and paste.'];
+/** One step of installing. `carry` steps only matter to someone with progress to bring along; `act` puts a button in the step. */
+export interface Step { text: string; more?: string; art?: string; act?: 'copy' | 'link'; carry?: true }
+
+// What to look for on the screen, drawn. Our own markup, never a player's.
+const SHARE = '<svg viewBox="0 0 24 24"><path d="M12 15V3M8 6.5 12 2.8l4 3.7M8 10H5.5v11h13V10H16"/></svg>';
+const PLUS = '<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
+const row = (label: string, icon: string, on = false) => `<span class="row${on ? ' on' : ''}">${label}<em>${icon}</em></span>`;
+const bar = (...keys: string[]) => `<span class="bar"><span>🔒 Water Taxi</span>${keys.join('')}</span>`;
+const key = (icon: string) => `<em class="on">${icon}</em>`;
+const ICON = '<span class="app"><img src="./icon-192.png" alt="">Water Taxi</span>';
+
+const COPY: Step = { text: 'Copy your progress', more: 'On an iPhone the new app starts empty. This takes your money and boats along.', act: 'copy', carry: true };
+const PASTE: Step = { text: 'Bring your progress in', more: 'In the new app tap “Bring my progress over”, then “Paste”, then “Replace”.', art: '<span class="btn">📥 Bring my progress over</span>', carry: true };
+const OPEN: Step = { text: 'Always play from this icon', more: 'Your home screen has it now.', art: ICON };
 /** What to do, step by step, where the browser gives us no button for it. */
-export const STEPS: Record<Device, string[]> = {
+export const STEPS: Record<Device, Step[]> = {
   app: [],
-  inside: ['Tap “Copy my progress” below.', 'Tap ⋯ or the share button, then “Open in browser”.', 'There, open Backup on the phone, paste your progress, and follow the steps to install.'],
-  apple: [CARRY[0], 'Tap the browser’s Share button (a square with an arrow; it may be under ⋯).', 'Choose “Add to Home Screen”, then “Add”.', CARRY[1]],
-  android: ['Tap the browser’s ⋮ menu.', 'Choose “Install app” or “Add to Home screen”.', 'Open the new Water Taxi icon. Your progress comes along.'],
-  desktop: ['Chrome or Edge: click the install icon at the end of the address bar. Your progress comes along.', 'Safari on a Mac: copy your progress below, choose File, “Add to Dock”, then paste it in the new app.'],
+  inside: [
+    { ...COPY, more: 'You are inside another app, which keeps its own copy of your game. Take it along.' },
+    { text: 'Open the game in Safari or Chrome', more: 'Tap ⋯ or ⋮ here and choose “Open in browser”. Or copy the link and paste it there.', art: bar(key('⋯')), act: 'link' },
+    { text: 'There, open 📲 Install on the phone', more: 'It shows the steps for your phone.', art: '<span class="app"><i>📲</i>Install</span>' },
+  ],
+  apple: [
+    COPY,
+    { text: 'Tap Share', more: 'It is in the bar with the web address. Cannot see it? Tap ⋯ first.', art: bar(key('⋯'), key(SHARE)) },
+    { text: 'Tap “Add to Home Screen”', more: 'Scroll down the list to find it, or tap “View More”.', art: row('Add Bookmark', '☆') + row('Add to Home Screen', PLUS, true) },
+    { text: 'Tap “Add”', more: 'If it shows “Open as Web App”, leave that on.', art: row('Open as Web App', '<u></u>') + '<span class="btn">Add</span>' },
+    OPEN,
+    PASTE,
+  ],
+  android: [
+    { text: 'Tap the menu', more: '⋮ at the top right in Chrome. In Samsung Internet, ☰ at the bottom.', art: bar(key('⋮')) },
+    { text: 'Tap “Add to Home screen” or “Install app”', more: 'If it then asks, choose “Install”.', art: row('Bookmarks', '☆') + row('Add to Home screen', PLUS, true) },
+    { ...OPEN, more: 'Your money and boats come along by themselves.' },
+  ],
+  desktop: [
+    { text: 'Chrome or Edge: click the install icon', more: 'It is at the right end of the address bar. Your progress comes along by itself.', art: bar(key('<svg viewBox="0 0 24 24"><path d="M12 4v9M8.5 9.5 12 13l3.5-3.5M20 13v6H4V5h4"/></svg>')) },
+    { text: 'Safari on a Mac: File, then “Add to Dock”', more: 'Copy your progress first, and paste it in the new app.', art: row('Add to Dock…', PLUS, true), act: 'copy' },
+  ],
 };
+/** The steps for a device, without the ones about progress for someone who has none yet. */
+export const stepsFor = (device: Device, carry: boolean): Step[] => STEPS[device].filter((s) => carry || !s.carry);

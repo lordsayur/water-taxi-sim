@@ -37,7 +37,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Water Taxi" />
-    <link rel="stylesheet" href="./style.css?v=21" />
+    <link rel="stylesheet" href="./style.css?v=22" />
   </head>
   <body>
     <canvas id="app"></canvas>
@@ -101,6 +101,7 @@
       <label for="name-input">Your name</label>
       <input id="name-input" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
       <button id="name-go" type="button">Set sail</button>
+      <button id="name-install" type="button">📲 Install the app first (best)</button>
       <button id="name-restore" type="button">📥 Bring my progress over</button>
       <details class="howto">
         <summary>How to play</summary>
@@ -120,7 +121,7 @@
           <li>On foot, the left joystick walks and the right one looks round (keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, and drag to look).</li>
           <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>
           <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
-          <li>Your progress is kept on this device only. <b>Backup</b> on the phone shows how to install the game, and copies your progress to carry to another phone.</li>
+          <li>Your progress is kept on this device only. <b>Install</b> on the phone shows, in pictures, how to put the game on your home screen so it is not lost. <b>Backup</b> copies your progress to carry to another phone.</li>
           <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>
           <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute and a half.</li>
           <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>
@@ -142,6 +143,7 @@
         <div data-page="home">
           <div><div class="phone-time game-clock"></div><div id="phone-date"></div></div>
           <div class="apps">
+            <button type="button" data-app="install"><i style="background: #d08a12">📲</i>Install</button>
             <button type="button" data-app="garage"><i style="background: #2f7d6b">🛶</i>My boats</button>
             <button type="button" data-app="catch"><i style="background: #2a6fa8">🐟</i>Fishing</button>
             <button type="button" data-app="race"><i style="background: #e0662a">🏁</i>Races</button>
@@ -254,17 +256,37 @@
         <div data-page="ad" hidden>
           <div id="ad-body"></div>
         </div>
+        <div data-page="install" hidden>
+          <div class="hint">Free, and no app store. It fills the screen, plays without internet, and your boats and money are far less likely to be cleared.</div>
+          <div class="devices" role="group" aria-label="Your device">
+            <button type="button" class="ghost" data-device="apple">iPhone, iPad</button>
+            <button type="button" class="ghost" data-device="android">Android</button>
+            <button type="button" class="ghost" data-device="desktop">Computer</button>
+          </div>
+          <button id="install-go" type="button" hidden>📲 Install now</button>
+          <div id="install-done" class="hint" role="status" hidden>✓ Installed. Close this page and play from the Water Taxi icon from now on.</div>
+          <ol id="install-steps"></ol>
+          <button type="button" class="ghost" data-to="keep">💾 Keep my progress safe</button>
+        </div>
         <div data-page="keep" hidden>
           <div id="keep-note" class="hint" role="status"></div>
-          <button id="keep-install" type="button" hidden>📲 Install the game</button>
-          <div id="keep-how"><b>📲 Install the game</b><ol id="keep-steps"></ol></div>
+          <button id="keep-how" type="button" data-to="install">📲 How to install the app</button>
           <button id="keep-copy" type="button" class="ghost">📋 Copy my progress</button>
           <label for="keep-code">Bring progress from another phone or browser</label>
           <div class="pair">
             <input id="keep-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste it here" />
-            <button id="keep-load" type="button">Load</button>
+            <button id="keep-load" type="button">Paste</button>
           </div>
           <div id="keep-said" class="hint" role="status"></div>
+          <div class="tips">
+            <b>Keep it safe</b>
+            <ul>
+              <li><b>Play from the Water Taxi icon</b>, always the same one. Every browser and every phone has a game of its own.</li>
+              <li><b>Not in a private or incognito window.</b> It forgets everything when you close it.</li>
+              <li><b>Copy before you clear.</b> Clearing the browser's data, or deleting the app, can delete your boats and money.</li>
+              <li><b>Copy your progress now and then</b> and send it to yourself in a message. Paste it here to get everything back, on any phone.</li>
+            </ul>
+          </div>
         </div>
         <div data-page="friends" hidden>
           <div id="friends-note" class="hint" role="status"></div>
@@ -316,7 +338,7 @@
           <li>On foot, the left joystick walks and the right one looks round (keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, and drag to look).</li>
           <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>
           <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
-          <li>Your progress is kept on this device only. <b>Backup</b> on the phone shows how to install the game, and copies your progress to carry to another phone.</li>
+          <li>Your progress is kept on this device only. <b>Install</b> on the phone shows, in pictures, how to put the game on your home screen so it is not lost. <b>Backup</b> copies your progress to carry to another phone.</li>
           <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>
           <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute and a half.</li>
           <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>

@@ -330,7 +330,7 @@ input:focus-visible {
   top: 50%;
   right: max(1rem, env(safe-area-inset-right));
   transform: translateY(-50%);
-  z-index: 18;
+  z-index: 20; /* over the welcome, which opens it */
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -1337,13 +1337,152 @@ body:has(#phone:not([hidden])) #turn,
   }
 }
 
-/* Backup: the steps to install, and the second button on the welcome. */
-#keep-steps {
-  margin: 0.4rem 0 0;
-  padding-left: 1.3rem;
-  font-size: 14px;
-  line-height: 1.5;
+/* Install: the steps, each with a drawing of what to look for. Backup: how not to lose it. */
+body:not(.uninstalled) :is([data-app='install'], #keep-how, #name-install) {
+  display: none;
 }
+.devices:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+}
+#phone .phone-screen .devices button[aria-pressed='true'] {
+  background: rgba(255, 210, 74, 0.28);
+  box-shadow: inset 0 0 0 2px #ffd24a;
+}
+#install-steps {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+#install-steps li {
+  counter-increment: step;
+  position: relative;
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.75rem 0.8rem 0.8rem 3.1rem;
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.08);
+}
+#install-steps li::before {
+  content: counter(step);
+  position: absolute;
+  top: 0.65rem;
+  left: 0.7rem;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: #ffd24a;
+  color: #14202b;
+  font: 800 15px/1 var(--type);
+}
+#install-steps b {
+  font-size: 15.5px;
+  line-height: 1.35;
+}
+#install-steps p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  opacity: 0.85;
+}
+.art {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.6rem;
+  border-radius: 0.7rem;
+  background: #e8ebef;
+  color: #1a232c;
+  font: 600 13.5px/1.2 var(--type);
+}
+.art :is(.row, .bar) {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.3rem;
+  padding: 0 0.7rem;
+  border-radius: 0.6rem;
+  background: #fff;
+}
+.art .bar {
+  border-radius: 1.3rem;
+}
+.art :is(.row em, .bar > span) {
+  margin-left: auto;
+}
+.art .bar > span {
+  margin: 0 auto 0 0;
+  opacity: 0.6;
+}
+.art em {
+  display: grid;
+  place-items: center;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  font: 800 18px/1 var(--type);
+}
+.art .on {
+  box-shadow: 0 0 0 3px #e0662a;
+}
+.art em.on {
+  margin: 0 0.15rem;
+  border-radius: 50%;
+}
+.art svg {
+  width: 1.2rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.art u {
+  width: 2.4rem;
+  height: 1.4rem;
+  border-radius: 1rem;
+  background: radial-gradient(circle at calc(100% - 0.7rem), #fff 0.55rem, #34c759 0.6rem);
+}
+.art .app {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  font-size: 12px;
+}
+.art :is(.app img, .app i) {
+  display: grid;
+  place-items: center;
+  width: 3.2rem;
+  height: 3.2rem;
+  border-radius: 0.8rem;
+  background: #d08a12;
+  font: 1.6rem/1 var(--type);
+}
+.art .btn {
+  justify-self: end;
+  padding: 0.5rem 0.9rem;
+  border-radius: 1.2rem;
+  background: #2674e8;
+  color: #fff;
+}
+.tips {
+  padding: 0.75rem 0.8rem;
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.tips ul {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.45rem 0 0;
+  padding-left: 1.1rem;
+}
+#name-install,
 #name-restore {
   min-height: 44px;
   border: 0;
@@ -1356,6 +1495,7 @@ body:has(#phone:not([hidden])) #turn,
 
 /* A new version, or a message not read yet: a dot on the way to it. */
 body.update :is(#phone-btn, [data-app='settings'] i)::after,
+body.uninstalled [data-app='install'] i::after,
 body.unread :is(#phone-btn, [data-app='inbox'] i)::after {
   content: '';
   position: absolute;
