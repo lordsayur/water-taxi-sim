@@ -79,7 +79,7 @@ double-click to reset the camera. The helm also works while gliding, very slowly
 standstill. To land, slow below 5 km/h and touch a Tambing's stair with the bow pointing at it
 (`approach`/`dockedAt` in `shared/docks.ts`); passengers get off, then the player picks who
 boards (`choices`/`board` in `shared/game.ts`). The phone (`P`, top-right button) holds the map
-(`M` or a tap on the minimap; tapping it adds or removes `waypoints`, which the guide arrow follows), races, time of day, settings, help, rescue (free tow to the workshop under `HOLED` hull) and feedback (forms in `shared/feedback.ts`, posted as GitHub issues by
+(`M` or a tap on the minimap; tapping it adds or removes `waypoints`, which the guide arrow follows), races, time of day, settings, help, rescue (free tows: to the workshop under `HOLED` hull, to fuel on an empty tank) and feedback (forms in `shared/feedback.ts`, posted as GitHub issues by
 the Cloudflare Worker `server/feedback.ts`, deployed by `pages.yml` from repository secrets, so players need no account; `VITE_FEEDBACK` is its URL,
 empty = links to the same forms in `.github/ISSUE_TEMPLATE/`): one `data-page` each in
 `client/index.html`.

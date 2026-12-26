@@ -31,7 +31,7 @@ import { makeLabels, type Label } from './labels';
 import { makeBirds, makeRain } from './climate';
 import { TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
-import { ENGINES, FUEL_PRICE, HOLED, LOST_FINE, MAX_VESTS, ROOFS, TANK, TOW_FEE, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, inspect, knock, mend, readRig, soundness, vestsToGive, type EngineKey, type RoofKey } from '../shared/rig';
+import { ENGINES, FUEL_PRICE, HOLED, LOST_FINE, MAX_VESTS, ROOFS, TANK, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, inspect, knock, mend, readRig, soundness, vestsToGive, type EngineKey, type RoofKey } from '../shared/rig';
 import { callTow, createTraffic, shipWall, shoved, smallBoats, stepTow, stepTraffic, type Vessel } from '../shared/traffic';
 import { addLandmarks } from './landmarks';
 import { skyAt } from './daylight';
@@ -749,7 +749,7 @@ const vestButton = () => {
 function currentPanel(): Panel | null {
   if (raceNews) return { title: 'Race finished', note: raceNews, buttons: [{ label: 'Close', act: () => { raceNews = ''; } }] };
   if (rig.fuel <= 0 && !rescue && !traffic.tow) {
-    return { title: 'Out of fuel', note: 'They tow you to the nearest station', buttons: [{ label: '🛟 Call river assistance', price: bnd(TOW_FEE), act: () => callForHelp('fuel') }] };
+    return { title: 'Out of fuel', note: 'They tow you to the nearest station', buttons: [{ label: '🛟 Call river assistance', price: 'free', act: () => callForHelp('fuel') }] };
   }
   if (race || rescue || (traffic.tow && traffic.tow.phase !== 'done')) return null;
   const holed = rig.hull < HOLED;
@@ -1068,11 +1068,9 @@ function callForHelp(kind: 'fuel' | 'workshop') {
   rescue = { at: t + (kind === 'fuel' ? 20 : 12), kind };
   say('River assistance is on the way', 5);
 }
-function towed({ kind, name }: Service) {
-  const fee = kind === 'fuel' ? TOW_FEE : 0;
-  game.score -= fee;
+function towed({ name }: Service) {
   saveCareer();
-  say(`Towed to ${name}. ${fee ? `-${bnd(fee)}` : 'No charge'}`, 6);
+  say(`Towed to ${name}. No charge`, 6);
 }
 /** Behind the launch: pulled along by the rope, bow to it. True while the rope is on. */
 function haul(): boolean {
@@ -1701,14 +1699,12 @@ for (const b of phone.querySelectorAll<HTMLElement>('[data-go]')) {
   });
 }
 
-/** River assistance: free to the workshop for a damaged boat, for a fee to fuel for an empty one. */
+/** River assistance: free, to the workshop for a damaged boat and to fuel for an empty one. */
 function paintRescue(): void {
   const [busy, dry, holed] = [!!rescue || (!!traffic.tow && traffic.tow.phase !== 'done'), rig.fuel <= 0, rig.hull < HOLED];
   document.getElementById('rescue-note')!.textContent = busy ? 'River assistance is already with you.' : dry ? 'Your tank is empty: get fuel first.' : holed ? `Hull at ${Math.round(rig.hull)}%. ${slowed()}. Wait for the launch and it tows you in, faster than you can limp there.` : `Hull at ${Math.round(rig.hull)}%: sound enough for full speed. They tow boats under ${HOLED}%.`;
   (document.getElementById('rescue-workshop') as HTMLButtonElement).disabled = busy || dry || !holed;
-  const fuel = document.getElementById('rescue-fuel') as HTMLButtonElement;
-  fuel.disabled = busy || !dry;
-  fuel.textContent = `⛽ Tow to fuel · ${bnd(TOW_FEE)}`;
+  (document.getElementById('rescue-fuel') as HTMLButtonElement).disabled = busy || !dry;
 }
 for (const kind of ['workshop', 'fuel'] as const) document.getElementById(`rescue-${kind}`)!.addEventListener('click', () => {
   callForHelp(kind);

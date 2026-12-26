@@ -35,8 +35,7 @@ const BURN = 0.085;
 export const FUEL_PRICE = 53;
 /** Sen to mend one per cent of the hull. */
 export const REPAIR_PRICE = 60;
-/** Sen: a tow, a ticket per passenger without a vest, and a passenger left in the river. */
-export const TOW_FEE = 1500;
+/** Sen: a ticket per passenger without a vest, and a passenger left in the river. */
 export const VEST_FINE = 1000;
 export const LOST_FINE = 3000;
 /** Litres a station lets a penniless boatman have on the tab. */
