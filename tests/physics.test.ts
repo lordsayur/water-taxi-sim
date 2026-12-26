@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { G, WAVES, gerstner, prepareWaves, waterAt, createWake, emitWake, wakeAt } from '../shared/waves';
-import { createBody, boatSpec, stepBody, stepBoat, createBoat, pushAside, floaterSpec, horizontalSpeed, rotate } from '../shared/boat';
+import { createBody, PLANK, stepBody, stepBoat, createBoat, pushAside, floaterSpec, horizontalSpeed, rotate } from '../shared/boat';
 import { flatWater } from '../shared/waves';
 
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b} (eps ${eps})`);
@@ -30,7 +30,7 @@ test('inversion round-trip recovers displaced height', () => {
 });
 
 test('flat water body above gains downward velocity, below gains upward', () => {
-  const spec = boatSpec();
+  const spec = PLANK.spec;
   const up = createBody([0, -2, 0]);
   stepBody(spec, up, 1 / 120, 0, flatWater);
   assert.ok(up.vel[1] > 0);
@@ -41,7 +41,7 @@ test('flat water body above gains downward velocity, below gains upward', () => 
 
 test('boat settles upright on flat water', () => {
   const boat = createBoat([0, 0.5, 0]);
-  for (let i = 0; i < 15 * 120; i++) stepBody(boatSpec(), boat, 1 / 120, i / 120, flatWater);
+  for (let i = 0; i < 15 * 120; i++) stepBody(PLANK.spec, boat, 1 / 120, i / 120, flatWater);
   assert.ok(Math.abs(boat.vel[1]) < 0.05, `vel.y ${boat.vel[1]}`);
   assert.ok(boat.q[3] > 0.999, `q.w ${boat.q[3]}`);
 });

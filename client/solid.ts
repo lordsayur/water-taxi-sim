@@ -8,6 +8,9 @@ export type V = [number, number, number];
 
 export class Solid {
   private parts: THREE.BufferGeometry[] = [];
+  get empty(): boolean {
+    return !this.parts.length;
+  }
 
   /** Add any geometry in one colour, optionally transformed. */
   add(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, m?: THREE.Matrix4, smooth = false): this {

@@ -1,17 +1,24 @@
 import * as THREE from 'three';
+import { halfBeam } from '../shared/boat';
+import { HULLS, type HullKey, type Look, type PropKey, type StickerKey } from '../shared/rig';
 import { Solid, baked, place, type V } from './solid';
 
 // The water taxi, built from parts. A real Kampong Ayer boat is a long narrow plank hull
-// with varnished gunwales, painted side bands, flat ply thwarts and one big outboard; the
-// boatman sits at the stern with the tiller. Every part lives in a slot, so a garage can
+// with varnished gunwales and painted side bands. Slatted benches run down both sides, so
+// passengers face each other over a narrow aisle; aft of them is a boarded platform, and behind
+// it the boatman sits low at the starboard quarter, a bolster at his back and one hand on the
+// tiller of a big outboard. Every part lives in a slot, so a garage can
 // swap one without touching the rest:
 //
 //   const taxi = buildBoat({ canopy: 'awning', paint: { band: '#c0392b' } });
 //   taxi.fit('engine', 'longtail'); taxi.repaint({ band: '#2d6cb5' });
 //
+// What a boatman adds for himself (sticker, words, neon, props) is `Trim`: `taxi.dress({ ... })`.
+//
 // To add an option, add a function to PARTS. To add a slot, add a key: `buildBoat`, `fit`
-// and the Storybook controls all iterate the table. Parts are only looks: the physics hull
-// in shared/boat.ts (8 m, 1.5 m beam) is the same for every fit-out.
+// and the Storybook controls all iterate the table. Parts are drawn for the standard hull, 8 m
+// by 1.5 m, and stretched to the size of the one chosen (HULLS in shared/rig.ts), which the
+// physics, client/ocean.ts and the seats (`aboard`) go by too.
 //
 // Boat space: bow +z, up +y, y = 0 at the resting waterline, metres.
 
@@ -28,7 +35,7 @@ export interface BoatPaint {
   bottom: string;
   /** Inside of the hull. */
   inside: string;
-  /** Thwarts and cushions. */
+  /** Benches and platform. */
   seat: string;
   /** Canopy cloth or boards. */
   canopy: string;
@@ -43,7 +50,7 @@ const T = 24; // stations along the hull
 
 /** The hull's lines at t = 0 (transom) .. 1 (stem): half beam, sheer, keel. */
 export function lines(t: number): { z: number; b: number; top: number; keel: number; chine: number } {
-  const b = t < 0.5 ? 0.6 + 0.15 * Math.sin((t / 0.5) * (Math.PI / 2)) : 0.75 * (1 - ((t - 0.5) / 0.5) ** 2.3) + 0.025;
+  const b = halfBeam(t);
   const top = 0.36 + 0.05 * (1 - t) + 0.56 * Math.max(0, (t - 0.4) / 0.6) ** 2.1;
   const rise = Math.max(0, (t - 0.66) / 0.34);
   const keel = -0.55 + 0.05 * (1 - t) + (top - 0.12 + 0.55) * rise ** 2.4;
@@ -61,18 +68,25 @@ function section(t: number, inset = 0) {
   return { gun: [b, l.top, l.z] as V, chine: [Math.max(0.008, b * 0.74), l.chine + inset, l.z] as V, keel: [0, l.keel + inset, l.z] as V };
 }
 
+/** The same paint on another plank: planks are three stations long, their butts staggered. */
+const grain = (color: string, i: number, row: number): THREE.Color => {
+  const n = Math.sin(Math.floor((i + row * 1.5) / 3) * 12.9898 + row * 78.233) * 43758.5453;
+  return new THREE.Color(color).multiplyScalar(0.88 + 0.2 * (n - Math.floor(n)));
+};
+
 type Part = (p: BoatPaint, o: BoatOptions) => THREE.Object3D;
 
 function hull(p: BoatPaint): THREE.Object3D {
   const s = new Solid();
-  const skin = (a: V, b: V, c: V, d: V, color: string) => s.quad(d, c, b, a, color);
+  const skin = (a: V, b: V, c: V, d: V, color: THREE.ColorRepresentation) => s.quad(d, c, b, a, color);
+  const seam = new THREE.Color(p.strake).multiplyScalar(0.45);
   for (let i = 0; i < T; i++) {
     const [a, c] = [section(i / T), section((i + 1) / T)];
     const [ia, ic] = [section(i / T, 0.045), section((i + 1) / T, 0.045)];
-    // Side strakes, top to bottom: varnish, pinstripe, livery band.
-    const cuts = [0, 0.42, 0.5, 1];
-    const colors = [p.strake, p.stripe, p.band];
-    for (let k = 0; k < 3; k++) {
+    // Side strakes, top to bottom: two varnished planks with the seam between, pinstripe, livery band.
+    const cuts = [0, 0.235, 0.25, 0.42, 0.5, 1];
+    const colors = [grain(p.strake, i, 0), seam, grain(p.strake, i, 1), p.stripe, p.band];
+    for (let k = 0; k < colors.length; k++) {
       const [a0, a1, c0, c1] = [mix(a.gun, a.chine, cuts[k]), mix(a.gun, a.chine, cuts[k + 1]), mix(c.gun, c.chine, cuts[k]), mix(c.gun, c.chine, cuts[k + 1])];
       skin(a1, c1, c0, a0, colors[k]);
       skin(mirror(a0), mirror(c0), mirror(c1), mirror(a1), colors[k]);
@@ -98,6 +112,8 @@ function hull(p: BoatPaint): THREE.Object3D {
     tri(pt[0], pt[3], pt[4]);
   }
   s.bar([-o.gun[0], o.gun[1] + 0.012, STERN + 0.03], [o.gun[0], o.gun[1] + 0.012, STERN + 0.03], 0.12, 0.05, p.wood);
+  // The pad the engine is clamped to, inside and out.
+  s.box([0, 0.2, STERN + 0.035], [0.46, 0.5, 0.13], p.wood);
   // Frames.
   for (let z = -3.2; z < 2.6; z += 0.72) {
     const f = section((z - STERN) / LEN, 0.05);
@@ -110,6 +126,41 @@ function hull(p: BoatPaint): THREE.Object3D {
   const g = new THREE.Group();
   g.add(s.mesh());
   g.name = 'BoatHull';
+  return g;
+}
+
+/** The long boat: the same planks, with the tall carved ends of the old temuai. */
+function temuaiHull(p: BoatPaint): THREE.Object3D {
+  const g = hull(p);
+  const s = new Solid();
+  const horn = (z: number, y: number, way: number, h: number) => {
+    let last: V = [0, y, z];
+    for (let i = 1; i <= 6; i++) {
+      const k = i / 6;
+      const next: V = [0, y + h * k, z + way * (0.34 * k - 0.42 * k * k)];
+      s.bar(last, next, 0.09 - 0.04 * k, 0.17 - 0.1 * k, i > 4 ? p.stripe : p.strake);
+      last = next;
+    }
+    s.ball(last, 0.05, p.stripe, [1, 1, 0.8], 8);
+  };
+  horn(3.96, lines(1).top, 1, 0.55);
+  for (const side of [-1, 1]) s.bar([side * 0.58, lines(0).top, -3.95], [side * 0.6, lines(0).top + 0.34, -4.02], 0.05, 0.12, p.band);
+  g.add(s.mesh());
+  return g;
+}
+
+/** The racer: planks, with a low screen and a bright bow. */
+function racerHull(p: BoatPaint): THREE.Object3D {
+  const g = hull(p);
+  const s = new Solid();
+  const [a, b] = [lines(0.8), lines(0.72)];
+  s.quad([-a.b * 0.9, a.top + 0.02, a.z], [a.b * 0.9, a.top + 0.02, a.z], [b.b * 0.86, a.top + 0.3, b.z], [-b.b * 0.86, a.top + 0.3, b.z], '#8fb6c4', true);
+  s.bar([-b.b * 0.86, a.top + 0.3, b.z], [b.b * 0.86, a.top + 0.3, b.z], 0.03, 0.03, '#d9dde0');
+  for (const x of [-0.09, 0.09]) for (let i = 0; i < 4; i++) {
+    const [q, r] = [lines(0.8 + i * 0.045), lines(0.8 + (i + 1) * 0.045)];
+    s.bar([x * (1 - i * 0.12), q.top + 0.004, q.z], [x * (1 - (i + 1) * 0.12), r.top + 0.004, r.z], 0.08, 0.02, p.stripe);
+  }
+  g.add(s.mesh());
   return g;
 }
 
@@ -178,24 +229,66 @@ export function lettering(text: string, w: number, h: number, color = '#1c1a17')
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 }));
 }
 
-/** Where passengers sit, and the boatman: hips on the seat, facing the bow. */
+/** Where passengers sit: hips on the bench, turned to face across the boat (`facing`), staggered
+ * so nobody's knees meet. And the boatman, at the starboard quarter, facing the bow. */
 export const SEAT_Y = 0.12;
-export const SEATS: V[] = [[0.27, SEAT_Y, 0.95], [-0.27, SEAT_Y, 0.95], [0.29, SEAT_Y, -0.35], [-0.29, SEAT_Y, -0.35]];
-export const HELM: V = [0.12, SEAT_Y, -3.15];
-const THWARTS = [2.0, 0.95, -0.35, -1.6, -3.15];
+export const SEATS: V[] = [[0.45, SEAT_Y, 1.15], [-0.46, SEAT_Y, 0.5], [0.47, SEAT_Y, -0.2], [-0.47, SEAT_Y, -0.9], [0.46, SEAT_Y, -1.55], [-0.42, SEAT_Y, 1.8]];
+/** A place on the standard boat, on this one. */
+export const aboard = ([x, y, z]: V, hull: HullKey): V => [x * HULLS[hull].shape.beam, y, z * HULLS[hull].shape.length];
+export const facing = ([x]: V): number => (x > 0 ? -Math.PI / 2 : Math.PI / 2);
+export const HELM: V = [-0.26, SEAT_Y, -3.28];
+/** The benches run from the platform to the bow; the platform from PLATFORM[0] to the benches. */
+const BENCH: [number, number] = [-1.7, 2.02];
+const PLATFORM: [number, number] = [-2.62, -1.7];
 
-function thwarts(p: BoatPaint): Solid {
-  const s = new Solid();
-  for (const z of THWARTS) {
-    const q = section((z - STERN) / LEN, 0.05);
-    const k = (SEAT_Y - 0.03 - q.chine[1]) / (q.gun[1] - q.chine[1]);
-    const half = q.chine[0] + (q.gun[0] - q.chine[0]) * k;
-    s.box([0, SEAT_Y - 0.03, z], [half * 2, 0.035, 0.42], p.seat);
-    s.box([0, SEAT_Y - 0.09, z + 0.18], [half * 1.9, 0.09, 0.03], p.wood);
-    s.box([0, (SEAT_Y + FLOOR) / 2 - 0.02, z], [0.05, SEAT_Y - FLOOR - 0.04, 0.05], p.wood);
+/** Half the room inside the hull at seat height. */
+function room(z: number): number {
+  const q = section((z - STERN) / LEN, 0.05);
+  return q.chine[0] + ((q.gun[0] - q.chine[0]) * (SEAT_Y - q.chine[1])) / (q.gun[1] - q.chine[1]);
+}
+
+/** Slats along a bench, `n` of them from the hull inwards, each `w` wide, as bars at height y. */
+function slats(s: Solid, side: number, y: number, n: number, w: number, h: number, tone: (k: number) => THREE.ColorRepresentation): void {
+  const bays = 5;
+  for (let i = 0; i < bays; i++) {
+    const [z0, z1] = [i, i + 1].map((k) => BENCH[0] + ((BENCH[1] - BENCH[0]) * k) / bays);
+    for (let k = 0; k < n; k++) {
+      const x = (z: number) => side * Math.max(0.05, room(z) - 0.02 - (k + 0.5) * w);
+      s.bar([x(z0), y, z0], [x(z1), y, z1], w - 0.012, h, tone(k));
+    }
   }
+}
+
+function benches(p: BoatPaint): Solid {
+  const s = new Solid();
+  const tone = (k: number) => new THREE.Color(p.seat).multiplyScalar(0.86 + 0.07 * ((k * 5 + 2) % 4));
+  for (const side of [-1, 1]) {
+    slats(s, side, SEAT_Y - 0.015, 4, 0.088, 0.03, tone);
+    // Legs and the rail the slats end on.
+    for (let z = BENCH[0] + 0.05; z < BENCH[1]; z += 0.9) {
+      const x = side * (room(z) - 0.35);
+      s.bar([x, SEAT_Y - 0.05, z], [side * room(z), SEAT_Y - 0.05, z], 0.05, 0.05, p.wood);
+      s.box([x, (SEAT_Y + FLOOR) / 2 - 0.03, z], [0.045, SEAT_Y - FLOOR - 0.05, 0.05], p.wood);
+    }
+  }
+  // The platform, boarded across, over a locker.
+  const n = 8;
+  const step = (PLATFORM[1] - PLATFORM[0]) / n;
+  for (let i = 0; i < n; i++) {
+    const z = PLATFORM[0] + (i + 0.5) * step;
+    s.box([0, SEAT_Y, z], [room(z) * 2, 0.03, step - 0.012], tone(i));
+  }
+  for (const z of PLATFORM) s.box([0, (SEAT_Y + FLOOR) / 2 - 0.01, z], [room(z) * 1.9, SEAT_Y - FLOOR - 0.02, 0.03], p.wood);
+  // The boatman's seat, and the bolster he leans on.
+  s.box([HELM[0], SEAT_Y - 0.02, HELM[2]], [0.56, 0.04, 0.42], p.seat);
+  s.box([HELM[0], (SEAT_Y + FLOOR) / 2 - 0.03, HELM[2]], [0.46, SEAT_Y - FLOOR - 0.04, 0.3], p.wood);
+  s.rod([HELM[0] - 0.24, SEAT_Y + 0.15, HELM[2] - 0.25], [HELM[0] + 0.2, SEAT_Y + 0.15, HELM[2] - 0.25], 0.12, 0.12, '#a8431f', 12);
+  for (const x of [-0.15, 0.11]) s.rod([HELM[0] + x, SEAT_Y + 0.15, HELM[2] - 0.25], [HELM[0] + x + 0.02, SEAT_Y + 0.15, HELM[2] - 0.25], 0.124, 0.124, '#7c2f14', 12);
   return s;
 }
+
+/** Side profile of an outboard's cowl, [aft, up] in metres for a 60: raked forward, tapering aft. */
+const COWL: [number, number][] = [[0.13, 0.27], [0.15, 0.5], [0.07, 0.6], [-0.36, 0.645], [-0.46, 0.57], [-0.41, 0.27]];
 
 /** An outboard, `k` times the size of a 60, with its horsepower on the cowl. The group's origin is its swivel, so steering is `rotation.y`. */
 function outboard(p: BoatPaint, k: number, hp: string): THREE.Object3D {
@@ -207,20 +300,23 @@ function outboard(p: BoatPaint, k: number, hp: string): THREE.Object3D {
   s.box([0, -0.5, -0.24], [0.22 * k, 0.02, 0.34 * k], steel); // cavitation plate
   s.rod([0, -0.74, -0.42 * k], [0, -0.74, -0.02], 0.06, 0.045, steel, 8);
   for (let i = 0; i < 3; i++) s.add(new THREE.BoxGeometry(0.07, 0.17, 0.02), '#b08a3e', place([0, 0, 0], [0, 0, (i * Math.PI * 2) / 3]).premultiply(place([0, -0.74, -0.44 * k])).multiply(place([0, 0.1, 0], [0, 0.5, 0])));
-  // Cowl: three stacked blocks, wider in the middle, the flash wrapping round it.
-  s.box([0, 0.2, -0.17], [0.34 * k, 0.16, 0.5 * k], '#2a2c30');
-  s.box([0, 0.33, -0.17], [0.4 * k, 0.13, 0.58 * k], p.cowl);
-  s.box([0, 0.42, -0.17], [0.405 * k, 0.055, 0.585 * k], p.flash);
-  s.box([0, 0.5, -0.17], [0.39 * k, 0.12, 0.56 * k], p.cowl);
-  s.box([0, 0.58, -0.17], [0.31 * k, 0.06, 0.46 * k], p.cowl);
+  // The pan, and the cowl on it: a bevelled wedge with the flash down each side.
+  s.box([0, 0.19, -0.16], [0.3 * k, 0.17, 0.44 * k], '#2a2c30');
+  const wedge = new THREE.ExtrudeGeometry(new THREE.Shape(COWL.map(([z, y]) => new THREE.Vector2(z * k, 0.27 + (y - 0.27) * k))), { depth: 0.24 * k, bevelThickness: 0.07 * k, bevelSize: 0.03 * k, bevelOffset: -0.03 * k, bevelSegments: 2 });
+  s.add(wedge, p.cowl, place([0.12 * k, 0, 0], [0, -Math.PI / 2, 0]));
+  const up = (y: number) => 0.27 + (y - 0.27) * k;
+  for (const x of [-0.193 * k, 0.193 * k]) {
+    s.quad([x, up(0.35), 0.1 * k], [x, up(0.43), 0.11 * k], [x, up(0.46), -0.36 * k], [x, up(0.34), -0.34 * k], p.flash, true);
+  }
+  s.box([0, up(0.63), -0.14 * k], [0.12 * k, 0.03, 0.2 * k], '#1b1d20'); // the grip on top
   s.bar([0, 0.2, 0.05], [0.04, 0.26, 0.62], 0.045, 0.045, '#2a2c30'); // tiller
   s.rod([0.04, 0.26, 0.6], [0.05, 0.27, 0.76], 0.035, 0.035, '#111', 8);
   const g = new THREE.Group();
   g.add(s.mesh());
   if (hp) {
     for (const side of [-1, 1]) {
-      const n = lettering(hp, 0.2 * k, 0.09 * k, '#eee');
-      n.position.set(side * 0.203 * k, 0.335, -0.17);
+      const n = lettering(`SUNGAI ${hp}`, 0.4 * k, 0.085 * k, '#e9e6dc');
+      n.position.set(side * 0.196 * k, up(0.515), -0.14 * k);
       n.rotation.y = (side * Math.PI) / 2;
       g.add(n);
     }
@@ -252,16 +348,19 @@ function canopyFrame(s: Solid, p: BoatPaint, z0: number, z1: number, h: number):
   return h;
 }
 
+/** An engine's own colours, unless hers have been painted over. */
+const badge = (p: BoatPaint, cowl: string, flash: string): BoatPaint => (p.cowl === BASE_BOAT.paint.cowl ? { ...p, cowl, flash } : p);
+
 /** Every slot and what can go in it. `none` leaves the slot empty. */
 export const PARTS = {
-  hull: { plank: hull },
+  hull: { plank: hull, temuai: temuaiHull, racer: racerHull } satisfies Record<HullKey, Part>,
   deck: { boards: deck },
   bow: { foredeck },
   seats: {
-    thwarts: (p) => thwarts(p).mesh(),
+    benches: (p) => benches(p).mesh(),
     cushions: (p) => {
-      const s = thwarts(p);
-      for (const z of THWARTS.slice(1, 3)) for (const x of [-0.29, 0.29]) s.box([x, SEAT_Y + 0.015, z], [0.5, 0.06, 0.38], p.band);
+      const s = benches(p);
+      for (const side of [-1, 1]) slats(s, side, SEAT_Y + 0.02, 1, 0.33, 0.05, () => p.band);
       return s.mesh();
     },
   },
@@ -291,8 +390,8 @@ export const PARTS = {
   engine: {
     outboard60: (p) => outboard(p, 1, '60'),
     outboard25: (p) => outboard(p, 0.78, ''),
-    outboard90: (p) => outboard({ ...p, cowl: '#20242a', flash: '#e2b22c' }, 1.16, '90'),
-    outboard150: (p) => outboard({ ...p, cowl: '#e9ecee', flash: '#c4242b' }, 1.36, '150'),
+    outboard90: (p) => outboard(badge(p, '#20242a', '#e2b22c'), 1.16, '90'),
+    outboard150: (p) => outboard(badge(p, '#e9ecee', '#c4242b'), 1.36, '150'),
     longtail,
   },
   extras: {
@@ -300,10 +399,10 @@ export const PARTS = {
     // What every working boat carries: fuel can, tyre fender, bailer, a coil of rope.
     working: () => {
       const s = new Solid();
-      s.box([-0.3, FLOOR + 0.16, -3.45], [0.26, 0.3, 0.4], '#c23b2c');
-      s.rod([-0.3, FLOOR + 0.31, -3.4], [-0.3, FLOOR + 0.36, -3.4], 0.04, 0.04, '#222');
-      s.rod([0.34, FLOOR + 0.02, 2.35], [0.34, FLOOR + 0.09, 2.35], 0.14, 0.17, '#cdb88c', 10);
-      s.rod([-0.3, FLOOR + 0.02, 1.5], [-0.3, FLOOR + 0.2, 1.5], 0.08, 0.11, '#3d7dc4', 10);
+      s.box([0.32, FLOOR + 0.16, -3.4], [0.26, 0.3, 0.4], '#c23b2c');
+      s.rod([0.32, FLOOR + 0.31, -3.35], [0.32, FLOOR + 0.36, -3.35], 0.04, 0.04, '#222');
+      s.rod([0.1, FLOOR + 0.02, 2.3], [0.1, FLOOR + 0.09, 2.3], 0.12, 0.15, '#cdb88c', 10);
+      s.rod([0.3, FLOOR + 0.02, -2.8], [0.3, FLOOR + 0.2, -2.8], 0.08, 0.11, '#3d7dc4', 10);
       for (const [t, x] of [[0.3, 1], [0.62, 1], [0.3, -1], [0.62, -1]]) {
         const l = lines(t);
         s.add(new THREE.TorusGeometry(0.12, 0.045, 6, 12), '#1f2022', place([x * (l.b + 0.03), l.top - 0.2, l.z], [0, Math.PI / 2, 0]), true);
@@ -316,16 +415,29 @@ export const PARTS = {
 
 export type Slot = keyof typeof PARTS;
 export type Fit = { [S in Slot]: keyof (typeof PARTS)[S] & string };
-export interface BoatOptions extends Fit {
-  paint: BoatPaint;
-  /** Painted on the bow coaming; empty for none. */
+/** What a boatman puts on her himself. */
+export interface Trim {
+  /** Painted on the bow coaming, facing the passengers; empty for none. */
   name: string;
+  /** Lettered along both sides. */
+  words: string;
+  /** Key of STICKER_ART, on both bows; empty for none. */
+  sticker: StickerKey | '';
+  ink: string;
+  /** Neon under the rub rail; empty for none. */
+  neon: string;
+  props: PropKey[];
+  /** How battered she is, 0 to 3: see wearOf in shared/rig.ts. */
+  wear: number;
+}
+export interface BoatOptions extends Fit, Trim {
+  paint: BoatPaint;
 }
 
 /** The base boat: varnished planks, dark band with a yellow pinstripe, a grey 60. */
 export const BASE_BOAT: BoatOptions = {
-  hull: 'plank', deck: 'boards', bow: 'foredeck', seats: 'thwarts', canopy: 'none', engine: 'outboard60', extras: 'working',
-  name: 'KE MANA BOS?',
+  hull: 'plank', deck: 'boards', bow: 'foredeck', seats: 'benches', canopy: 'none', engine: 'outboard60', extras: 'working',
+  name: 'KE MANA BOS?', words: '', sticker: '', ink: '#f4f1e6', neon: '', props: [], wear: 0,
   paint: {
     wood: '#b98350', strake: '#a8602f', band: '#2b3a2e', stripe: '#e2b22c', bottom: '#5b2f25', inside: '#7d8a5a',
     seat: '#b06a42', canopy: '#2f7fa8', cowl: '#4a4f56', flash: '#d0342c',
@@ -342,7 +454,418 @@ export const LIVERIES: Partial<BoatPaint>[] = [
   { strake: '#c98a4b', band: '#8a2f4f', stripe: '#e2b22c', inside: '#8fa07a', seat: '#d08a4a', cowl: '#2c4f8f' },
 ];
 
-const ENGINE_AT: V = [0, 0.33, STERN - 0.06];
+// --- Trim: stickers, words, neon and props -------------------------------------------
+
+const [ART_W, ART_H] = [1024, 256];
+type Art = (x: CanvasRenderingContext2D, ink: string) => void;
+const shape = (x: CanvasRenderingContext2D, pts: [number, number][]) => {
+  x.beginPath();
+  for (const [a, b] of pts) x.lineTo(a, b);
+  x.closePath();
+  x.fill();
+};
+/** Drawn with the bow on the left, on a strip that runs from the stem to amidships. Names, and
+ * what has to be won for some, are in shared/rig.ts. */
+export const STICKER_ART: Record<StickerKey, Art> = {
+  flames: (x, ink) => {
+    for (const [color, k] of [[ink, 1], ['#f59a1b', 0.74], ['#ffe05a', 0.46]] as const) {
+      x.fillStyle = color;
+      x.beginPath();
+      x.moveTo(0, 128 - 118 * k);
+      const tongues = 5;
+      for (let i = 0; i < tongues; i++) {
+        const y = 128 + (((i + 0.5) / tongues) * 2 - 1) * 112 * k;
+        const tip = (i % 2 ? 620 : 960) * (0.35 + 0.65 * k);
+        x.bezierCurveTo(tip * 0.35, y - 50 * k, tip * 0.6, y + 26 * k, tip, y - 12);
+        x.bezierCurveTo(tip * 0.6, y + 44 * k, tip * 0.3, y + 10 * k, 150 * k, y + 24 * k);
+      }
+      x.lineTo(0, 128 + 118 * k);
+      x.fill();
+    }
+  },
+  shark: (x, ink) => {
+    x.fillStyle = '#7c1420';
+    shape(x, [[20, 150], [330, 128], [560, 178], [330, 246], [40, 222]]);
+    x.fillStyle = ink;
+    for (let i = 0; i < 9; i++) {
+      const a = 30 + i * 56;
+      const [hi, lo] = [150 - 22 * Math.sin((i / 9) * 2.4) + i * 2.4, 224 + 18 * Math.sin((i / 9) * 2.6) - i * 4.6];
+      shape(x, [[a, hi], [a + 56, hi], [a + 26, hi + 40]]);
+      shape(x, [[a, lo], [a + 56, lo], [a + 30, lo - 36]]);
+    }
+    x.beginPath();
+    x.ellipse(420, 72, 44, 28, 0.15, 0, 7);
+    x.fill();
+    x.fillStyle = '#111';
+    x.beginPath();
+    x.arc(408, 74, 15, 0, 7);
+    x.fill();
+    x.fillStyle = ink;
+    for (let i = 0; i < 3; i++) shape(x, [[690 + i * 46, 80], [712 + i * 46, 80], [684 + i * 46, 200], [664 + i * 46, 200]]);
+  },
+  waves: (x, ink) => {
+    x.strokeStyle = ink;
+    x.lineCap = 'round';
+    for (let row = 0; row < 3; row++) {
+      x.globalAlpha = 1 - row * 0.25;
+      x.lineWidth = 24 - row * 6;
+      x.beginPath();
+      for (let a = 20; a <= 1000; a += 10) x.lineTo(a, 70 + row * 62 + Math.sin(a / 46 + row) * 24 * (1 - a / 1400));
+      x.stroke();
+    }
+  },
+  bolt: (x, ink) => {
+    x.fillStyle = ink;
+    shape(x, [[20, 120], [430, 40], [380, 108], [760, 62], [680, 122], [1010, 116], [600, 196], [650, 142], [280, 206], [330, 140]]);
+  },
+  checker: (x, ink) => {
+    x.fillStyle = ink;
+    for (let i = 0; i < 20; i++) for (let j = 0; j < 4; j++) if ((i + j) % 2) {
+      x.globalAlpha = Math.min(1, (20 - i) / 9);
+      x.fillRect(i * 48 + 16, 32 + j * 48, 48, 48);
+    }
+  },
+  simpur: (x, ink) => {
+    // Brunei's national flower: five broad petals round a red heart.
+    for (const [cx, cy, r] of [[170, 128, 112], [450, 150, 80], [680, 112, 56], [860, 140, 38]]) {
+      x.fillStyle = ink;
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2 - 1.57;
+        x.beginPath();
+        x.ellipse(cx + Math.cos(a) * r * 0.55, cy + Math.sin(a) * r * 0.55, r * 0.5, r * 0.38, a, 0, 7);
+        x.fill();
+      }
+      x.fillStyle = '#c23b2c';
+      x.beginPath();
+      x.arc(cx, cy, r * 0.22, 0, 7);
+      x.fill();
+    }
+  },
+  songket: (x, ink) => {
+    // The diamond lattice of gold-thread cloth.
+    x.strokeStyle = x.fillStyle = ink;
+    x.lineWidth = 7;
+    for (let i = 0; i < 9; i++) {
+      const [a, w] = [70 + i * 108, 50];
+      x.globalAlpha = Math.min(1, (10 - i) / 5);
+      x.beginPath();
+      for (const [dx, dy] of [[0, -84], [w, 0], [0, 84], [-w, 0]]) x.lineTo(a + dx, 128 + dy);
+      x.closePath();
+      x.stroke();
+      shape(x, [[a, 128 - 42], [a + 25, 128], [a, 128 + 42], [a - 25, 128]]);
+      for (const y of [36, 220]) shape(x, [[a + 54, y - 18], [a + 68, y], [a + 54, y + 18], [a + 40, y]]);
+    }
+    x.fillRect(10, 8, 960, 7);
+    x.fillRect(10, 241, 960, 7);
+  },
+  stripes: (x, ink) => {
+    x.fillStyle = ink;
+    for (const [y, h, l] of [[56, 44, 1000], [116, 24, 860], [156, 14, 700]]) shape(x, [[0, y], [l, y], [l - 60, y + h], [0, y + h]]);
+  },
+  juara: (x, ink) => {
+    // A champion's cup between laurels, and stars trailing aft.
+    x.fillStyle = x.strokeStyle = ink;
+    shape(x, [[110, 40], [250, 40], [232, 130], [200, 160], [196, 196], [236, 214], [236, 230], [124, 230], [124, 214], [164, 196], [160, 160], [128, 130]]);
+    x.lineWidth = 13;
+    for (const [cx, a, b] of [[112, 1.4, 4.9], [248, -1.8, 1.7]]) {
+      x.beginPath();
+      x.arc(cx, 84, 32, a, b);
+      x.stroke();
+    }
+    const star = (cx: number, cy: number, r: number) => shape(x, Array.from({ length: 10 }, (_, i): [number, number] => [cx + Math.sin((i * Math.PI) / 5) * r * (i % 2 ? 0.42 : 1), cy - Math.cos((i * Math.PI) / 5) * r * (i % 2 ? 0.42 : 1)]));
+    for (const [i, r] of [66, 52, 42, 32, 24].entries()) star(390 + i * 128, 128 + (i % 2 ? 22 : -14), r);
+    x.fillStyle = '#c23b2c';
+    star(180, 92, 32);
+  },
+  naga: (x, ink) => {
+    // A river dragon, swimming.
+    const y = (a: number) => 128 + Math.sin(a / 78) * 58 * Math.min(1, (a - 60) / 200);
+    const w = (a: number) => 40 * (1 - ((a - 200) / 860) ** 2 * 0.9);
+    for (const [color, k] of [['#1d1a17', 1.25], [ink, 1]] as const) {
+      x.fillStyle = color;
+      for (let a = 190; a < 1000; a += 5) {
+        x.beginPath();
+        x.arc(a, y(a), w(a) * 0.62 * k, 0, 7);
+        x.fill();
+      }
+    }
+    x.fillStyle = '#c23b2c';
+    for (let a = 230; a < 960; a += 44) shape(x, [[a - 16, y(a) - w(a) * 0.55], [a + 16, y(a + 16) - w(a) * 0.55], [a + 22, y(a) - w(a) * 1.35]]);
+    x.fillStyle = ink;
+    shape(x, [[24, 118], [70, 70], [150, 56], [226, 92], [236, 160], [170, 178], [120, 150], [64, 156], [52, 142], [110, 128]]);
+    shape(x, [[60, 170], [120, 164], [176, 186], [116, 206]]);
+    shape(x, [[150, 60], [250, 14], [196, 78]]);
+    x.fillStyle = '#1d1a17';
+    x.beginPath();
+    x.arc(126, 96, 12, 0, 7);
+    x.fill();
+  },
+  bekantan: (x, ink) => {
+    // The proboscis monkey of the mangroves, and his family.
+    for (const [cx, cy, r] of [[150, 128, 108], [420, 146, 78], [640, 154, 60], [820, 160, 46]]) {
+      const oval = (color: string, dx: number, dy: number, rx: number, ry: number) => {
+        x.fillStyle = color;
+        x.beginPath();
+        x.ellipse(cx + dx * r, cy + dy * r, rx * r, ry * r, 0, 0, 7);
+        x.fill();
+      };
+      for (const e of [-0.9, 0.9]) oval('#a85a2c', e, -0.05, 0.2, 0.26);
+      oval('#a85a2c', 0, -0.12, 0.92, 0.86);
+      oval(ink, 0, 0.08, 0.7, 0.7);
+      for (const e of [-0.3, 0.3]) oval('#1d1a17', e, -0.16, 0.1, 0.12);
+      oval('#d98a5c', 0, 0.26, 0.2, 0.42);
+      oval('#8a4a26', 0, 0.74, 0.26, 0.05);
+    }
+  },
+  buaya: (x, ink) => {
+    // A crocodile lying along the side, jaws to the bow.
+    x.fillStyle = ink;
+    shape(x, [[20, 96], [250, 70], [330, 40], [420, 62], [700, 66], [1010, 128], [700, 190], [420, 196], [330, 172], [300, 128], [40, 118]]);
+    shape(x, [[36, 186], [270, 150], [330, 176], [300, 206], [70, 206]]);
+    for (const a of [430, 660]) shape(x, [[a, 180], [a + 70, 180], [a + 40, 240], [a - 30, 240]]);
+    for (let a = 400; a < 940; a += 46) shape(x, [[a, 72 + Math.max(0, a - 700) * 0.19], [a + 46, 72 + Math.max(0, a - 654) * 0.19], [a + 32, 30 + Math.max(0, a - 700) * 0.24]]);
+    x.fillStyle = '#f7f3e4';
+    for (let i = 0; i < 9; i++) {
+      shape(x, [[52 + i * 27, 116 - i * 0.5], [74 + i * 27, 116 - i * 0.5], [63 + i * 27, 142 - i * 2]]);
+      shape(x, [[62 + i * 24, 184 - i * 3.6], [82 + i * 24, 181 - i * 3.6], [72 + i * 24, 160 - i * 3.4]]);
+    }
+    x.fillStyle = '#c23b2c';
+    x.beginPath();
+    x.arc(338, 74, 14, 0, 7);
+    x.fill();
+  },
+};
+
+/** Art laid on the planking, following both sides from t0 to t1 (bow last) between two heights
+ * (0 gunwale, 1 chine). Writing reads from left to right on both; a picture faces the bow. */
+function decal(t0: number, t1: number, k0: number, k1: number, words: boolean, draw: (x: CanvasRenderingContext2D) => void, lift = 0.008): THREE.Object3D {
+  if (typeof document === 'undefined') return new THREE.Group(); // tests
+  const c = document.createElement('canvas');
+  [c.width, c.height] = [ART_W, ART_H];
+  draw(c.getContext('2d')!);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const [pos, uv, index]: [number[], number[], number[]] = [[], [], []];
+  // Its columns fall on the hull's own stations, or it would cut in and out of the planking.
+  const cols = [t0, ...Array.from({ length: T + 1 }, (_, i) => i / T).filter((t) => t > t0 && t < t1), t1];
+  for (const side of [1, -1]) for (const [i, t] of cols.entries()) {
+    const u = (t - t0) / (t1 - t0);
+    const [lo, hi] = [Math.floor(t * T) / T, Math.ceil(t * T) / T];
+    const [a, b] = [section(lo), section(hi)];
+    const k01 = hi > lo ? (t - lo) / (hi - lo) : 0;
+    const q = { gun: mix(a.gun, b.gun, k01), chine: mix(a.chine, b.chine, k01) };
+    for (const k of [k0, k1]) {
+      const [x, y, z] = mix(q.gun, q.chine, k);
+      pos.push(side * (x + lift), y, z);
+      uv.push(words && side < 0 ? u : 1 - u, k === k0 ? 1 : 0);
+    }
+    const o = pos.length / 3 - 4;
+    if (i) index.push(...(side > 0 ? [o, o + 1, o + 2, o + 2, o + 1, o + 3] : [o, o + 2, o + 1, o + 2, o + 3, o + 1]));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }));
+}
+
+/** Knocks showing on her sides: scuffs, then scratches down to bare wood, then dents and a
+ * patch nailed over the worst. The same marks every time, and more of them as she gets worse. */
+function battered(x: CanvasRenderingContext2D, wear: number): void {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  x.lineCap = 'round';
+  for (let i = 0; i < [0, 45, 100, 160][wear]; i++) {
+    const [a, b, l] = [rnd() * ART_W, 14 + rnd() * 226, 14 + rnd() ** 2 * (60 + wear * 50)];
+    for (const [color, w, d] of [['rgba(30, 18, 10, 0.8)', 9, 4], [i % 3 ? 'rgba(232, 214, 184, 0.9)' : 'rgba(196, 164, 122, 0.95)', 5.5, 0]] as const) {
+      x.strokeStyle = color;
+      x.lineWidth = w * (0.5 + rnd() * 0.7);
+      x.beginPath();
+      x.moveTo(a, b + d);
+      x.lineTo(a + l, b + d + (rnd() - 0.5) * 20);
+      x.stroke();
+    }
+  }
+  if (wear < 2) return;
+  for (let i = 0; i < (wear - 1) * 5; i++) {
+    const [a, b, r] = [60 + rnd() * (ART_W - 120), 50 + rnd() * 150, 20 + rnd() * 20];
+    const dent = x.createRadialGradient(a - r * 0.2, b - r * 0.3, 2, a, b, r);
+    dent.addColorStop(0, 'rgba(12, 7, 4, 0.8)');
+    dent.addColorStop(0.7, 'rgba(20, 12, 8, 0.45)');
+    dent.addColorStop(0.86, 'rgba(240, 226, 200, 0.22)');
+    dent.addColorStop(1, 'rgba(240, 226, 200, 0)');
+    x.fillStyle = dent;
+    x.beginPath();
+    x.ellipse(a, b, r, r, 0, 0, 7);
+    x.fill();
+  }
+  if (wear < 3) return;
+  for (const [a, b, w] of [[300, 70, 84], [716, 110, 64]]) {
+    x.fillStyle = '#1b120c';
+    x.fillRect(a - 3, b - 4, w + 6, 100);
+    x.fillStyle = '#b59467';
+    x.fillRect(a, b, w, 92);
+    x.fillStyle = '#4a3a28';
+    for (const [dx, dy] of [[7, 8], [w - 11, 8], [7, 80], [w - 11, 80]]) x.fillRect(a + dx, b + dy, 5, 6);
+    x.fillRect(a, b + 45, w, 3);
+  }
+}
+
+/** Anything that gives its own light: bulbs, tubes, lenses. */
+const LIT = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+const BEAM = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { uOn: { value: 0 } },
+  vertexShader: 'varying float vK; void main() { vK = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform float uOn; varying float vK; void main() { gl_FragColor = vec4(vec3(1.0, 0.93, 0.75) * uOn * 0.16 * vK * vK, 1.0); }',
+});
+/** How bright every spotlight's beam shows in the air: 0 by day, 1 at night. */
+export const setBeam = (k: number): void => { BEAM.uniforms.uOn.value = k; };
+/** The spotlight's lamp, boat space. */
+export const SPOT: V = [0, 1.22, 3.3];
+
+type Prop = (s: Solid, lit: Solid, o: BoatOptions) => void;
+/** What can stand on her. Names and prices are in shared/rig.ts. */
+const PROPS: Record<PropKey, Prop> = {
+  spot: (s, lit) => {
+    const [x, y, z] = SPOT;
+    s.rod([x, lines(0.91).top - 0.05, z], [x, y - 0.12, z], 0.025, 0.025, '#c9ccd0');
+    s.rod([x, y, z - 0.13], [x, y - 0.012, z + 0.06], 0.07, 0.125, '#23262b', 12);
+    s.rod([x, y - 0.012, z + 0.05], [x, y - 0.014, z + 0.08], 0.135, 0.135, '#c9ccd0', 12);
+    lit.rod([x, y - 0.014, z + 0.075], [x, y - 0.016, z + 0.095], 0.112, 0.112, '#fff3cf', 12);
+  },
+  fairy: (s, lit, o) => {
+    // Along the roof's edge, or strung between short sticks on the gunwales.
+    const roof = o.canopy !== 'none';
+    const [z0, z1, bays] = roof ? [-2.4, 2.1, 4] : [-2.6, 2.4, 5];
+    const at = (side: number, k: number): V => {
+      const z = z0 + (z1 - z0) * k;
+      const sag = Math.abs(Math.sin(k * bays * Math.PI)) * 0.13;
+      const l = lines((z - STERN) / LEN);
+      return roof ? [side * 0.8, 1.72 - sag, z] : [side * (l.b - 0.01), l.top + 0.52 - sag, z];
+    };
+    const n = 40;
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < n; i++) {
+        s.rod(at(side, i / n), at(side, (i + 1) / n), 0.006, 0.006, '#23262b', 3);
+        if (i % 2) lit.ball(at(side, i / n), 0.028, ['#ffd27a', '#ff7a5c', '#8fe07a', '#7ac4ff'][((i - 1) / 2) % 4], [1, 1.25, 1], 6);
+      }
+      if (!roof) for (let i = 0; i <= bays; i++) {
+        const top = at(side, i / bays);
+        s.rod([top[0], top[1] - 0.52, top[2]], top, 0.014, 0.011, '#d9d9d4', 5);
+      }
+    }
+  },
+  flag: (s, _, { paint: p }) => {
+    const [x, z] = [0.52, -3.9];
+    s.rod([x, 0.3, z], [x, 1.75, z - 0.12], 0.016, 0.012, '#e8e6e0', 6);
+    // Streaming aft in the wind she makes.
+    const n = 6;
+    const at = (i: number, y: number): V => [x + 0.07 * Math.sin(i * 1.15), 1.72 - (0.4 * (1 - i / n) + 0.04) * y - i * 0.018, z - 0.12 - i * 0.12];
+    for (let i = 0; i < n; i++) {
+      s.quad(at(i, 0), at(i + 1, 0), at(i + 1, 0.5), at(i, 0.5), p.stripe, true);
+      s.quad(at(i, 0.5), at(i + 1, 0.5), at(i + 1, 1), at(i, 1), p.strake, true);
+    }
+  },
+  umbrella: (s, _, { paint: p }) => {
+    const [x, z] = [0.12, -3.12];
+    s.rod([x, FLOOR, z], [x, 1.8, z], 0.02, 0.018, '#d9d9d4', 6);
+    const n = 8;
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [i, i + 1].map((k) => (k / n) * Math.PI * 2);
+      const rim = (t: number): V => [x + Math.cos(t) * 0.85, 1.6, z + Math.sin(t) * 0.85];
+      const rib = (t: number): V => [x + Math.cos(t) * 0.45, 1.83, z + Math.sin(t) * 0.45];
+      const color = i % 2 ? p.canopy : '#f2ecdc';
+      s.quad(rim(a), rim(b), rib(b), rib(a), color, true);
+      s.quad(rib(a), rib(b), [x, 1.92, z], [x, 1.92, z], color, true);
+    }
+  },
+  lifebuoy: (s) => {
+    const m = place([0.54, SEAT_Y + 0.28, -1.93], [0, Math.PI / 2, 0]);
+    for (let i = 0; i < 8; i++) s.add(new THREE.TorusGeometry(0.21, 0.055, 7, 4, Math.PI / 4).rotateZ((i * Math.PI) / 4), i % 2 ? '#f4f1e6' : '#e0542a', m, true);
+  },
+  flowers: (s) => {
+    // Bougainvillea in tins, as on every verandah in the village.
+    for (const x of [-0.52, 0.52]) {
+      s.rod([x, SEAT_Y + 0.01, -2.35], [x, SEAT_Y + 0.2, -2.35], 0.08, 0.1, '#5d86a8', 9);
+      for (let i = 0; i < 16; i++) {
+        const [a, h] = [i * 2.4, (i % 5) / 5];
+        s.ball([x + Math.cos(a) * 0.15 * (1 - h * 0.5), SEAT_Y + 0.27 + h * 0.24, -2.35 + Math.sin(a) * 0.15 * (1 - h * 0.5)], 0.055, i % 3 ? (i % 2 ? '#d8327f' : '#ec5aa0') : '#3f7a3a', [1, 0.9, 1], 5);
+      }
+    }
+  },
+  cooler: (s) => {
+    s.box([0.2, SEAT_Y + 0.15, -2.1], [0.46, 0.26, 0.32], '#2f74b8');
+    s.box([0.2, SEAT_Y + 0.305, -2.1], [0.49, 0.06, 0.35], '#f2f4f5');
+    s.box([0.2, SEAT_Y + 0.35, -2.1], [0.2, 0.025, 0.04], '#c9ccd0');
+  },
+  speaker: (s, lit, { neon }) => {
+    s.box([-0.2, SEAT_Y + 0.19, -2.1], [0.36, 0.36, 0.24], '#17191d');
+    for (const [y, r] of [[0.13, 0.095], [0.29, 0.05]]) {
+      s.rod([-0.2, SEAT_Y + y, -1.985], [-0.2, SEAT_Y + y, -1.968], r, r, '#4a4f56', 14);
+      lit.add(new THREE.TorusGeometry(r + 0.012, 0.007, 4, 16), neon || '#ff9a3c', place([-0.2, SEAT_Y + y, -1.972]));
+    }
+  },
+};
+
+/** Everything a boatman has put on her, in as few meshes as it takes. What is laid along the hull
+ * is stretched with it; the rest only moves to its place on this one, or a buoy would not be round. */
+function trimmings(o: BoatOptions): THREE.Group {
+  const g = new THREE.Group();
+  const [s, lit] = [new Solid(), new Solid()];
+  const { beam, length } = HULLS[o.hull].shape;
+  const stretch = new THREE.Matrix4().makeScale(beam, 1, length);
+  for (const k of o.props) {
+    const [a, b] = [new Solid(), new Solid()];
+    PROPS[k](a, b, o);
+    const made = [[a, s], [b, lit]].flatMap(([from, to]) => (from.empty ? [] : [{ geo: from.geometry(), to }]));
+    const box = new THREE.Box3();
+    for (const { geo } of made) box.union(new THREE.Box3().setFromBufferAttribute(geo.attributes.position as THREE.BufferAttribute));
+    const { x, z } = box.getCenter(new THREE.Vector3());
+    const m = k === 'fairy' ? stretch : new THREE.Matrix4().makeTranslation(x * (beam - 1), 0, z * (length - 1));
+    for (const { geo, to } of made) to.take(geo.applyMatrix4(m));
+  }
+  if (o.neon) for (const side of [-1, 1]) {
+    // A tube tucked under the rub rail.
+    for (let i = 1; i < T - 1; i++) {
+      const [a, b] = [i, i + 1].map((k): V => {
+        const q = section(k / T);
+        const [x, y, z] = mix(q.gun, q.chine, 0.155);
+        return [side * (x + 0.022), y, z];
+      });
+      lit.bar([a[0] * beam, a[1], a[2] * length], [b[0] * beam, b[1], b[2] * length], 0.026, 0.03, o.neon);
+    }
+  }
+  if (!s.empty) g.add(s.mesh());
+  if (!lit.empty) g.add(lit.mesh(LIT));
+  if (o.props.includes('spot')) {
+    const ray = new THREE.Mesh(new THREE.ConeGeometry(2.1, 11, 20, 1, true).translate(0, -5.5, 0).rotateX(-Math.PI / 2 + 0.11), BEAM);
+    ray.position.set(SPOT[0], SPOT[1], SPOT[2] * length + 0.1);
+    ray.layers.set(1); // not in the water's mirror
+    ray.renderOrder = 3;
+    g.add(ray);
+  }
+  const sides = new THREE.Group();
+  sides.scale.set(beam, 1, length);
+  g.add(sides);
+  const art = o.sticker && STICKER_ART[o.sticker];
+  if (art) sides.add(decal(0.52, 0.985, 0.17, 0.92, false, (x) => art(x, o.ink)));
+  if (o.words) sides.add(decal(0.325, 0.595, 0.15, 0.42, true, (x) => {
+    x.fillStyle = o.ink;
+    // The strip is eight times as long as it is high, the canvas four: letters are drawn narrow.
+    x.scale(1 / 2, 1);
+    x.font = '800 210px system-ui, sans-serif';
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    x.fillText(o.words, ART_W, ART_H / 2 + 8, ART_W * 1.94);
+  }));
+  return g;
+}
+
+/** On the transom. */
+const ENGINE_AT: V = [0, 0.33, -0.06];
 
 export interface Boat {
   root: THREE.Group;
@@ -351,52 +874,111 @@ export interface Boat {
   engine: THREE.Object3D;
   /** Swap one slot's part. */
   fit<S extends Slot>(slot: S, part: Fit[S]): void;
+  /** Change what is on her: sticker, words, neon, props. */
+  dress(trim: Partial<Trim>): void;
+  /** Fit, paint and dress her like this, changing only what is different. */
+  wear(look: Look): void;
   /** Change colours; every part is rebuilt in the new paint. */
   repaint(paint: Partial<BoatPaint>): void;
 }
+
+/** A boat as someone has her: for buildBoat, or `wear` on one already built. */
+export const optionsOf = ({ boat, engine, roof, style: { paint, ...trim }, wear }: Look) => ({ hull: boat, engine, canopy: roof, paint, ...trim, wear });
 
 /** Build a boat. Anything not given comes from BASE_BOAT. */
 export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: Partial<BoatPaint> } = {}): Boat {
   const options: BoatOptions = { ...BASE_BOAT, ...opts, paint: { ...BASE_BOAT.paint, ...opts.paint } };
   const root = new THREE.Group();
   const slots = {} as Record<Slot, THREE.Group>;
-  const fill = (slot: Slot) => {
-    const g = slots[slot];
+  const extras = new THREE.Group();
+  extras.name = 'trim';
+  root.add(extras);
+  // Everything but the engine and the trim is stretched to the size of the hull.
+  const shell = new THREE.Group();
+  root.add(shell);
+  const scars = new THREE.Group();
+  scars.name = 'wear';
+  shell.add(scars);
+  const empty = (g: THREE.Group) => {
     for (const c of [...g.children]) {
       c.removeFromParent();
       c.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
         o.geometry.dispose();
-        (o.material as THREE.MeshStandardMaterial).map?.dispose(); // lettering owns its texture
+        const { map } = o.material as THREE.MeshStandardMaterial;
+        if (map) { // lettering and stickers own their paint
+          map.dispose();
+          (o.material as THREE.Material).dispose();
+        }
       });
     }
+  };
+  const scar = () => {
+    empty(scars);
+    const marks = decal(0.02, 0.985, 0.03, 0.97, false, (x) => battered(x, options.wear), 0.013);
+    marks.visible = options.wear > 0; // there all the same, so its shader is ready
+    marks.renderOrder = 1;
+    scars.add(marks);
+  };
+  const adorn = () => {
+    empty(extras);
+    extras.add(trimmings(options));
+  };
+  const fill = (slot: Slot) => {
+    const g = slots[slot];
+    empty(g);
     const make = (PARTS[slot] as Record<string, Part>)[options[slot]];
     if (!make) throw new Error(`no ${slot} part called "${options[slot]}"`);
     g.add(make(options.paint, options));
+    if (slot !== 'hull') return;
+    const { beam, length } = HULLS[options.hull].shape;
+    shell.scale.set(beam, 1, length);
+    slots.engine.position.set(ENGINE_AT[0], ENGINE_AT[1], STERN * length + ENGINE_AT[2]);
   };
   for (const slot of Object.keys(PARTS) as Slot[]) {
     slots[slot] = new THREE.Group();
     slots[slot].name = slot;
-    root.add(slots[slot]);
-    fill(slot);
+    (slot === 'engine' ? root : shell).add(slots[slot]);
   }
-  slots.engine.position.set(...ENGINE_AT);
-  root.add(waterMask());
+  for (const slot of Object.keys(PARTS) as Slot[]) fill(slot);
+  adorn();
+  scar();
+  shell.add(waterMask());
   // Boats move but the shadow map is only redrawn now and then, so they do not cast.
   root.traverse((o) => { o.castShadow = false; });
-  return {
+  const boat: Boat = {
     root,
     options,
     engine: slots.engine,
     fit(slot, part) {
       options[slot] = part as never;
       fill(slot);
+      if (slot === 'canopy' || slot === 'hull') adorn(); // the lights hang from it
+    },
+    dress(trim) {
+      const { name, wear } = options;
+      const was = JSON.stringify(options);
+      Object.assign(options, trim);
+      if (options.wear !== wear) scar();
+      if (options.name !== name) fill('bow');
+      if (JSON.stringify({ ...options, wear, name }) !== was) adorn();
     },
     repaint(paint) {
       Object.assign(options.paint, paint);
       for (const slot of Object.keys(PARTS) as Slot[]) fill(slot);
+      adorn();
+    },
+    wear(look) {
+      const { paint, hull: h, engine, canopy, ...trim } = optionsOf(look);
+      const want = { ...BASE_BOAT.paint, ...paint };
+      if (options.hull !== h) boat.fit('hull', h);
+      if (options.engine !== engine) boat.fit('engine', engine);
+      if (options.canopy !== canopy) boat.fit('canopy', canopy);
+      if (Object.entries(want).some(([k, v]) => options.paint[k as keyof BoatPaint] !== v)) boat.repaint(want);
+      boat.dress(trim);
     },
   };
+  return boat;
 }
 
 /** An invisible lid over the open hull: it writes depth only, so the river (drawn after

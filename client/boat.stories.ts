@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { Meta, StoryObj } from '@storybook/html';
-import { BASE_BOAT, HELM, LIVERIES, PARTS, SEATS, buildBoat, type Fit, type Slot } from './boatModel';
+import { BASE_BOAT, HELM, LIVERIES, PARTS, SEATS, aboard, buildBoat, facing, type Fit, type Slot } from './boatModel';
 import { buildPerson } from './people';
+import { PROPS, STICKERS, type PropKey, type StickerKey } from '../shared/rig';
 import { attachOrbit, buildOceanScene, orbitCamera } from './ocean';
 
 // The boat yard: every slot in PARTS is a control, so a new part shows up here by itself.
 
-type Args = Fit & { livery: number; crew: boolean };
+type Args = Fit & { livery: number; crew: boolean; sticker: StickerKey | ''; ink: string; neon: string; words: string; props: PropKey[]; wear: number };
 const slots = Object.keys(PARTS) as Slot[];
 
 const meta: Meta<Args> = {
@@ -15,25 +16,34 @@ const meta: Meta<Args> = {
   argTypes: {
     ...Object.fromEntries(slots.map((s) => [s, { control: 'select', options: Object.keys(PARTS[s]) }])),
     livery: { control: { type: 'range', min: 0, max: LIVERIES.length - 1, step: 1 } },
+    sticker: { control: 'select', options: ['', ...Object.keys(STICKERS)] },
+    ink: { control: 'color' },
+    neon: { control: 'color' },
+    wear: { control: { type: 'range', min: 0, max: 3, step: 1 } },
+    props: { control: 'check', options: Object.keys(PROPS) },
   },
-  args: { ...Object.fromEntries(slots.map((s) => [s, BASE_BOAT[s]])), livery: 0, crew: true },
+  args: { ...Object.fromEntries(slots.map((s) => [s, BASE_BOAT[s]])), livery: 0, crew: true, sticker: 'songket', ink: '#e2b22c', neon: '', words: '', props: [], wear: 0 },
 };
 export default meta;
 
 export const Yard: StoryObj<Args> = {
-  render: ({ livery, crew, ...fit }) => {
+  render: ({ livery, crew, ...rest }) => {
     const host = document.createElement('div');
     host.style.cssText = 'position:relative;width:100%;min-height:100vh;overflow:hidden';
     const canvas = document.createElement('canvas');
     canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none';
     host.appendChild(canvas);
     const build = buildOceanScene(canvas);
-    const boat = buildBoat({ ...fit, paint: LIVERIES[livery] });
+    const boat = buildBoat({ ...rest, paint: LIVERIES[livery] });
     if (crew) {
-      const seat = (p: THREE.Object3D, at: [number, number, number]) => boat.root.add(p) && p.position.set(...at);
+      const seat = (p: THREE.Object3D, at: [number, number, number], yaw = 0) => {
+        boat.root.add(p);
+        p.position.set(...aboard(at, rest.hull));
+        p.rotation.y = yaw;
+      };
       seat(buildPerson('boatman', '#e8e4da', { sit: true }).root, HELM);
-      seat(buildPerson('woman', '#8e4a86', { sit: true, seed: 1 }).root, SEATS[0]);
-      seat(buildPerson('man', '#2f7f6d', { sit: true, seed: 2 }).root, SEATS[3]);
+      seat(buildPerson('woman', '#8e4a86', { sit: true, seed: 1 }).root, SEATS[0], facing(SEATS[0]));
+      seat(buildPerson('man', '#2f7f6d', { sit: true, seed: 2 }).root, SEATS[3], facing(SEATS[3]));
     }
     build.scene.add(boat.root);
     const orbit = attachOrbit(host, { yaw: 2.4, pitch: 0.35, distance: 9 }, { minDistance: 3 });

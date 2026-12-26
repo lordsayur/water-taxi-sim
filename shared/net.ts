@@ -1,6 +1,7 @@
 import type { PlayerSnapshot, SpawnPose, WorldSnapshot } from './world';
 import type { BoatInput, Q, V3 } from './boat';
 import type { Pose } from './predict';
+import type { Look } from './rig';
 
 // The wire contract between client and server. Kept tiny and JSON-only so both
 // sides import the same names and can never disagree about a message shape.
@@ -53,6 +54,8 @@ export interface ClientMessages {
   input: BoatInput;
   /** The player's chosen display name, shown above their boat. */
   name: string;
+  /** What the player's boat is and how she is done up; the server checks it with readLook. */
+  look: Look;
   /**
    * Place the player's boat at this pose (a spawn, a teleport, or a reset after
    * a flip). The server zeroes velocity so the boat does not carry old momentum,
@@ -71,6 +74,8 @@ export interface ServerMessages {
   snapshot: WireSnapshot;
   /** Display names by id: everyone's on join, then each change. */
   names: [id: number, name: string][];
+  /** Boats by id: everyone's on join, then each change, at most twice a second. */
+  looks: [id: number, look: Look][];
   /** A player left; drop their boat. */
   left: { id: number };
   /** No room; the server closes the connection after this. */

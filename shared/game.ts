@@ -1,6 +1,7 @@
 import type { Dock } from './docks';
 import { TOURS } from './tours';
 
+/** Seats on the standard boat. */
 export const MAX_ABOARD = 4;
 /** Seconds a passenger takes over the bow and the stair, on or off the boat. */
 export const TRANSFER_TIME = 3;
@@ -103,6 +104,8 @@ export interface GameState {
   /** It is raining, and whether this boat has a roof: nobody boards an open boat in the rain. */
   rain: boolean;
   roof: boolean;
+  /** Passengers this boat can take. */
+  seats: number;
   nextId: number;
   /** The dock whose stair the bow is on, or null. */
   docked: number | null;
@@ -245,6 +248,7 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
     overboard: [],
     rain: false,
     roof: false,
+    seats: MAX_ABOARD,
     nextId: 1,
     docked: null,
     spawnAt: [],
@@ -256,7 +260,7 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
 /** Customers with a seat: settled, walking on or off, or in the water and wanting it back. */
 const seated = (g: GameState): Customer[] => [...g.aboard, ...g.overboard, ...g.moving.filter((c) => c.phase === 'boarding' || c.phase === 'unloading')];
 
-export const seatsFree = (g: GameState): number => MAX_ABOARD - seated(g).length;
+export const seatsFree = (g: GameState): number => g.seats - seated(g).length;
 
 /** Who the player may take aboard now: those waiting at this stair, once it is clear of
  * passengers getting off. */

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { BASE_BOAT, HELM, LIVERIES, PARTS, SEATS, buildBoat, lines, type Slot } from '../client/boatModel';
+import { BASE_BOAT, HELM, LIVERIES, PARTS, SEATS, STICKER_ART, aboard, buildBoat, facing, lines, type Slot } from '../client/boatModel';
 import { HULL_RADIUS } from '../shared/boat';
+import { HULLS, PROPS, STICKERS, lookOf, newRig, newStyle, readRig, type HullKey, type PropKey } from '../shared/rig';
 
 const slots = Object.keys(PARTS) as Slot[];
 const meshes = (o: THREE.Object3D) => {
@@ -59,4 +60,55 @@ test('repaint and liveries change colours without touching the base boat', () =>
 
 test('everyone sits inside the hull', () => {
   for (const [x, , z] of [...SEATS, HELM]) assert.ok(Math.abs(x) + 0.15 < lines((z + 4) / 8).b, `seat at (${x}, ${z})`);
+});
+
+test('passengers face each other from side benches, and nobody sits in anyone else', () => {
+  for (const [i, a] of SEATS.entries()) {
+    assert.ok(Math.abs(a[0]) > 0.35, 'on a bench, not in the aisle');
+    assert.ok(Math.sin(facing(a)) * a[0] < 0, 'facing inboard');
+    for (const b of SEATS.slice(i + 1)) assert.ok(Math.abs(a[2] - b[2]) > 0.6, 'knees clear');
+  }
+});
+
+test('every prop, sticker and light can be put on her and taken off again', () => {
+  const boat = buildBoat();
+  const trim = () => meshes(boat.root.getObjectByName('trim')!);
+  assert.equal(trim().length, 0);
+  for (const k of Object.keys(PROPS) as PropKey[]) {
+    boat.dress({ props: [k] });
+    assert.ok(trim().length > 0, k);
+    for (const m of trim()) for (const v of m.geometry.attributes.position.array) assert.ok(Number.isFinite(v), k);
+  }
+  boat.dress({ props: Object.keys(PROPS) as PropKey[], neon: '#22e6ff' });
+  assert.ok(trim().length <= 3, `${trim().length} draw calls for the lot`);
+  boat.dress({ props: [], neon: '' });
+  assert.equal(trim().length, 0);
+});
+
+test('a style read back from storage keeps what is sound and paid for, and drops the rest', () => {
+  const read = (style: unknown, owned: string[] = []) => readRig({ style, owned }).style;
+  assert.deepEqual(read(undefined), newStyle());
+  const s = read({ paint: { band: '#112233', seat: 'url(x)', evil: '#000000' }, words: 'x'.repeat(99), ink: 5, neon: '#22e6ff', props: ['flag', 'spot', 'cannon'] }, ['flag', 'cannon']);
+  assert.deepEqual(s.paint, { band: '#112233' });
+  assert.equal(s.words.length, 16);
+  assert.equal(s.neon, '', 'neon was never bought');
+  assert.deepEqual(s.props, ['flag']);
+  assert.equal(read({ neon: '#22e6ff' }, ['neon']).neon, '#22e6ff');
+});
+
+test('each hull is as big as its physics says, seats everyone, and comes with its engine on the transom', () => {
+  assert.deepEqual(Object.keys(STICKER_ART).sort(), Object.keys(STICKERS).sort());
+  for (const [key, { shape, seats }] of Object.entries(HULLS) as [HullKey, (typeof HULLS)[HullKey]][]) {
+    const boat = buildBoat();
+    boat.wear({ ...lookOf(newRig()), boat: key, wear: 3 });
+    boat.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(boat.root.getObjectByName('BoatHull')!.children[0]);
+    assert.ok(Math.abs(box.max.z - box.min.z - 8 * shape.length) < 0.35, `${key} is ${box.max.z - box.min.z} m`);
+    assert.ok(Math.abs(boat.engine.position.z + 4 * shape.length) < 0.1, key);
+    assert.ok(SEATS.length >= seats);
+    for (const at of [...SEATS.slice(0, seats), HELM]) {
+      const [x, , z] = aboard(at, key);
+      assert.ok(Math.abs(x) + 0.12 < lines((z / shape.length + 4) / 8).b * shape.beam, `${key}: seat at ${x}, ${z}`);
+    }
+  }
 });

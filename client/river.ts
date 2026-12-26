@@ -4,7 +4,7 @@ import type { Vessel } from '../shared/traffic';
 import { SHIP } from '../shared/traffic';
 import { DECK_Y } from '../shared/prefabs';
 import { WORLD_CENTER } from '../shared/islands';
-import { HELM, LIVERIES, SEATS, boatGeometry, buildBoat, lettering, waterMask, type BoatPaint, type Fit } from './boatModel';
+import { HELM, LIVERIES, SEATS, boatGeometry, buildBoat, facing, lettering, waterMask, type BoatPaint, type Fit } from './boatModel';
 import { buildPerson } from './people';
 import { PAINT, Solid, baked, type V } from './solid';
 import { lightAtNight } from './weather';
@@ -43,14 +43,14 @@ export function buildCraft(kind: CraftKind, i: number): Craft {
   whole.add(helm);
   if (kind === 'fisher') {
     const man = buildPerson('tourist', ['#5d7f58', '#a56a3a', '#4c6a8a'][i % 3], { sit: true, seed: i }).root;
-    man.position.set(...SEATS[0]);
-    man.rotation.y = 0.9;
+    man.position.set(...SEATS[1]);
+    man.rotation.y = facing(SEATS[1]);
     const s = new Solid();
     const tip: V = [3.5, 2.1, 3];
-    s.rod([0.5, 0.45, 1.25], tip, 0.022, 0.008, '#3a2a1a', 5);
+    s.rod([-0.2, 0.42, 0.5], tip, 0.022, 0.008, '#3a2a1a', 5);
     s.rod(tip, [3.9, -0.4, 3.3], 0.006, 0.006, '#e8e8e8', 3);
     s.ball([3.88, 0.03, 3.28], 0.07, '#e23b2a', [1, 1, 1], 6);
-    s.box([-0.2, 0.02, 0.3], [0.5, 0.35, 0.4], '#e9eef2');
+    s.box([0, 0.3, -2.1], [0.5, 0.35, 0.4], '#e9eef2'); // ice box, on the platform
     whole.add(man, s.mesh());
   }
   const root = new THREE.Group();
@@ -328,7 +328,7 @@ function pontoon(s: Solid, lamp: Solid, root: THREE.Group, v: Service): void {
     s.rod(at(-2, D, 5.8), at(-2, D + 1.5, 5.8), 0.7, 0.7, '#f3c33a', 12);
     s.box(at(-2, D + 1.2, 0), [2, 2.4, 3], '#f1eee4');
     board('MINYAK · FUEL', '#b3241d', 5.9);
-  } else if (v.kind === 'workshop') {
+  } else if (!v.showroom) {
     roof('#3f6f8e', -6, 3, 4.4);
     s.box(at(-3.2, D + 1.9, -1.5), [0.2, 3.8, 9], '#c9b48c');
     s.box(at(-2.6, D + 0.5, -4), [1, 1, 2.6], '#7a5a38');
@@ -355,7 +355,7 @@ function pontoon(s: Solid, lamp: Solid, root: THREE.Group, v: Service): void {
     }
     for (let i = 0; i < 4; i++) s.box(at(0.55, D + 2.1, 3 + i * 0.36), [0.12, 0.55, 0.3], '#ef6a1f'); // vests on hooks
     lamp.box(at(1.4, D + 3.1, 0), [0.4, 0.1, 5], '#fff3d6');
-    board('KEDAI PERAHU', '#1f5a4c', 5.4, 0, 6);
+    board('BENGKEL PERAHU', '#1f5a4c', 5.4, 0, 6);
   }
 }
 

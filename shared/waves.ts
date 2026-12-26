@@ -102,6 +102,8 @@ export interface Wake {
   index: number;
   /** Last emit time per emitter, so boats sharing one wake buffer each keep their own rate. */
   emits: Map<number, number>;
+  /** The boat now, between emits: x, z, time, speed. The foam trail (client/foam.ts) starts here. */
+  head: Float32Array;
 }
 
 export const WAKE = {
@@ -112,22 +114,20 @@ export const WAKE = {
   interval: 0.1,
   wavelength: 2.2,
   width: 0.9,
-  // The prop-wash foam is a narrow disc at each source: a straight, constant
-  // width strip that fades on its own clock (foamDecay), so it lasts the whole
-  // wake trail instead of washing out a couple of seconds in.
-  foamWidth: 0.9,
-  foamDecay: 6,
-  foamStrength: 2,
   decay: 5,
   amplitude: 0.12,
   fullSpeed: 8,
 };
 
 export function createWake(): Wake {
-  return { ...WAKE, sources: new Float32Array(WAKE.count * 4), index: 0, emits: new Map() };
+  return { ...WAKE, sources: new Float32Array(WAKE.count * 4), index: 0, emits: new Map(), head: new Float32Array(4) };
 }
 
 export function emitWake(wake: Wake, x: number, z: number, speed: number, t: number, emitter = 0): boolean {
+  wake.head[0] = x;
+  wake.head[1] = z;
+  wake.head[2] = t;
+  wake.head[3] = speed;
   if (speed < 0.3) return false;
   if (t - (wake.emits.get(emitter) ?? -Infinity) < wake.interval - 1e-9) return false;
   const i = wake.index * 4;
@@ -140,8 +140,8 @@ export function emitWake(wake: Wake, x: number, z: number, speed: number, t: num
   return true;
 }
 
-/** Seconds after which a source is too faint to draw. */
-const WAKE_LIFE = 20;
+/** Metres of ripple too small to see: a source this faint is not worth a pass over every vertex. */
+const FAINT = 0.006;
 
 export interface PackedWakes {
   /** Up to WAKE.count sources, (x, z, time, speed) each, `count` of them live. */
@@ -158,10 +158,12 @@ export interface PackedWakes {
  */
 export function packWakes(out: PackedWakes, wakes: Wake[], t: number, x: number, z: number): void {
   const live: { s: Float32Array; j: number; cost: number }[] = [];
-  for (const { sources: s, count } of wakes) {
+  for (const { sources: s, count, amplitude, fullSpeed, decay } of wakes) {
     for (let j = 0; j < count * 4; j += 4) {
-      const age = t - s[j + 2];
-      if (s[j + 3] > 0 && age >= 0 && age < WAKE_LIFE) live.push({ s, j, cost: age + Math.hypot(s[j] - x, s[j + 1] - z) / 10 });
+      const [age, speed] = [t - s[j + 2], s[j + 3]];
+      if (speed <= 0 || age < 0) continue;
+      const height = (amplitude * Math.min(speed / fullSpeed, 1.2) * Math.exp(-age / decay)) / Math.sqrt(1.7 + (speed / 3) * age);
+      if (height > FAINT) live.push({ s, j, cost: age + Math.hypot(s[j] - x, s[j + 1] - z) / 10 });
     }
   }
   if (live.length > WAKE.count) live.sort((a, b) => a.cost - b.cost).length = WAKE.count;

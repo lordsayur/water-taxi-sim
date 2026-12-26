@@ -17,12 +17,14 @@ Waterfront BSB and Tamu Kianggeh up its canal (plan, jetties, walls and walks in
 drawn by `client/city.ts`; `worldDocks`/`worldLayouts`/`worldCollision` join both sides).
 **Races** against AI boatmen (`shared/race.ts`: courses, A* route, `drive`) start on the water: rivals
 wait at each start, sailing up offers to join. **Other traffic** (`shared/traffic.ts`: rival taxis that take the same
-customers, fishers, river police, towing launch, cruise ship) runs on rails, not physics. Both are offline only.
-**The boat's keep** is `shared/rig.ts` (fuel, hull, engines, roofs, vests, fines, prices), served at the pontoons in
-`shared/harbour.ts`; saved as `water-taxi:career`. **Jong Batu**, the rock of the legend, is `JONG_BATU` in `shared/islands.ts`, drawn by `client/jongBatu.ts`. Tourists (`shared/tours.ts`), people overboard and refusing an open
+customers, fishers, river police, towing launch) sails the player's own physics: `helm()` works throttle and tiller along a route, the tow rope is a spring, far boats take coarser steps; only the cruise ship is on rails. Both are offline only.
+**The boat's keep** is `shared/rig.ts` (`HULLS`, fuel, engines, roofs, vests, fines, prices, loans: money below zero, no limit, for fuel and repairs only), served at the pontoons in
+`shared/harbour.ts`; saved as `water-taxi:career`. A hull is the standard one stretched (`shapeHull` in `shared/boat.ts`, carried as `Body.hull`). **Jong Batu**, the rock of the legend, is `JONG_BATU` in `shared/islands.ts`, drawn by `client/jongBatu.ts`. Tourists (`shared/tours.ts`), people overboard and refusing an open
 boat in the rain are rules in `shared/game.ts`. `client/river.ts` draws boats, ship, race gates and pontoons
 (hoops mark race gates only; starts get flags); `client/labels.ts` shout bubbles and floating names;
-`client/climate.ts` rain and birds. Anything to do here and now is a button from `currentPanel()` in `client/main.ts`.
+`client/climate.ts` rain and birds. **Looks** (paint, stickers, words, neon, props) are `rig.style`, put on by `taxi.wear(look)` from `STICKER_ART`/`PROPS` in `client/boatModel.ts` and chosen only at a workshop (`paintYard`); wear and tear shows from `wearOf(hull)`; some `STICKERS` are earned by races and tours. Online the `look` message (checked by `readLook`) shows it all to the others and gives the server her hull and engine. Speaker and horn are `client/radio.ts`. **The app**: `client/app.ts` (install, landscape), `client/sw.js` with its file list written by `vite.config.ts` (offline play, production builds only). **White water**: `client/foam.ts` (every wake, one top-down texture), `client/splash.ts` (one GPU particle pool), `setHull` in `client/ocean.ts` (keeps the river out of the hull; neon and spotlight on the water). Hulls collide by `HullShape.outline` with friction (`collideBoat`).
+**Interface**: theme variables at the top of `client/style.css`; animate only `transform`/`opacity`, no `backdrop-filter` (phone GPU).
+Anything to do here and now is a button from `currentPanel()` in `client/main.ts`.
 **Time of day** follows the device clock unless overridden (`client/daylight.ts`, `setHour`;
 `lightAtNight` for anything that glows). The game is **offline by default**;
 **online multiplayer** is a Settings switch, hidden when `VITE_SERVER` is empty (GitHub Pages,

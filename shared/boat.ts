@@ -58,6 +58,8 @@ export interface Body {
   vel: V3;
   q: Q;
   omega: V3;
+  /** What boat this is; the standard one when left out. */
+  hull?: HullShape;
 }
 
 export function createBody(pos: V3, yaw = 0): Body {
@@ -142,21 +144,45 @@ export const BOAT = {
   rudderTop: 6,
 };
 
-export function boatSpec(): FloaterSpec {
+/** A boat's size and weight. Every hull has the lines of the standard one, stretched. */
+export interface HullShape {
+  /** Times the standard 8 m and 1.5 m. */
+  length: number;
+  beam: number;
+  spec: FloaterSpec;
+  /** The hull in plan at the rub rail, boat frame, anticlockwise from above: convex, with a real bow. */
+  outline: [x: number, z: number][];
+  /** The hull as a capsule, stern to bow, for posts and walls. */
+  stern: V3;
+  bow: V3;
+}
+
+/** `mass` in kg; `drag` is what holds her back going ahead, per wet point. */
+export function shapeHull(length: number, beam: number, mass: number, drag: number): HullShape {
   const points: V3[] = [];
   for (const z of [-3.2, -1.1, 1.1, 3.0]) {
-    const x = z === 3.0 ? 0.35 : 0.5;
-    points.push([x, -0.25, z], [-x, -0.25, z]);
+    const x = (z === 3.0 ? 0.35 : 0.5) * beam;
+    points.push([x, -0.25, z * length], [-x, -0.25, z * length]);
   }
+  const m = mass / BOAT.mass;
+  const side = [0, 0.25, 0.5, 0.65, 0.78, 0.9, 1].map((t): [number, number] => [halfBeam(t) * beam + 0.05, (-4 + 8 * t) * length]);
   return {
-    mass: BOAT.mass,
-    inertia: BOAT.inertia,
-    points,
-    area: BOAT.area,
-    maxDepth: BOAT.maxDepth,
-    offset: BOAT.offset,
-    drag: BOAT.drag,
-    angularDamping: BOAT.angularDamping,
+    length,
+    beam,
+    spec: {
+      mass,
+      inertia: [BOAT.inertia[0] * m * length ** 2, BOAT.inertia[1] * m * length ** 2, BOAT.inertia[2] * m * beam ** 2],
+      points,
+      area: BOAT.area * length * beam,
+      maxDepth: BOAT.maxDepth,
+      offset: BOAT.offset,
+      drag: [BOAT.drag[0] * length, BOAT.drag[1] * length * beam, drag],
+      angularDamping: BOAT.angularDamping,
+    },
+    outline: [...side, ...side.map(([x, z]): [number, number] => [-x, z]).reverse()],
+    // The bow end stops short of the stem, which rides up over what it meets.
+    stern: [0, 0, -4 * length],
+    bow: [0, 0, 4 * length - 0.4],
   };
 }
 
@@ -167,12 +193,13 @@ export interface BoatInput {
   power?: number;
 }
 
-export function createBoat(pos: V3, yaw = 0): Body {
-  return createBody(pos, yaw);
+export function createBoat(pos: V3, yaw = 0, hull?: HullShape): Body {
+  return hull ? { ...createBody(pos, yaw), hull } : createBody(pos, yaw);
 }
 
 export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, water: WaterFn): void {
-  const prop = BOAT.prop;
+  const { spec, length } = boat.hull ?? PLANK;
+  const prop: V3 = [BOAT.prop[0], BOAT.prop[1], BOAT.prop[2] * length];
   const rProp = rotate(boat.q, prop);
   const wProp = v3.add(boat.pos, rProp);
   const s = water(wProp[0], wProp[2], t);
@@ -180,8 +207,8 @@ export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, wa
   const extra: [V3, V3][] = [];
   if (s.height > wProp[1]) {
     const mag = BOAT.thrust * input.throttle * (input.power ?? 1);
-    // A bigger engine is given less helm, or it would throw her over.
-    const angle = (input.steer * BOAT.maxSteer) / Math.max(1, input.power ?? 1) ** 3;
+    // The more push for her weight the less helm she is given, or it would throw her over.
+    const angle = (input.steer * BOAT.maxSteer) / Math.max(1, ((input.power ?? 1) * BOAT.mass) / spec.mass) ** 3;
     const dir = rotate(boat.q, [Math.sin(angle), 0, Math.cos(angle)]);
     extra.push([rProp, v3.scale(dir, mag)]);
     // Gliding: the leg still bites as a rudder, fading out as the propeller takes over. Equal and
@@ -194,7 +221,7 @@ export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, wa
     const arm = rotate(boat.q, [0, 0, prop[2]]);
     extra.push([arm, side], [v3.scale(arm, -1), v3.scale(side, -1)]);
   }
-  stepBody(boatSpec(), boat, dt, t, water, extra);
+  stepBody(spec, boat, dt, t, water, extra);
 }
 
 export function horizontalSpeed(boat: Body): number {
@@ -202,10 +229,6 @@ export function horizontalSpeed(boat: Body): number {
 }
 
 export const HULL_RADIUS = 0.75;
-const HULL_A: V3 = [0, 0, -4];
-/** The bow end of the hull capsule, in the boat's frame. */
-export const HULL_B: V3 = [0, 0, 3.6];
-
 export function pushAside(boat: Body, body: Body, radius: number): boolean {
   const { ax, az, bx, bz } = hullEnds(boat);
   const a: V3 = [ax, 0, az];
@@ -276,88 +299,149 @@ export interface Pillar {
   r: number;
 }
 
-/**
- * Resolve a collision between two boat hulls with a rigid-body contact impulse:
- * the impulse acts along the contact normal at the point the two hull sides
- * meet, so it moves BOTH hulls and spins them (roll, yaw, pitch) by the lever
- * arm r x J through each hull's real inertia tensor. That makes a fast
- * broadside naturally heel a boat over while a gentle nudge only nudges it.
- * Returns true on contact.
- */
-export function collideBoat(a: Body, b: Body): boolean {
-  const ea = hullEnds(a);
-  const eb = hullEnds(b);
-  const { hx, hz, wx, wz } = closestBetweenSegments(ea.ax, ea.az, ea.bx, ea.bz, eb.ax, eb.az, eb.bx, eb.bz);
-  let nx = hx - wx;
-  let nz = hz - wz;
-  let d = Math.hypot(nx, nz);
-  const min = HULL_RADIUS * 2;
-  if (d >= min) return false;
-  if (d < 1e-6) {
-    nx = 1;
-    nz = 0;
-    d = 0;
-  } else {
-    nx /= d;
-    nz /= d;
+/** Half the hull's beam at t = 0 (transom) .. 1 (stem), metres: the drawn hull (client/boatModel.ts) uses it too. */
+export const halfBeam = (t: number): number => (t < 0.5 ? 0.6 + 0.15 * Math.sin(t * Math.PI) : 0.75 * (1 - ((t - 0.5) / 0.5) ** 2.3) + 0.025);
+
+/** The standard boat; what else can be bought is HULLS in shared/rig.ts. */
+export const PLANK = shapeHull(1, 1, BOAT.mass, BOAT.drag[2]);
+
+/** What a collision did, for splash, sound and damage. */
+export interface Hit {
+  x: number;
+  z: number;
+  /** Closing speed along the contact normal, m/s. */
+  impact: number;
+}
+
+type P2 = [number, number];
+/** The hull outline in the world. Heading only: a hull on her side keeps her full beam here. */
+function worldOutline(body: Body): P2[] {
+  const f = rotate(body.q, [0, 0, 1]);
+  const l = Math.hypot(f[0], f[2]) || 1;
+  const [fx, fz] = [f[0] / l, f[2] / l];
+  return (body.hull ?? PLANK).outline.map(([x, z]) => [body.pos[0] + x * fz + z * fx, body.pos[2] - x * fx + z * fz]);
+}
+
+/** The least overlap of `a` with `b` over a's face normals, pointing out of a; null when apart. */
+function faceOverlap(a: P2[], b: P2[]): { d: number; nx: number; nz: number } | null {
+  let best = { d: Infinity, nx: 0, nz: 0 };
+  for (let i = 0; i < a.length; i++) {
+    const [p, q] = [a[i], a[(i + 1) % a.length]];
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const [nx, nz] = [(q[1] - p[1]) / l, -(q[0] - p[0]) / l];
+    let deepest = Infinity;
+    for (const v of b) deepest = Math.min(deepest, (v[0] - p[0]) * nx + (v[1] - p[1]) * nz);
+    if (deepest >= 0) return null;
+    if (-deepest < best.d) best = { d: -deepest, nx, nz };
   }
+  return best;
+}
 
-  // Split the overlap: push each hull out by half along the normal.
-  const half = (min - d) / 2;
-  a.pos[0] += nx * half;
-  a.pos[2] += nz * half;
-  b.pos[0] -= nx * half;
-  b.pos[2] -= nz * half;
+const inside = ([x, z]: P2, hull: P2[]): boolean => hull.every((p, i) => {
+  const q = hull[(i + 1) % hull.length];
+  return (x - p[0]) * (q[1] - p[1]) - (z - p[1]) * (q[0] - p[0]) <= 1e-9;
+});
 
-  // Contact point: the hull sides meet at the waterline, a little below each
-  // centroid. That vertical drop is the lever arm that converts a horizontal
-  // shove into roll, so a broadside heels a boat over.
-  const cx = (hx + wx) / 2;
-  const cz = (hz + wz) / 2;
-  const cy = (a.pos[1] + b.pos[1]) / 2 - CONTACT_DROP;
-  const n: V3 = [nx, 0, nz];
+/** Above the waterline, metres, where two hulls touch: rub rail to rub rail. Over the centre of
+ * the drag under water, so a boat hit on the side is shoved and heels away from the blow. */
+const CONTACT_HEIGHT = 0.3;
+/** Wood on wet wood: a glancing hit scrapes along, loses way and swings both boats. */
+const FRICTION = 0.3;
+/** Wooden hulls give a little and hardly bounce, and at walking pace they do not bounce at all. */
+const RESTITUTION = 0.25;
+const NO_BOUNCE = 1;
+/** How far a raked stem turns the blow upwards: she climbs, and presses the other side down. */
+const CLIMB = 0.3;
 
-  const ra: V3 = [cx - a.pos[0], cy - a.pos[1], cz - a.pos[2]];
-  const rb: V3 = [cx - b.pos[0], cy - b.pos[1], cz - b.pos[2]];
+/**
+ * Resolve a collision between two boat hulls: their real outlines in plan (so a bow slides off
+ * a bow and a side lies flat against a side), at up to two contact points, each with a normal
+ * impulse and friction limited by it. The impulses are equal and opposite and act through each
+ * hull's own inertia, so ramming, scraping and T-boning come out of the same few lines.
+ * Returns true on contact, and says where and how hard in `hit`.
+ */
+export function collideBoat(a: Body, b: Body, hit?: Hit): boolean {
+  const [pa, pb] = [worldOutline(a), worldOutline(b)];
+  const fa = faceOverlap(pa, pb);
+  const fb = fa && faceOverlap(pb, pa);
+  if (!fa || !fb) return false;
+  // The normal, from b towards a.
+  const [d, nx, nz] = fb.d <= fa.d ? [fb.d, fb.nx, fb.nz] : [fa.d, -fa.nx, -fa.nz];
 
-  // Relative velocity at the contact, including each hull's spin.
-  const va = v3.add(a.vel, v3.cross(a.omega, ra));
-  const vb = v3.add(b.vel, v3.cross(b.omega, rb));
-  const vn = v3.dot(v3.sub(va, vb), n);
-  if (vn >= 0) return true; // separating: overlap resolved, nothing more to do
+  // Where they touch: corners of one inside the other, the two furthest apart along the contact.
+  const along = (p: P2) => p[1] * nx - p[0] * nz;
+  let touch = [...pa.filter((p) => inside(p, pb)), ...pb.filter((p) => inside(p, pa))].sort((p, q) => along(p) - along(q));
+  if (!touch.length) {
+    const deepest = (h: P2[], s: number) => h.reduce((m, p) => ((p[0] * nx + p[1] * nz) * s < (m[0] * nx + m[1] * nz) * s ? p : m));
+    const [p, q] = [deepest(pa, 1), deepest(pb, -1)];
+    touch = [[(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]];
+  }
+  if (touch.length > 1) touch = [touch[0], touch[touch.length - 1]];
 
-  // Scalar effective mass: 1/ma + 1/mb + n . ((I^-1 (r x n)) x r) for each hull.
-  const denom = 1 / BOAT.mass + 1 / BOAT.mass + contactMass(a.q, ra, n) + contactMass(b.q, rb, n);
-  const RESTITUTION = 0.4;
-  const j = (-(1 + RESTITUTION) * vn) / denom;
-  const J: V3 = v3.scale(n, j);
+  a.pos[0] += (nx * d) / 2;
+  a.pos[2] += (nz * d) / 2;
+  b.pos[0] -= (nx * d) / 2;
+  b.pos[2] -= (nz * d) / 2;
 
-  applyImpulse(a, ra, J, 1);
-  applyImpulse(b, rb, J, -1);
+  const y = (a.pos[1] + b.pos[1]) / 2 + CONTACT_HEIGHT;
+  const mass = (ra: V3, rb: V3, u: V3) => contactMass(a, ra, u) + contactMass(b, rb, u);
+  const points = touch.map(([x, z]) => {
+    const ra: V3 = [x - a.pos[0], y - a.pos[1], z - a.pos[2]];
+    const rb: V3 = [x - b.pos[0], y - b.pos[1], z - b.pos[2]];
+    const stem = ({ q, hull }: Body, r: V3) => (rotate(conj(q), r)[2] > 2.8 * (hull ?? PLANK).length ? 1 : 0);
+    const up = CLIMB * (stem(a, ra) - stem(b, rb));
+    const l = Math.hypot(1, up);
+    const n: V3 = [nx / l, up / l, nz / l];
+    const side: V3 = [-nz, 0, nx];
+    const c = { x, z, ra, rb, n, side, mn: mass(ra, rb, n), ms: mass(ra, rb, side), jn: 0, js: 0, vn: 0 };
+    c.vn = v3.dot(closing(a, b, c), n);
+    return c;
+  });
+  const impact = Math.max(0, ...points.map((c) => -c.vn));
+  if (hit) Object.assign(hit, { x: touch.reduce((s, p) => s + p[0], 0) / touch.length, z: touch.reduce((s, p) => s + p[1], 0) / touch.length, impact });
+  if (impact === 0) return true; // coming apart already
+
+  for (let i = 0; i < 4; i++) {
+    for (const c of points) {
+      const bounce = -c.vn > NO_BOUNCE ? -RESTITUTION * c.vn : 0;
+      const jn = Math.max(0, c.jn + (bounce - v3.dot(closing(a, b, c), c.n)) / c.mn);
+      push(a, b, c, v3.scale(c.n, jn - c.jn));
+      c.jn = jn;
+      const most = FRICTION * c.jn;
+      const js = Math.max(-most, Math.min(most, c.js - v3.dot(closing(a, b, c), c.side) / c.ms));
+      push(a, b, c, v3.scale(c.side, js - c.js));
+      c.js = js;
+    }
+  }
   return true;
 }
 
-/** Vertical drop, in metres, from a boat's centroid to the hull-side contact.
- * The hull sides are near vertical, so this is the lever arm that turns a
- * horizontal collision impulse into roll. */
-const CONTACT_DROP = 0.6;
+/** How a moves past b at a contact, spin included. */
+const closing = (a: Body, b: Body, { ra, rb }: { ra: V3; rb: V3 }): V3 =>
+  v3.sub(v3.add(a.vel, v3.cross(a.omega, ra)), v3.add(b.vel, v3.cross(b.omega, rb)));
 
-/** The angular part of a contact's effective mass: n . ((I^-1 (r x n)) x r). */
-function contactMass(q: Q, r: V3, n: V3): number {
+function push(a: Body, b: Body, { ra, rb }: { ra: V3; rb: V3 }, J: V3): void {
+  applyImpulse(a, ra, J, 1);
+  applyImpulse(b, rb, J, -1);
+}
+
+/** How readily a hull gives at a contact, 1/kg: 1/m + n . ((I^-1 (r x n)) x r). */
+function contactMass({ q, hull }: Body, r: V3, n: V3): number {
+  const { mass, inertia } = (hull ?? PLANK).spec;
   const c = rotate(conj(q), v3.cross(r, n));
-  const iLocal: V3 = [c[0] / BOAT.inertia[0], c[1] / BOAT.inertia[1], c[2] / BOAT.inertia[2]];
-  const w = rotate(q, iLocal);
-  return v3.dot(v3.cross(w, r), n);
+  const w = rotate(q, [c[0] / inertia[0], c[1] / inertia[1], c[2] / inertia[2]]);
+  return 1 / mass + v3.dot(v3.cross(w, r), n);
 }
 
 /** Apply a world impulse J at world offset r to a hull: linear v += J/m and
  * angular omega += I^-1 (r x J), with the inertia rotated through the hull's
  * orientation. `sign` flips it for the second body of a pair. */
-function applyImpulse(body: Body, r: V3, J: V3, sign: number): void {
-  body.vel = v3.add(body.vel, v3.scale(J, sign / BOAT.mass));
+export function applyImpulse(body: Body, r: V3, J: V3, sign: number): void {
+  const { mass, inertia } = (body.hull ?? PLANK).spec;
+  body.vel = v3.add(body.vel, v3.scale(J, sign / mass));
   const torque = v3.cross(r, v3.scale(J, sign));
   const tLocal = rotate(conj(body.q), torque);
-  const wLocal: V3 = [tLocal[0] / BOAT.inertia[0], tLocal[1] / BOAT.inertia[1], tLocal[2] / BOAT.inertia[2]];
+  const wLocal: V3 = [tLocal[0] / inertia[0], tLocal[1] / inertia[1], tLocal[2] / inertia[2]];
   body.omega = v3.add(body.omega, rotate(body.q, wLocal));
 }
 
@@ -372,15 +456,12 @@ export interface Wall {
   r: number;
 }
 
-/** Nothing further than this from the boat's centre can touch the hull. */
-const HULL_REACH = Math.max(Math.hypot(...HULL_A), Math.hypot(...HULL_B)) + HULL_RADIUS;
-
 /** The hull capsule's world endpoints, from the boat's current pose. */
 function hullEnds(boat: Body): { ax: number; az: number; bx: number; bz: number; abx: number; abz: number; len2: number } {
   // The hull is a capsule in the boat's own frame, so its endpoints must be
   // rotated by the hull's heading.
-  const ra = rotate(boat.q, HULL_A);
-  const rb = rotate(boat.q, HULL_B);
+  const ra = rotate(boat.q, (boat.hull ?? PLANK).stern);
+  const rb = rotate(boat.q, (boat.hull ?? PLANK).bow);
   const ax = boat.pos[0] + ra[0];
   const az = boat.pos[2] + ra[2];
   const bx = boat.pos[0] + rb[0];
@@ -426,21 +507,45 @@ function pushHull(boat: Body, hx: number, hz: number, px: number, pz: number, mi
   return true;
 }
 
+/** The village has thousands of stilts and every boat asks 120 times a second, so each list is
+ * sorted once into squares: a square lists every pillar that a hull with its middle in it can touch. */
+const SQUARE = 8;
+const LONGEST = 7; // metres from the middle of the longest hull to its end, and some
+const squares = new WeakMap<Pillar[], Map<number, Pillar[]>>();
+const squareAt = (i: number, j: number) => i * 65536 + j;
+function nearby(pillars: Pillar[], x: number, z: number): Pillar[] {
+  if (pillars.length < 50) return pillars;
+  let map = squares.get(pillars);
+  if (!map) {
+    squares.set(pillars, (map = new Map()));
+    for (const p of pillars) {
+      const [i0, i1, j0, j1] = [p.x - p.r - LONGEST, p.x + p.r + LONGEST, p.z - p.r - LONGEST, p.z + p.r + LONGEST].map((v) => Math.floor(v / SQUARE));
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const k = squareAt(i, j);
+        const list = map.get(k);
+        if (list) list.push(p);
+        else map.set(k, [p]);
+      }
+    }
+  }
+  return map.get(squareAt(Math.floor(x / SQUARE), Math.floor(z / SQUARE))) ?? [];
+}
+
 /**
  * Push the boat out of any static pillar it overlaps and reflect its velocity
- * off the pillar, once per hit. The boat is a capsule (HULL_A..HULL_B at
+ * off the pillar, once per hit. The boat is a capsule (stern..bow at
  * HULL_RADIUS) so it can nose between stilts and still bump one. Returns the
  * number of pillars touched, so a caller can react (sound, splash) without
  * re-testing.
  */
 export function collidePillars(boat: Body, pillars: Pillar[]): number {
   let hits = 0;
-  for (const p of pillars) {
-    // The village has thousands of stilts and this runs 120 times a second: skip the ones
-    // out of reach before doing any real work.
+  // Nothing further than this from the boat's centre can touch the hull.
+  const reach = -(boat.hull ?? PLANK).stern[2] + HULL_RADIUS;
+  for (const p of nearby(pillars, boat.pos[0], boat.pos[2])) {
     const dx = p.x - boat.pos[0];
     const dz = p.z - boat.pos[2];
-    const far = HULL_REACH + p.r;
+    const far = reach + p.r;
     if (dx * dx + dz * dz > far * far) continue;
     // Recompute the hull each pillar since a hit moves the boat under us.
     const { ax, az, abx, abz, len2 } = hullEnds(boat);
@@ -499,7 +604,10 @@ const SOFT_TOUCH = 1.5;
  */
 export function collideWalls(boat: Body, walls: Wall[]): number {
   let hits = 0;
+  const reach = -(boat.hull ?? PLANK).stern[2] + HULL_RADIUS;
   for (const w of walls) {
+    const [dx, dz] = [(w.x1 + w.x2) / 2 - boat.pos[0], (w.z1 + w.z2) / 2 - boat.pos[2]];
+    if (Math.hypot(dx, dz) > reach + w.r + Math.hypot(w.x2 - w.x1, w.z2 - w.z1) / 2) continue;
     // Recompute the hull each wall since a hit moves the boat under us.
     const { ax, az, bx, bz } = hullEnds(boat);
     const { hx, hz, wx, wz } = closestBetweenSegments(ax, az, bx, bz, w.x1, w.z1, w.x2, w.z2);

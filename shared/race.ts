@@ -104,6 +104,9 @@ export function navGrid({ pillars, walls }: Water): Float32Array {
   return grid;
 }
 
+/** What it costs to be at a point: see navGrid. */
+export const costAt = (grid: Float32Array, [x, z]: [number, number]): number => grid[Math.round((z - Z0) / CELL) * N + Math.round((x - X0) / CELL)] || 6;
+
 /** The cheapest way from a to b over the grid (A*), smoothed; null if there is none. `greed`
  * over 1 looks less far round for it: several times quicker, a little less direct. */
 export function findPath(grid: Float32Array, a: [number, number], b: [number, number], greed = 1): [number, number][] | null {
@@ -221,6 +224,17 @@ export function drive(r: Racer, dt: number): BoatInput {
   return { throttle: ai.skill * (1 - 0.55 * bend), power: ai.power, steer: Math.max(-1, Math.min(1, -err * 2.2)) };
 }
 
+/** Whether racer `r` should ease off: touching or about to touch a boat whose middle is ahead of
+ * hers. Two that both held on would lean on each other and go round in circles. */
+const givesWay = (r: Racer, all: Racer[]): boolean => {
+  const h = headingOf(r.boat);
+  return all.some(({ boat: o }) => {
+    const [dx, dz] = [o.pos[0] - r.boat.pos[0], o.pos[2] - r.boat.pos[2]];
+    const [ahead, beside] = [dx * Math.sin(h) + dz * Math.cos(h), Math.abs(dx * Math.cos(h) - dz * Math.sin(h))];
+    return o !== r.boat && ahead > 0 && ahead < 9.5 && beside < 2.2;
+  });
+};
+
 /** Advance the race by one step: the rivals' boats, contact, gates. The caller steps the
  * player's own boat. Returns the racers who finished on this step. */
 export function stepRace(race: Race, dt: number, sea: number, water: (i: number) => WaterFn, world: Water): Racer[] {
@@ -228,7 +242,9 @@ export function stepRace(race: Race, dt: number, sea: number, water: (i: number)
   const go = race.t >= 0;
   race.racers.forEach((r, i) => {
     if (!r.ai) return;
-    stepBoat(r.boat, dt, sea, go && r.finished === null ? drive(r, dt) : { throttle: 0, steer: 0 }, water(i));
+    const input = go && r.finished === null ? drive(r, dt) : { throttle: 0, steer: 0 };
+    if (input.throttle > 0 && givesWay(r, race.racers)) input.throttle *= 0.45;
+    stepBoat(r.boat, dt, sea, input, water(i));
     collidePillars(r.boat, world.pillars);
     collideWalls(r.boat, world.walls);
     containBoat(r.boat);

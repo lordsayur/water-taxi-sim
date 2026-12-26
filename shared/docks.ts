@@ -1,4 +1,4 @@
-import { HULL_B, HULL_RADIUS, horizontalSpeed, rotate, type Body, type V3 } from './boat';
+import { HULL_RADIUS, PLANK, horizontalSpeed, rotate, type Body, type V3 } from './boat';
 
 export interface Dock {
   name: string;
@@ -64,7 +64,7 @@ export function approach(boat: Body, dock: Dock): Approach {
   const berth = berthPoint(dock);
   const len = Math.hypot(berth[0] - dock.pos[0], berth[2] - dock.pos[2]) || 1;
   const [ox, oz] = [(berth[0] - dock.pos[0]) / len, (berth[2] - dock.pos[2]) / len];
-  const bow = rotate(boat.q, HULL_B);
+  const bow = rotate(boat.q, (boat.hull ?? PLANK).bow);
   const [dx, dz] = [boat.pos[0] + bow[0] - dock.pos[0], boat.pos[2] + bow[2] - dock.pos[2]];
   const out = dx * ox + dz * oz;
   const across = Math.abs(dx * oz - dz * ox);
@@ -96,7 +96,7 @@ export function holdStair(boat: Body, docks: Dock[], throttle: number, dt: numbe
   if (i < 0 || approach(boat, docks[i]).gap > GRIP) return;
   const keep = Math.exp(-3 * dt);
   // Pull the bow towards the middle of the steps, gently: GRIP caps how hard.
-  const bow = rotate(boat.q, HULL_B);
+  const bow = rotate(boat.q, (boat.hull ?? PLANK).bow);
   const { pos, yaw } = docks[i];
   const reach = STAIR_FOOT - BOW_OVER + HULL_RADIUS;
   const dx = pos[0] + Math.sin(yaw) * reach - boat.pos[0] - bow[0];

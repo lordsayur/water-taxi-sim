@@ -7,6 +7,7 @@ import { containBoat } from './islands';
 import { worldCollision, worldDocks, worldLayouts } from './city';
 import { villageRegions } from './villageManifest';
 import { createWake, emitWake, waterAt, type Wake } from './waves';
+import { ENGINES, HULLS, type Look } from './rig';
 
 /** A boat pose a client asks the server to place its boat at. */
 export interface SpawnPose {
@@ -68,6 +69,8 @@ export interface WorldSnapshot {
 export interface Player {
   id: number;
   name: string;
+  /** What they sail; null until they say, and then the standard boat. */
+  look: Look | null;
   boat: Body;
   wake: Wake;
   game: GameState;
@@ -130,6 +133,7 @@ export class World {
     const player: Player = {
       id,
       name: name || `Captain ${id}`,
+      look: null,
       boat: createBoat(pos),
       wake: createWake(),
       game: createGame(this.geometry.docks, this.layouts, 0),
@@ -145,6 +149,14 @@ export class World {
     if (!p) return;
     const clean = name.trim().slice(0, 16);
     if (clean) p.name = clean;
+  }
+
+  /** Give a player the boat they sail: her hull and engine count here, the rest is for show. */
+  setLook(id: number, look: Look): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    p.look = look;
+    p.boat.hull = HULLS[look.boat].shape;
   }
 
   /**
@@ -193,7 +205,7 @@ export class World {
     for (const p of this.players.values()) {
       const input = inputs.get(p.id) ?? { throttle: 0, steer: 0 };
       const water = (x: number, z: number, time: number) => waterAt(x, z, time, p.wake, 1);
-      stepBoat(p.boat, dt, this.t, input, water);
+      stepBoat(p.boat, dt, this.t, p.look ? { ...input, power: ENGINES[p.look.engine].power } : input, water);
       collidePillars(p.boat, this.geometry.pillars);
       collideWalls(p.boat, this.geometry.walls);
       holdStair(p.boat, this.geometry.docks, input.throttle, dt);

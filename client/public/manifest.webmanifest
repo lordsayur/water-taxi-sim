@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "Water Taxi: Kampong Ayer",
+  "short_name": "Water Taxi",
+  "description": "Pilot a perahu on the Brunei River: ferry passengers, race, and fit out your boat.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#0b1b2b",
+  "theme_color": "#0b1b2b",
+  "categories": ["games"],
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

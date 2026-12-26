@@ -1,10 +1,29 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 const root = resolve(import.meta.dirname, 'client');
 
+/** Writes sw.js, the service worker, with the list of everything this build is made of. */
+const offline = (): Plugin => ({
+  name: 'offline',
+  apply: 'build',
+  enforce: 'post',
+  generateBundle(_, bundle) {
+    const extra = readdirSync(resolve(root, 'public')).filter((f) => /^icon-|webmanifest$/.test(f));
+    const files = [...Object.keys(bundle).filter((f) => !/\.(html|map)$/.test(f)), ...extra];
+    const hash = createHash('sha256');
+    for (const f of Object.values(bundle)) hash.update(f.fileName).update(f.type === 'asset' ? f.source : f.code);
+    for (const f of extra) hash.update(readFileSync(resolve(root, 'public', f)));
+    const sw = readFileSync(resolve(root, 'sw.js'), 'utf8');
+    this.emitFile({ type: 'asset', fileName: 'sw.js', source: sw.replace('__VERSION__', hash.digest('hex').slice(0, 12)).replace("['__FILES__']", JSON.stringify(['./', ...files.map((f) => `./${f}`)])) });
+  },
+});
+
 export default defineConfig({
   root,
+  plugins: [offline()],
   // Relative URLs, so the build also works under a sub-path (GitHub Pages).
   base: './',
   server: {

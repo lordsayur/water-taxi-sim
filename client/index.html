@@ -30,25 +30,35 @@
     />
     <meta name="twitter:image" content="https://lordsayur.github.io/water-taxi-sim/preview.jpg" />
     <meta name="theme-color" content="#0b1b2b" />
-    <link rel="stylesheet" href="./style.css?v=8" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon-192.png" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Water Taxi" />
+    <link rel="stylesheet" href="./style.css?v=11" />
   </head>
   <body>
     <canvas id="app"></canvas>
     <div id="hud">
-      <div id="hud-name"></div>
-      <div class="hud-row">
-        <span class="hud-label">Money</span><span id="hud-score">B$0.00</span>
-        <span class="hud-label">Trips</span><span id="hud-delivered">0</span>
-        <span class="hud-label">Time</span><span id="hud-time">0s</span>
-      </div>
-      <div class="hud-row gauges">
-        <span class="hud-label">Fuel</span><i role="meter" aria-label="Fuel" aria-valuemin="0" aria-valuemax="100"><b id="fuel-bar"></b></i>
-        <span class="hud-label">Hull</span><i role="meter" aria-label="Hull" aria-valuemin="0" aria-valuemax="100"><b id="hull-bar"></b></i>
+      <div class="hud-card">
+        <div id="hud-name"></div>
+        <div class="hud-row">
+          <span id="hud-score" aria-label="Money">B$0.00</span><span id="hud-owed" hidden>loan</span><span id="hud-gains" aria-hidden="true"></span>
+          <span class="chip" title="Trips">🛶 <span id="hud-delivered">0</span></span>
+          <span class="chip" title="Time">⏱ <span id="hud-time">0:00</span></span>
+        </div>
+        <div class="hud-row gauges">
+          <span aria-hidden="true">⛽</span><i role="meter" aria-label="Fuel" aria-valuemin="0" aria-valuemax="100"><b id="fuel-bar"></b></i>
+          <span aria-hidden="true">🛠️</span><i role="meter" aria-label="Hull" aria-valuemin="0" aria-valuemax="100"><b id="hull-bar"></b></i>
+        </div>
       </div>
       <div id="hud-objective">Pick up at…</div>
       <div id="hud-prompt"></div>
     </div>
     <div id="hud-speed">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" pathLength="100"/><circle id="speed-arc" cx="50" cy="50" r="43" pathLength="100"/></svg>
       <span id="hud-speed-value">0</span><span id="hud-speed-unit">km/h</span>
     </div>
     <div id="guide"><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span></div>
@@ -57,14 +67,27 @@
       <div id="picker-list"></div>
     </div>
     <canvas id="minimap" width="160" height="160" title="Tap or press M for the map"></canvas>
+    <div id="toots">
+      <button id="tune-btn" type="button" aria-label="Next tune" title="Next tune (N)" hidden>🎵</button>
+      <button id="horn-btn" type="button" aria-label="Horn" title="Horn (H)">📣</button>
+    </div>
+    <div id="turn" role="status" hidden>🔄 Turn your phone sideways for the best view</div>
     <div id="race-count" aria-live="assertive"></div>
-    <div id="loading" role="status">Loading Kampong Ayer…</div>
+    <div id="loading" role="status">
+      <h1>Water Taxi<small>Kampong Ayer</small></h1>
+      <svg class="load-boat" viewBox="0 0 200 90" aria-hidden="true"><path d="M50 26q56-16 104 0v-6q-48-17-104 0z" fill="#e2b22c"/><path d="M62 24v24M88 21v28M114 21v26M140 24v20" stroke="#e8ecee" stroke-width="2.5"/><path d="M18 46q90 16 170-18-10 40-38 46H42Q24 66 18 46z" fill="#a8602f"/><path d="M22 56q84 14 158-14-10 28-32 32H42q-14-6-20-18z" fill="#2b3a2e"/><path d="M20 53q86 14 164-16l-2 6q-78 28-160 15z" fill="#e2b22c"/></svg>
+      <div class="load-waves" aria-hidden="true"><i></i><i></i></div>
+      <div class="load-track"><b id="load-bar"></b></div>
+      <span>Rowing out to the river…</span>
+    </div>
     <div id="name-prompt" class="visible">
+      <div class="welcome">
+      <h1>Water Taxi<small>Be a penambang on the Brunei River</small></h1>
       <label for="name-input">Your name</label>
       <input id="name-input" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
       <button id="name-go" type="button">Set sail</button>
-      <div class="howto">
-        <b>Be a penambang</b> on the Brunei River.
+      <details class="howto">
+        <summary>How to play</summary>
         <ul>
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
           <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
@@ -72,11 +95,14 @@
           <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
           <li>Drive gently. A hard knock or a sharp turn can throw someone in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel, repairs, and a shop for roofs, vests and engines are on the map. A damaged boat is slow: Rescue on the phone tows it to the workshop free. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a spotlight and more. Win races and finish tours for special stickers.</li>
+          <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
           <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>
           <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute and a half.</li>
           <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>
         </ul>
+      </details>
       </div>
     </div>
     <button id="phone-btn" type="button" aria-label="Phone" title="Phone (P)">
@@ -110,10 +136,9 @@
               <button id="map-zoom" type="button" class="ghost">🔍 Zoom in</button>
               <button id="waypoint-clear" type="button" class="ghost" hidden>Clear all</button>
             </div>
-            <div class="pair three">
+            <div class="pair">
               <button type="button" class="ghost" data-go="fuel">⛽ Fuel</button>
-              <button type="button" class="ghost" data-go="workshop">🔧 Repair</button>
-              <button type="button" class="ghost" data-go="shop">🛒 Shop</button>
+              <button type="button" class="ghost" data-go="workshop">🔧 Workshop</button>
             </div>
             <div class="hint">Yellow: your passengers' stop. Green: someone is waiting. Orange dots: other taxis.</div>
           </div>
@@ -140,6 +165,7 @@
           <button id="time-real" type="button">Use the real time</button>
           <button id="time-rain" type="button" class="ghost">Rain: comes and goes</button>
         </div>
+        <div data-page="boat" id="yard" hidden></div>
         <div data-page="settings" hidden>
           <label for="settings-name">Display name</label>
           <div class="pair">
@@ -149,17 +175,20 @@
           <button id="settings-mute" type="button" class="ghost">Sound: on</button>
           <button id="settings-graphics" type="button" class="ghost">Graphics: auto</button>
           <button id="settings-maprot" type="button" class="ghost">Minimap: north up</button>
+          <button id="settings-landscape" type="button" class="ghost" hidden>Turn sideways: on</button>
+          <button id="settings-install" type="button" hidden>📲 Put the game on your home screen</button>
           <button id="settings-online" type="button" class="ghost" hidden>Multiplayer: off</button>
           <div class="pair">
             <button id="settings-reset-pos" type="button" class="ghost">Reset position</button>
             <button id="settings-reset-rot" type="button" class="ghost">Level the boat</button>
           </div>
+          <div id="settings-offline" class="hint" role="status"></div>
         </div>
         <div data-page="rescue" hidden>
           <div id="rescue-note" class="hint"></div>
           <button id="rescue-workshop" type="button">🔧 Tow to the workshop · free</button>
           <button id="rescue-fuel" type="button" class="ghost">⛽ Tow to fuel · free</button>
-          <div class="hint">The hull loses strength when you hit walls, stairs, boats or driftwood. Below 40% the engine slows down until you mend her at the boat workshop.</div>
+          <div class="hint">The hull loses strength when you hit walls, stairs, boats or driftwood. Below 40% the engine slows down until you mend her at a workshop.</div>
         </div>
         <div data-page="feedback" hidden>
           <div id="feedback-hint" class="hint">No account needed. What you send is public, so leave out names and phone numbers.</div>
@@ -170,7 +199,7 @@
         </div>
         <form data-page="report" id="report" hidden></form>
         <div data-page="help" class="howto" hidden>
-        <b>Be a penambang</b> on the Brunei River.
+        <p><b>Be a penambang</b> on the Brunei River.</p>
         <ul>
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
           <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
@@ -178,7 +207,9 @@
           <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
           <li>Drive gently. A hard knock or a sharp turn can throw someone in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel, repairs, and a shop for roofs, vests and engines are on the map. A damaged boat is slow: Rescue on the phone tows it to the workshop free. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a spotlight and more. Win races and finish tours for special stickers.</li>
+          <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
           <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>
           <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute and a half.</li>
           <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>

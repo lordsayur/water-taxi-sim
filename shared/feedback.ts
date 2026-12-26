@@ -19,7 +19,7 @@ export const FORMS: Record<FormKind, { name: string; prefix: string; labels: str
     labels: ['bug'],
     fields: [
       { id: 'title', label: 'In a few words', short: true },
-      { id: 'area', label: 'Where is the problem?', options: ['Driving or steering', 'Landing, boarding or customers', 'Races', 'Fuel, damage or the boat shop', 'Map, waypoints or phone', 'Other boats', 'Graphics or speed', 'Multiplayer', 'Something else'] },
+      { id: 'area', label: 'Where is the problem?', options: ['Driving or steering', 'Landing, boarding or customers', 'Races', 'Fuel, damage, loans or the workshop', 'Map, waypoints or phone', 'Other boats', 'Graphics or speed', 'Multiplayer', 'Something else'] },
       { id: 'effect', label: 'How bad is it?', options: ['I cannot play at all', 'I got stuck but could carry on', 'It works but looks or feels wrong'] },
       { id: 'often', label: 'How often does it happen?', options: ['Every time', 'Sometimes', 'Only once'] },
       { id: 'steps', label: 'What were you doing?' },

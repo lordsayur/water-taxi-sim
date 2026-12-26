@@ -1,15 +1,17 @@
 import type { Wall } from './boat';
 import { QUAY } from './islands';
 
-// Where a boat is looked after: floating fuel stations, and the workshop and the boat shop on
-// pontoons along the city's quay. client/harbour.ts draws them.
+// Where a boat is looked after: floating fuel stations, and the workshops, on
+// pontoons along the city's quay, where she is mended, fitted out and painted. client/river.ts draws them.
 
 export interface Service {
-  kind: 'fuel' | 'workshop' | 'shop';
+  kind: 'fuel' | 'workshop';
   name: string;
   /** Middle of the pontoon. */
   x: number;
   z: number;
+  /** The workshop with the engines on show. */
+  showroom?: boolean;
 }
 
 /** Half the pontoon, metres: across (x) and along (z). */
@@ -21,8 +23,8 @@ export const SERVICES: Service[] = [
   { kind: 'fuel', name: 'Fuel station, city', x: -205, z: -50 },
   { kind: 'fuel', name: 'Fuel station, RIPAS', x: 362, z: 70 },
   { kind: 'fuel', name: 'Fuel station, south', x: -140, z: 325 },
-  { kind: 'workshop', name: 'Boat workshop', x: QUAY.x + 5, z: 160 },
-  { kind: 'shop', name: 'Boat shop', x: QUAY.x + 5, z: -55 },
+  { kind: 'workshop', name: 'Workshop, Yayasan', x: QUAY.x + 5, z: 160 },
+  { kind: 'workshop', name: 'Workshop, Waterfront', x: QUAY.x + 5, z: -55, showroom: true },
 ];
 
 /** Where a boat lies alongside: on the pontoon's +x side. */

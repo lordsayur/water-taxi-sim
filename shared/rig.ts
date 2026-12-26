@@ -1,3 +1,4 @@
+import { PLANK, shapeHull, type HullShape } from './boat';
 import type { Customer } from './game';
 
 // What the boatman owns and what it costs to keep: the engine, roof and life vests fitted, the
@@ -27,8 +28,23 @@ export const ROOFS = {
 };
 export type RoofKey = keyof typeof ROOFS;
 
+export interface HullKind {
+  name: string;
+  about: string;
+  price: number;
+  seats: number;
+  shape: HullShape;
+}
+/** Keys are hull parts of client/boatModel.ts. */
+export const HULLS = {
+  plank: { name: 'Village perahu', about: '4 seats, 8 m', price: 0, seats: 4, shape: PLANK },
+  temuai: { name: 'Long temuai', about: '6 seats, 10 m, steady but slow to turn', price: 60000, seats: 6, shape: shapeHull(1.25, 1.08, 1250, 88) },
+  racer: { name: 'Slim racer', about: '2 seats, light and fast', price: 80000, seats: 2, shape: shapeHull(1.06, 0.92, 740, 70) },
+} satisfies Record<string, HullKind>;
+export type HullKey = keyof typeof HULLS;
+
 export const VEST_PRICE = 1000;
-export const MAX_VESTS = 4;
+export const MAX_VESTS = 6;
 /** Litres in a full tank, litres a second flat out, and sen per litre. */
 export const TANK = 40;
 const BURN = 0.085;
@@ -38,35 +54,151 @@ export const REPAIR_PRICE = 60;
 /** Sen: a ticket per passenger without a vest, and a passenger left in the river. */
 export const VEST_FINE = 1000;
 export const LOST_FINE = 3000;
-/** Litres a station lets a penniless boatman have on the tab. */
-const TAB_LITRES = 8;
+
+/** What can stand on her; keys are PROPS of client/boatModel.ts. */
+export const PROPS = {
+  spot: { name: '🔦 Spotlight', price: 4500 },
+  fairy: { name: '✨ Fairy lights', price: 3000 },
+  speaker: { name: '🔊 Speaker', price: 5000 },
+  umbrella: { name: '⛱️ Boatman\'s umbrella', price: 1500 },
+  flag: { name: '🚩 Streamer', price: 800 },
+  flowers: { name: '🌺 Bougainvillea', price: 1200 },
+  cooler: { name: '🧊 Cool box', price: 2000 },
+  lifebuoy: { name: '🛟 Lifebuoy', price: 1500 },
+};
+export type PropKey = keyof typeof PROPS;
+export const NEON_PRICE = 8000;
+
+/** The colours a boatman can choose; keys are paint of client/boatModel.ts. */
+export const PAINTS = { strake: 'Sides', band: 'Lower band', stripe: 'Pinstripe', wood: 'Trim', inside: 'Inside', seat: 'Benches', canopy: 'Roof', cowl: 'Engine' };
+export type PaintKey = keyof typeof PAINTS;
+export const NAME_LENGTH = 16;
+
+export interface StickerKind {
+  name: string;
+  /** Races won or tours finished before she may wear it; free when left out. */
+  needs?: { wins?: number; tours?: number };
+}
+/** Keys are STICKER_ART of client/boatModel.ts. */
+export const STICKERS = {
+  flames: { name: '🔥 Flames' },
+  shark: { name: '🦈 Shark' },
+  waves: { name: '🌊 Ombak' },
+  bolt: { name: '⚡ Kilat' },
+  checker: { name: '🏁 Racer' },
+  simpur: { name: '🌼 Simpur' },
+  songket: { name: '💠 Songket' },
+  stripes: { name: '🏎️ Stripes' },
+  juara: { name: '🏆 Juara', needs: { wins: 1 } },
+  naga: { name: '🐉 Naga', needs: { wins: 3 } },
+  bekantan: { name: '🐒 Bekantan', needs: { tours: 1 } },
+  buaya: { name: '🐊 Buaya', needs: { tours: 3 } },
+} satisfies Record<string, StickerKind>;
+export type StickerKey = keyof typeof STICKERS;
+/** What is still to be done for a sticker, or '' when it is hers to use. */
+export function stickerNeeds(key: StickerKey, { wins, tours }: Pick<Rig, 'wins' | 'tours'>): string {
+  const { needs }: StickerKind = STICKERS[key];
+  const [w, t] = [(needs?.wins ?? 0) - wins, (needs?.tours ?? 0) - tours];
+  return w > 0 ? `win ${w} race${w > 1 ? 's' : ''}` : t > 0 ? `finish ${t} tour${t > 1 ? 's' : ''}` : '';
+}
+
+/** How she is done up. Paint, stickers and words are free. */
+export interface Style {
+  paint: Partial<Record<PaintKey, string>>;
+  /** On the board facing the passengers, and along the sides. */
+  name: string;
+  words: string;
+  sticker: StickerKey | '';
+  ink: string;
+  /** '' is off. */
+  neon: string;
+  props: PropKey[];
+}
+
+export const newStyle = (): Style => ({ paint: {}, name: 'KE MANA BOS?', words: '', sticker: '', ink: '#f4f1e6', neon: '', props: [] });
+
+/** `rig` is what she has earned and paid for; null trusts it, for another player's boat. */
+function readStyle(raw: unknown, rig: Pick<Rig, 'owned' | 'wins' | 'tours'> | null): Style {
+  const [r, d] = [(raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>, newStyle()];
+  const hex = (v: unknown, or: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : or);
+  const text = (v: unknown, or: string) => (typeof v === 'string' ? v.replace(/\p{C}/gu, '').slice(0, NAME_LENGTH) : or);
+  const has = (k: string) => !rig || rig.owned.includes(k);
+  const sticker = typeof r.sticker === 'string' && Object.hasOwn(STICKERS, r.sticker) ? (r.sticker as StickerKey) : '';
+  const paint = (r.paint && typeof r.paint === 'object' ? r.paint : {}) as Record<string, unknown>;
+  return {
+    paint: Object.fromEntries(Object.keys(PAINTS).flatMap((k) => (hex(paint[k], '') ? [[k, paint[k]]] : []))),
+    name: text(r.name, d.name),
+    words: text(r.words, ''),
+    sticker: sticker && rig && stickerNeeds(sticker, rig) ? '' : sticker,
+    ink: hex(r.ink, d.ink),
+    neon: has('neon') ? hex(r.neon, '') : '',
+    props: (Object.keys(PROPS) as PropKey[]).filter((k) => has(k) && Array.isArray(r.props) && r.props.includes(k)),
+  };
+}
 
 export interface Rig {
+  boat: HullKey;
   engine: EngineKey;
   roof: RoofKey;
+  style: Style;
   vests: number;
-  /** Engines and roofs paid for: they can be swapped back in free. */
+  /** Boats, engines, roofs, neon and props paid for: they can be swapped back in free. */
   owned: string[];
   fuel: number;
   /** Hull, 100 sound to 0 wrecked. */
   hull: number;
+  /** Races won and tours finished, for the stickers they earn. */
+  wins: number;
+  tours: number;
 }
 
-export const newRig = (): Rig => ({ engine: 'outboard60', roof: 'none', vests: 2, owned: ['outboard60', 'none'], fuel: TANK, hull: 100 });
+export const newRig = (): Rig => ({ boat: 'plank', engine: 'outboard60', roof: 'none', style: newStyle(), vests: 2, owned: ['plank', 'outboard60', 'none'], fuel: TANK, hull: 100, wins: 0, tours: 0 });
 
 /** A rig read back from storage, with anything missing or odd replaced. */
 export function readRig(raw: unknown): Rig {
   const r = { ...newRig(), ...(raw && typeof raw === 'object' ? (raw as Partial<Rig>) : {}) };
   const num = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, v)) : max);
+  const count = (v: unknown) => (typeof v === 'number' && v > 0 && Number.isFinite(v) ? Math.floor(v) : 0);
+  const [wins, tours] = [count(r.wins), count(r.tours)];
+  const owned = [...new Set(['plank', 'outboard60', 'none', ...(Array.isArray(r.owned) ? r.owned.filter((k) => typeof k === 'string') : [])])];
   return {
+    boat: Object.hasOwn(HULLS, r.boat) && owned.includes(r.boat) ? r.boat : 'plank',
     engine: Object.hasOwn(ENGINES, r.engine) ? r.engine : 'outboard60',
     roof: Object.hasOwn(ROOFS, r.roof) ? r.roof : 'none',
     vests: Math.floor(num(r.vests, MAX_VESTS)),
-    owned: [...new Set(['outboard60', 'none', ...(Array.isArray(r.owned) ? r.owned.filter((k) => typeof k === 'string') : [])])],
+    style: readStyle(r.style, { owned, wins, tours }),
+    owned,
     fuel: num(r.fuel, TANK),
     hull: num(r.hull, 100),
+    wins,
+    tours,
   };
 }
+
+/** How a boat looks to everyone else, and what she is as far as the water cares. */
+export interface Look {
+  boat: HullKey;
+  engine: EngineKey;
+  roof: RoofKey;
+  style: Style;
+  wear: number;
+}
+export const lookOf = ({ boat, engine, roof, style, hull }: Rig): Look => ({ boat, engine, roof, style, wear: wearOf(hull) });
+/** A look sent by another player's game: only known parts, colours and short words get through.
+ * ponytail: what it cost is not checked, careers live on each device; upgrade path is accounts. */
+export function readLook(raw: unknown): Look {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const pick = <K extends string>(v: unknown, from: Record<K, unknown>, or: K): K => (typeof v === 'string' && Object.hasOwn(from, v) ? (v as K) : or);
+  return {
+    boat: pick(r.boat, HULLS, 'plank'),
+    engine: pick(r.engine, ENGINES, 'outboard60'),
+    roof: pick(r.roof, ROOFS, 'none'),
+    style: readStyle(r.style, null),
+    wear: [1, 2, 3].find((n) => n === r.wear) ?? 0,
+  };
+}
+/** How battered she looks: 0 sound, 1 scuffed, 2 scratched, 3 dented and patched. */
+export const wearOf = (hull: number): number => (hull > 85 ? 0 : hull > 65 ? 1 : hull > HOLED ? 2 : 3);
 
 /** Per cent of hull below which she takes on water and slows; river assistance tows her in free. */
 export const HOLED = 40;
@@ -90,16 +222,17 @@ export function knock(rig: Rig, impact: number): number {
 /** How many units at `price` a purse can pay for, of `want`. */
 const afford = (money: number, price: number, want: number) => Math.min(want, Math.max(0, money) / price);
 
-/** Filling up: litres and their cost. Down to the last drops, some goes on the tab. */
-export function fillUp(rig: Rig, money: number): { litres: number; cost: number } {
+/** Filling up: litres and their cost, as far as the money goes, or all of it on a loan.
+ * A debt is simply money below nothing, so the next fares pay it back. */
+export function fillUp(rig: Rig, money: number, loan = false): { litres: number; cost: number } {
   const want = TANK - rig.fuel;
-  const litres = Math.max(afford(money, FUEL_PRICE, want), Math.min(want, TAB_LITRES - rig.fuel), 0);
+  const litres = loan ? want : afford(money, FUEL_PRICE, want);
   return { litres, cost: Math.ceil(litres * FUEL_PRICE) };
 }
 
-/** Mending: per cent and cost, as far as the money goes. */
-export function mend(rig: Rig, money: number): { points: number; cost: number } {
-  const points = afford(money, REPAIR_PRICE, 100 - rig.hull);
+/** Mending: per cent and cost, as far as the money goes, or all of it on a loan. */
+export function mend(rig: Rig, money: number, loan = false): { points: number; cost: number } {
+  const points = loan ? 100 - rig.hull : afford(money, REPAIR_PRICE, 100 - rig.hull);
   return { points, cost: Math.ceil(points * REPAIR_PRICE) };
 }
 

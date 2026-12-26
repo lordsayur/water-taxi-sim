@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boatSpec, collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBody } from '../shared/boat';
+import { BOAT, PLANK, collideBoat, collidePillars, collideWalls, conj, createBoat, horizontalSpeed, rotate, stepBody, type Body } from '../shared/boat';
 import { createWake, flatWater, waterAt } from '../shared/waves';
 
 test('a boat driving straight at a pillar is stopped and pushed clear', () => {
@@ -100,9 +100,9 @@ test('distant boats do not touch', () => {
 });
 
 test('a broadside collision flips a boat above the speed threshold', () => {
-  // A drives +x into B's side at the boat's top speed. The real contact impulse
-  // acts at the waterline, below the centroid, so it rolls B hard; buoyancy
-  // rights a gentle roll but cannot recover one past ~90 degrees, so B turtles.
+  // A drives +x into B's side at the boat's top speed, touching for as long as they overlap,
+  // as in the game. The blow lands at the rub rail, over the drag of the water, so B heels away
+  // from it while A's stem climbs aboard; past ~90 degrees buoyancy cannot right her.
   const wake = createWake();
   const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 1);
   const a = createBoat([-4, 0, 0], Math.PI / 2);
@@ -112,8 +112,9 @@ test('a broadside collision flips a boat above the speed threshold', () => {
   let minUp = 1;
   const dt = 1 / 120;
   for (let i = 0; i < 120 * 6; i++) {
-    stepBody(boatSpec(), a, dt, i * dt, water);
-    stepBody(boatSpec(), b, dt, i * dt, water);
+    collideBoat(a, b);
+    stepBody(PLANK.spec, a, dt, i * dt, water);
+    stepBody(PLANK.spec, b, dt, i * dt, water);
     minUp = Math.min(minUp, rotate(b.q, [0, 1, 0])[1]);
   }
   assert.ok(minUp < 0, `the struck hull rolled past 90 degrees (min up=${minUp.toFixed(2)})`);
@@ -127,8 +128,8 @@ test('a slow broadside bump only heels, never flips', () => {
   let minUp = 1;
   const dt = 1 / 120;
   for (let i = 0; i < 120 * 6; i++) {
-    stepBody(boatSpec(), a, dt, i * dt, flatWater);
-    stepBody(boatSpec(), b, dt, i * dt, flatWater);
+    stepBody(PLANK.spec, a, dt, i * dt, flatWater);
+    stepBody(PLANK.spec, b, dt, i * dt, flatWater);
     minUp = Math.min(minUp, rotate(a.q, [0, 1, 0])[1], rotate(b.q, [0, 1, 0])[1]);
   }
   assert.ok(minUp > 0.5, `both stayed upright through the bump (min up=${minUp.toFixed(2)})`);
@@ -144,8 +145,8 @@ test('a head-on collision does not roll either boat', () => {
   let minUp = 1;
   const dt = 1 / 120;
   for (let i = 0; i < 120 * 4; i++) {
-    stepBody(boatSpec(), a, dt, i * dt, flatWater);
-    stepBody(boatSpec(), b, dt, i * dt, flatWater);
+    stepBody(PLANK.spec, a, dt, i * dt, flatWater);
+    stepBody(PLANK.spec, b, dt, i * dt, flatWater);
     minUp = Math.min(minUp, rotate(a.q, [0, 1, 0])[1], rotate(b.q, [0, 1, 0])[1]);
   }
   assert.ok(minUp > 0.7, `no hull rolled over in a head-on hit (min up=${minUp.toFixed(2)})`);
@@ -162,4 +163,45 @@ test('a hull collision conserves linear momentum', () => {
   assert.equal(collideBoat(a, b), true);
   const after = [a.vel[0] + b.vel[0], a.vel[1] + b.vel[1], a.vel[2] + b.vel[2]];
   for (let i = 0; i < 3; i++) assert.ok(Math.abs(after[i] - before[i]) < 1e-9, `momentum axis ${i} conserved`);
+});
+
+test('the hull outline is convex, as the overlap test needs', () => {
+  PLANK.outline.forEach((p, i) => {
+    const [q, r] = [PLANK.outline[(i + 1) % PLANK.outline.length], PLANK.outline[(i + 2) % PLANK.outline.length]];
+    assert.ok((q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]) > 0, `corner ${i + 1}`);
+  });
+});
+
+test('hulls touch where they are drawn: a fine bow passes where a full beam would not', () => {
+  // Side by side, 1.2 m apart: bow beside bow is clear, midships beside midships is not.
+  assert.equal(collideBoat(createBoat([0, 0, 0]), createBoat([1.2, 0, 7], Math.PI)), false);
+  assert.equal(collideBoat(createBoat([0, 0, 0]), createBoat([1.2, 0, 0])), true);
+});
+
+test('a glancing hit scrapes: she loses way, and both boats swing', () => {
+  const a = createBoat([0, 0, 0]);
+  a.vel = [1.5, 0, 6];
+  const b = createBoat([1.4, 0, 4]);
+  const hit = { x: 0, z: 0, impact: 0 };
+  assert.equal(collideBoat(a, b, hit), true);
+  assert.ok(a.vel[2] < 6 && a.vel[2] > 4, `slowed, not stopped (${a.vel[2].toFixed(2)})`);
+  assert.ok(b.vel[2] > 0, 'the other is dragged along');
+  assert.ok(a.omega[1] !== 0 && b.omega[1] !== 0, 'both swing');
+  assert.ok(hit.impact > 0.5 && hit.x > 0 && hit.x < 1.4 && hit.z > 0, `touching between them (${JSON.stringify(hit)})`);
+});
+
+test('a collision never adds energy', () => {
+  const energy = (o: Body) => {
+    const w = rotate(conj(o.q), o.omega);
+    return (BOAT.mass * (o.vel[0] ** 2 + o.vel[1] ** 2 + o.vel[2] ** 2) + BOAT.inertia[0] * w[0] ** 2 + BOAT.inertia[1] * w[1] ** 2 + BOAT.inertia[2] * w[2] ** 2) / 2;
+  };
+  for (let k = 0; k < 200; k++) {
+    const r = (n: number, m: number) => (((Math.sin(k * 12.9898 + n * 78.233) * 43758.5453) % 1) + 1) % 1 * 2 * m - m;
+    const [a, b] = [createBoat([0, 0, 0], r(1, 3)), createBoat([r(2, 4), 0, r(3, 4)], r(4, 3))];
+    a.vel = [r(5, 10), 0, r(6, 10)];
+    b.vel = [r(7, 10), 0, r(8, 10)];
+    const before = energy(a) + energy(b);
+    collideBoat(a, b);
+    assert.ok(energy(a) + energy(b) <= before * (1 + 1e-9), `case ${k}`);
+  }
 });

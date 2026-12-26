@@ -9,6 +9,7 @@ import { farIndex } from '../client/solid';
 import { collidePillars, createBoat, stepBoat } from '../shared/boat';
 import { NEAR, packBoat, snapshotFor, unpackBoat, type WireSnapshot } from '../shared/net';
 import { Predictor, sample, type Pose } from '../shared/predict';
+import type { Look } from '../shared/rig';
 import { WAKE, createWake, emitWake, packWakes, waterAt } from '../shared/waves';
 import { World } from '../shared/world';
 
@@ -24,20 +25,21 @@ test('pillars at any distance or heading still stop the hull', () => {
 });
 
 test('wakes: everything fits when it can, a crowd keeps the fresh and near, and the box holds them', () => {
-  const [mine, theirs] = [createWake(), createWake()];
-  for (let i = 0; i < 100; i++) {
+  const [mine, theirs, others] = [createWake(), createWake(), createWake()];
+  for (let i = 0; i < 60; i++) {
     emitWake(mine, i, 0, 5, i / 10);
     emitWake(theirs, 400 + i, 0, 5, i / 10);
+    emitWake(others, 800 + i, 0, 5, i / 10);
   }
   const out = { sources: new Float32Array(WAKE.count * 4), count: 0, box: [0, 0, 0, 0] as [number, number, number, number] };
-  packWakes(out, [mine], 10, 100, 0);
-  assert.equal(out.count, 100);
-  packWakes(out, [mine, theirs], 10, 100, 0);
+  packWakes(out, [mine], 6, 100, 0);
+  assert.equal(out.count, 60);
+  packWakes(out, [mine, theirs, others], 6, 100, 0);
   assert.equal(out.count, WAKE.count);
   const xs = Array.from({ length: out.count }, (_, i) => out.sources[i * 4]);
-  assert.equal(xs.filter((x) => x < 200).length, 100, 'the near trail is whole');
+  assert.equal(xs.filter((x) => x < 200).length, 60, 'the near trail is whole');
   assert.ok(Math.min(...xs) > out.box[0] && Math.max(...xs) < out.box[2]);
-  packWakes(out, [mine], 1000, 0, 0);
+  packWakes(out, [mine], 16, 0, 0);
   assert.equal(out.count, 0, 'old trails are gone');
 });
 
@@ -126,6 +128,11 @@ test('a real server: join, drive, be seen, be allowed in from the game site, lea
   const named = new Promise<void>((r) => b.on('names', (l: [number, string][]) => l.some(([i, n]) => i === id && n === 'Zaid') && r()));
   a.emit('name', 'Zaid');
   await named;
+  const dressed = new Promise<Look>((r) => b.on('looks', (l: [number, Look][]) => l.forEach(([i, look]) => i === id && r(look))));
+  a.emit('look', { boat: 'racer', engine: 'outboard90', roof: 'moon', wear: 2, style: { words: 'LAJU', sticker: 'naga', props: ['flag', 'cannon'] }, extra: 'x'.repeat(500) });
+  const look = await dressed;
+  assert.deepEqual([look.boat, look.engine, look.roof, look.wear, look.style.words, look.style.sticker, look.style.props], ['racer', 'outboard90', 'none', 2, 'LAJU', 'naga', ['flag']]);
+  assert.ok(!('extra' in look));
   const t = await new Promise<number>((r) => a.emit('spawn', { x: 0, z: 0, yaw: 0 }, r));
   assert.ok(Number.isFinite(t));
   a.emit('input', { throttle: 1, steer: 0 });

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { WAVES, WAKE, createWake, packWakes, type PackedWakes, type Wake } from '../shared/waves';
 import { HAZE, HAZE_DENSITY, setNight } from './weather';
 import { skyAt } from './daylight';
+import { FOAM_SPAN, makeFoam } from './foam';
 import sceneJson from './scene.manifest.json';
 
 // The static environment (sun, hemisphere light, camera lens, water size) is
@@ -47,6 +48,9 @@ export interface SceneBuild {
   setHour: (hour: number) => void;
   /** How hard it is raining, 0 to 1: clouds over, dims and thickens the air. */
   setRain: (k: number) => void;
+  /** Where the player's hull is this frame: the water keeps out of it, and takes the colour of
+   * her neon (black for none) and her spotlight (0 or 1) after dark. */
+  setHull: (world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number) => void;
 }
 
 /** Objects on this layer are left out of the water's mirror image (the water itself,
@@ -129,8 +133,7 @@ Gerstner gerstner(vec2 p, float t) {
 `;
 
 const wakeGLSL = /* glsl */ `
-vec3 wakeAt(vec2 p, float t, out float foam) {
-  foam = 0.0;
+vec3 wakeAt(vec2 p, float t) {
   // Most of the water is nowhere near a trail.
   if (any(lessThan(p, uWakeBox.xy)) || any(greaterThan(p, uWakeBox.zw))) return vec3(0.0);
   float K = 6.28318530718 / ${WAKE.wavelength.toFixed(4)};
@@ -144,16 +147,6 @@ vec3 wakeAt(vec2 p, float t, out float foam) {
     vec2 d = p - src.xy;
     float r = length(d);
     if (r < 1e-5) continue;
-    float power = min(speed / ${WAKE.fullSpeed.toFixed(4)}, 1.0);
-    // Foam is the prop wash: a narrow disc at each source position, summed along
-    // the boat's path so a straight run leaves a straight, constant-width strip
-    // that lasts as long as the wake. It is computed BEFORE the wake-ring guard
-    // below: that guard skips a source once the ring has swept past the point,
-    // and applying it here would cut the foam trail off a couple of seconds
-    // behind the boat.
-    float prop = exp(-(r * r) / ${WAKE.foamWidth.toFixed(4)});
-    foam += ${WAKE.foamStrength.toFixed(4)} * power * exp(-tau / ${WAKE.foamDecay.toFixed(4)}) * prop * step(0.25, tau);
-
     float R = 0.7 + (speed / 3.0) * tau;
     float u = (r - R) / ${WAKE.width.toFixed(4)};
     if (abs(u) > 3.0) continue;
@@ -182,20 +175,17 @@ varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vWakeSlope;
 varying float vHeight;
-varying float vFoam;
 ${gerstnerGLSL}
 ${wakeGLSL}
 void main() {
   vec3 world = (modelMatrix * vec4(position, 1.0)).xyz;
   vGrid = world.xz;
   Gerstner g = gerstner(vGrid, uTime);
-  float foam;
-  vec3 wk = wakeAt(vGrid, uTime, foam);
+  vec3 wk = wakeAt(vGrid, uTime);
   // The outer grid is far too coarse for the swell; calm it before it can alias.
   float near = 1.0 - smoothstep(95.0, 190.0, distance(vGrid, uCamera.xz));
   vec3 p = world + vec3(g.dx, g.dy + wk.x, g.dz) * near;
   vHeight = g.dy + wk.x;
-  vFoam = foam;
   vWakeSlope = wk.yz;
   vNormal = g.normal;
   vWorld = p;
@@ -212,13 +202,18 @@ uniform vec3 uCamera;
 uniform sampler2D uReflection;
 uniform float uReflect;
 uniform vec3 uBoat;
+uniform sampler2D uFoam;
+uniform vec2 uFoamAt;
+uniform mat4 uHull;
+uniform float uHullOn;
+uniform vec3 uGlow;
+uniform float uSpot;
 varying vec4 vMirror;
 varying vec2 vGrid;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vWakeSlope;
 varying float vHeight;
-varying float vFoam;
 ${gerstnerGLSL}
 ${skyGLSL}
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -229,7 +224,27 @@ float noise(vec2 p) {
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
+// The player's hull, as lines() in client/boatModel.ts has it: x is how far p (boat frame) is
+// outside her skin across the beam, y how far beyond bow or stern; both negative inside.
+vec2 offHull(vec3 p) {
+  float t = clamp((p.z + 4.0) / 8.0, 0.0, 1.0);
+  float b = t < 0.5 ? 0.6 + 0.15 * sin(t * 3.14159) : 0.75 * (1.0 - pow((t - 0.5) * 2.0, 2.3)) + 0.025;
+  float top = 0.41 - 0.05 * t + 0.56 * pow(max(0.0, (t - 0.4) / 0.6), 2.1);
+  float rise = max(0.0, (t - 0.66) / 0.34);
+  float keel = -0.5 - 0.05 * t + (top + 0.43) * pow(rise, 2.4);
+  float chine = min(keel + 0.2 + 0.1 * rise, top - 0.05);
+  float w = p.y > chine ? mix(0.74, 1.0, min(1.0, (p.y - chine) / (top - chine))) : 0.74 * max(0.0, (p.y - keel) / (chine - keel));
+  return vec2(abs(p.x) - b * w, abs(p.z) - 4.0);
+}
 void main() {
+  vec3 hp = (uHull * vec4(vWorld, 1.0)).xyz;
+  vec2 off = vec2(99.0);
+  if (uHullOn > 0.5 && dot(hp.xz, hp.xz) < 400.0) {
+    off = offHull(hp);
+    // No river inside the boat, however high it stands against her side.
+    if (max(off.x, off.y) < -0.03 && hp.y < 1.3) discard;
+  }
+  float hull = length(max(off, 0.0));
   Gerstner g = gerstner(vGrid, uTime);
   float dist = length(vWorld.xz - uCamera.xz);
   // Small wind ripples the mesh is too coarse for, fading out before they can shimmer.
@@ -256,20 +271,32 @@ void main() {
   // The boat's own lamp on the water around her.
   vec2 lamp = vWorld.xz - uBoat.xy;
   body += vec3(0.34, 0.24, 0.11) * uBoat.z * exp(-dot(lamp, lamp) / 70.0) * (0.6 + 0.8 * n.x + 0.4 * n.z);
+  body *= 1.0 - 0.4 * exp(-hull * 2.5); // the shade under her side
+  // Her neon, down in the water round her, and the spotlight's pool ahead of the bow.
+  body += uGlow * exp(-hull * 1.25) * (0.55 + 0.9 * abs(n.x) + 0.5 * n.z) * mix(1.0, 0.12, uDay);
+  if (uSpot > 0.0) {
+    vec2 b = vec2(hp.x, hp.z - 3.4);
+    float d = length(b) + 0.01;
+    body += vec3(0.62, 0.56, 0.42) * uSpot * smoothstep(0.93, 0.99, b.y / d) * smoothstep(1.5, 7.0, d) * exp(-d / 26.0) * (0.7 + n.x + n.z);
+  }
   vec3 mirror = sky(r);
   if (uReflect > 0.0) {
-    vec2 uv = vMirror.xy / vMirror.w + n.xz * vec2(0.05, 0.11);
+    // Close to, chop breaks the image up: a crisp one reads as a hull seen through the water.
+    float far = smoothstep(14.0, 50.0, dist);
+    vec2 uv = vMirror.xy / vMirror.w + n.xz * mix(vec2(0.10, 0.22), vec2(0.05, 0.11), far);
     vec4 m = texture2D(uReflection, clamp(uv, 0.002, 0.998));
-    mirror = mix(mirror, m.rgb, m.a * uReflect);
-    fres = max(fres, 0.22 * m.a * uReflect); // houses darken the water under them even from above
+    mirror = mix(mirror, m.rgb, m.a * uReflect * mix(0.3, 1.0, far));
+    fres = max(fres, 0.22 * m.a * uReflect * far); // houses darken the water under them even from above
   }
   vec3 col = mix(body, mirror, fres);
   col += vec3(0.24, 0.22, 0.17) * level * smoothstep(0.74, 0.62, g.jacobian);
   float grain = noise(vGrid * 2.3 + uTime * 0.5) * 0.5 + noise(vGrid * 7.1 - uTime * 0.8) * 0.5;
-  // Foam coverage tracks the foam amount directly, so a fading tail is a thinner
-  // but still continuous strip rather than breaking up into specks.
-  float foamCover = clamp(vFoam, 0.0, 1.0);
-  col = mix(col, vec3(0.80, 0.77, 0.68) * mix(0.22, 1.0, uDay), 0.9 * foamCover * smoothstep(0.28, 0.88, grain));
+  // White water: thin foam tears into lace, thick foam covers.
+  vec2 fuv = (vGrid - uFoamAt) / ${FOAM_SPAN.toFixed(1)} + 0.5;
+  vec2 rim = abs(fuv - 0.5);
+  float foam = texture2D(uFoam, fuv).r * (1.0 - smoothstep(0.42, 0.5, max(rim.x, rim.y)));
+  float lace = smoothstep(0.02, 0.68, foam * 1.1 - 0.72 * grain);
+  col = mix(col, vec3(0.86, 0.84, 0.76) * mix(0.2, 1.0, uDay) * (0.72 + 0.35 * max(dot(n, uSun), 0.0) + 0.2 * grain) + uGlow * 0.25 * exp(-hull), 0.9 * lace);
   // Rain: drops landing, a moment each.
   vec2 spot = vGrid * 4.0;
   float ring = length(fract(spot) - 0.5);
@@ -370,9 +397,16 @@ export function buildOceanScene(
     uDay: { value: 1 },
     uRain: { value: 0 },
   };
+  const foam = makeFoam(renderer, phone ? 512 : 1024);
   const waterUniforms: Record<string, THREE.IUniform> = {
     ...daylight,
     uBoat: { value: new THREE.Vector3() },
+    uFoam: { value: foam.texture },
+    uFoamAt: { value: foam.centre },
+    uHull: { value: new THREE.Matrix4() },
+    uHullOn: { value: 0 },
+    uGlow: { value: new THREE.Color(0, 0, 0) },
+    uSpot: { value: 0 },
     uTime: { value: 0 },
     uCamera: { value: new THREE.Vector3() },
     uWave: { value: waveUniforms },
@@ -536,6 +570,7 @@ export function buildOceanScene(
 
   const packed: PackedWakes = { sources: new Float32Array(WAKE.count * 4), count: 0, box: [0, 0, 0, 0] };
   function update(t: number, focusX: number, focusZ: number, wakes: Wake[] = [wake]) {
+    foam.update(wakes, t, focusX, focusZ);
     packWakes(packed, wakes, t, focusX, focusZ);
     for (let i = 0; i < packed.count; i++) wakeUniform[i].fromArray(packed.sources, i * 4);
     waterUniforms.uWakeCount.value = packed.count;
@@ -593,6 +628,13 @@ export function buildOceanScene(
   }
   setHour(10);
 
+  function setHull(world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number) {
+    (waterUniforms.uHull.value as THREE.Matrix4).copy(world).invert().premultiply(new THREE.Matrix4().makeScale(1 / size.beam, 1, 1 / size.length)); // to the standard hull
+    waterUniforms.uHullOn.value = 1;
+    waterUniforms.uGlow.value.copy(glow);
+    waterUniforms.uSpot.value = spot * (1 - daylight.uDay.value);
+  }
+
   function resize(width: number, height: number) {
     renderer.setSize(width, height, false);
     const k = 0.5 * Math.min(devicePixelRatio, 1.5);
@@ -601,7 +643,7 @@ export function buildOceanScene(
     camera.updateProjectionMatrix();
   }
 
-  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setHour, setRain };
+  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setHour, setRain, setHull };
 }
 
 /**

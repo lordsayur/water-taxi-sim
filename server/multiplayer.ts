@@ -3,6 +3,7 @@ import type { Server as HttpServer } from 'node:http';
 import { World } from '../shared/world';
 import { FULL_EVERY, SNAPSHOT_HZ, packBoat, snapshotFor } from '../shared/net';
 import type { BoatInput } from '../shared/boat';
+import { readLook } from '../shared/rig';
 import type { SpawnPose } from '../shared/world';
 
 // The authoritative multiplayer world. One process-wide World runs on a fixed
@@ -25,6 +26,8 @@ export function attachMultiplayer(http: HttpServer): Server {
   const world = new World({ passengers: false });
   const inputs = new Map<number, BoatInput>();
   const sockets = new Map<number, Socket>();
+  /** Players whose boat has changed since everyone was last told. */
+  const changed = new Set<number>();
   const io = new Server(http, { serveClient: false, cors: { origin: ORIGINS }, maxHttpBufferSize: 10_000 });
 
   io.on('connection', (socket: Socket) => {
@@ -48,6 +51,7 @@ export function attachMultiplayer(http: HttpServer): Server {
 
     socket.emit('welcome', { id: player.id });
     socket.emit('names', [...world.players.values()].map((p) => [p.id, p.name]));
+    socket.emit('looks', [...world.players.values()].flatMap((p) => (p.look ? [[p.id, p.look]] : [])));
     socket.broadcast.emit('names', [[player.id, player.name]]);
     console.log(`player ${player.id} joined (${world.players.size} online)`);
 
@@ -65,6 +69,11 @@ export function attachMultiplayer(http: HttpServer): Server {
       if (player.name !== before) io.emit('names', [[player.id, player.name]]);
     });
 
+    socket.on('look', (raw: unknown) => {
+      world.setLook(player.id, readLook(raw));
+      changed.add(player.id);
+    });
+
     // A client may place its own boat (restore a saved position on join, or
     // reset after a flip). Validate before trusting it.
     socket.on('spawn', (pose: SpawnPose, ack?: unknown) => {
@@ -80,6 +89,7 @@ export function attachMultiplayer(http: HttpServer): Server {
       world.removePlayer(player.id);
       inputs.delete(player.id);
       sockets.delete(player.id);
+      changed.delete(player.id);
       io.emit('left', { id: player.id });
       console.log(`player ${player.id} left (${world.players.size} online)`);
     });
@@ -99,6 +109,10 @@ export function attachMultiplayer(http: HttpServer): Server {
     }
     if (++tick % TICKS_PER_SNAPSHOT || !sockets.size) return;
     const full = (tick / TICKS_PER_SNAPSHOT) % FULL_EVERY === 0;
+    if (full && changed.size) {
+      io.emit('looks', [...changed].map((id) => [id, world.players.get(id)!.look]));
+      changed.clear();
+    }
     const snap = world.snapshot();
     const wire = snap.players.map(packBoat);
     // Volatile: a client that cannot keep up skips snapshots instead of queueing stale ones.

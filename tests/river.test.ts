@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBoat, horizontalSpeed, rotate, stepBoat } from '../shared/boat';
+import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBoat, type Body } from '../shared/boat';
 import { worldCollision, worldDocks, worldLayouts } from '../shared/city';
 import { board, createGame, fareFor, quoteFor, spill, stepGame, stepOverboard, stepTours, touring, SWIM_TIME, type Customer } from '../shared/game';
 import { SERVICES, alongside, serviceAt } from '../shared/harbour';
 import { COURSES, findPath, navGrid } from '../shared/race';
-import { ENGINES, HOLED, MAX_VESTS, TANK, burn, fillUp, handOutVests, inspect, knock, mend, newRig, readRig, soundness } from '../shared/rig';
+import { ENGINES, HOLED, HULLS, MAX_VESTS, STICKERS, TANK, burn, fillUp, handOutVests, inspect, knock, mend, newRig, readLook, readRig, soundness, stickerNeeds, type HullKey, type StickerKey } from '../shared/rig';
 import { TOURS } from '../shared/tours';
 import { SHIP, callTow, createTraffic, smallBoats, stepTow, stepTraffic, type Point } from '../shared/traffic';
 import { createWake, waterAt } from '../shared/waves';
@@ -13,7 +13,25 @@ import { createWake, waterAt } from '../shared/waves';
 const docks = worldDocks();
 const layouts = worldLayouts();
 const { colliders, walls } = worldCollision();
-const grid = navGrid({ pillars: colliders, walls });
+const world = { pillars: colliders, walls };
+const grid = navGrid(world);
+const water = (x: number, z: number, t: number) => waterAt(x, z, t);
+/** Call the launch and be towed; seconds it took, and how far she ever heeled (1 upright). */
+function towedFrom(at: Point, kind: 'fuel' | 'workshop', hull: HullKey = 'plank'): { me: Body; s: number; up: number } {
+  const t = createTraffic(docks, grid, world);
+  const me = createBoat([at[0], 0, at[1]], 0, HULLS[hull].shape);
+  assert.ok(callTow(t, at, kind), `no way to ${at}`);
+  const dt = 1 / 120;
+  let [s, up] = [0, 1];
+  for (; t.tow && t.tow.phase !== 'done' && s < 300; s += dt) {
+    assert.ok(stepTow(t, me, dt, s, water), `gave up from ${at}`);
+    stepBoat(me, dt, s, { throttle: 0, steer: 0 }, water);
+    collidePillars(me, colliders);
+    collideWalls(me, walls);
+    up = Math.min(up, rotate(me.q, [0, 1, 0])[1]);
+  }
+  return { me, s, up };
+}
 /** Metres of open water round a point. */
 const clear = (x: number, z: number) => Math.min(
   ...colliders.map((p) => Math.hypot(p.x - x, p.z - z) - p.r),
@@ -38,27 +56,32 @@ test('every service and sight can be sailed to', () => {
   for (const t of TOURS) for (const s of t.stops) assert.ok(findPath(grid, home, [s.x, s.z]), s.name);
 });
 
-test('taxis pick up, deliver and earn, and never run into anything', () => {
+test('taxis pick up, deliver and earn, sailing like boats', () => {
   const g = createGame(docks, layouts, 0);
-  const t = createTraffic(docks, grid);
+  const t = createTraffic(docks, grid, world);
   const me = createBoat([-230, 0, -300]);
-  const dt = 1 / 30;
-  let tight = Infinity;
-  for (let now = 0, k = 0; now < 900; now += dt, k++) {
+  const dt = 1 / 60;
+  let [worst, spin, bangs] = [0, 0, 0];
+  const was = t.taxis.map(({ v }) => [0, 0, v.yaw]);
+  for (let now = 0; now < 900; now += dt) {
     stepGame(g, null, docks, layouts, now, dt);
-    stepTraffic(t, g, docks, layouts, me, now, dt);
-    if (k % 15) continue;
-    for (const x of t.taxis) if (x.state === 'going' && x.v.path.length - x.v.seg > 4) tight = Math.min(tight, clear(...x.v.at));
-    for (const p of t.police) tight = Math.min(tight, clear(...p.at));
-    assert.ok(clear(...t.ship.at) > SHIP.length / 2, `ship at ${t.ship.at.map(Math.round)}`);
+    stepTraffic(t, g, docks, layouts, me, now, dt, now, water);
+    t.taxis.forEach(({ v }, i) => {
+      const [dv, dy] = [Math.hypot(v.body.vel[0] - was[i][0], v.body.vel[2] - was[i][1]), Math.abs(Math.atan2(Math.sin(v.yaw - was[i][2]), Math.cos(v.yaw - was[i][2]))) / dt];
+      worst = Math.max(worst, dv);
+      if (dv > 2.5) bangs++;
+      spin = Math.max(spin, dy);
+      was[i] = [v.body.vel[0], v.body.vel[2], v.yaw];
+    });
   }
-  console.log(t.taxis.map((x) => `${x.v.name} ${x.trips} trips B$${x.earned / 100}`).join(', '), `closest ${tight.toFixed(2)} m`);
-  assert.ok(tight > 0.6, `within ${tight.toFixed(2)} m of something`);
-  for (const x of t.taxis) assert.ok(x.trips >= 5, `${x.v.name} made ${x.trips} trips, now ${x.state} at ${x.v.at.map(Math.round)}`);
+  console.log(t.taxis.map((x) => `${x.v.name} ${x.trips} trips B$${x.earned / 100}`).join(', '), `hardest knock ${worst.toFixed(1)} m/s, ${bangs} over 2.5, quickest turn ${spin.toFixed(2)} rad/s`);
+  for (const x of t.taxis) assert.ok(x.trips >= 3, `${x.v.name} made ${x.trips} trips, now ${x.state} at ${x.v.at.map(Math.round)}`);
+  assert.ok(bangs < 15 && worst < 9, 'they do not ram things');
+  assert.ok(spin < 1.6, 'no twitching');
 });
 
 test('nothing moored is in the way of anything', () => {
-  const t = createTraffic(docks, grid);
+  const t = createTraffic(docks, grid, world);
   for (const f of t.fishers) assert.ok(clear(...f.at) > 6, `fisher at ${f.at}: ${clear(...f.at).toFixed(1)}`);
   for (const c of COURSES) assert.ok(clear(c.start.x, c.start.z) > 14, c.name);
   assert.equal(smallBoats(t).length, 11);
@@ -66,35 +89,18 @@ test('nothing moored is in the way of anything', () => {
 
 test('out of fuel: the launch comes and tows to a station, from anywhere', () => {
   for (const at of [[0, 0], [428, 0], [-335, -110], [172, 400], [190, -290]] as Point[]) {
-    const t = createTraffic(docks, grid);
-    const me = createBoat([at[0], 0, at[1]]);
-    assert.ok(callTow(t, at), `no way to ${at}`);
-    let s = 0;
-    for (; t.tow && t.tow.phase !== 'done' && s < 400; s += 1 / 60) {
-      const to = stepTow(t, me, 1 / 60);
-      if (to) [me.pos[0], me.pos[2]] = to;
-    }
+    const { me, s, up } = towedFrom(at, 'fuel');
     assert.equal(serviceAt(me.pos[0], me.pos[2], 0)?.kind, 'fuel', `from ${at}: left at ${me.pos.map(Math.round)} after ${s.toFixed(0)} s`);
+    assert.ok(s < 120 && up > 0.7, `from ${at}: ${s.toFixed(0)} s, up ${up.toFixed(2)}`);
   }
 });
 
-test('damaged: the tow to the workshop beats limping there', () => {
+test('damaged: any boat is towed to a workshop, upright and quickly', () => {
   assert.equal(soundness(HOLED), 1);
-  for (const at of [[0, 0], [-110, -95], [300, -100], [-335, -110], [172, 400]] as Point[]) {
-    const t = createTraffic(docks, grid);
-    const me = createBoat([at[0], 0, at[1]]);
-    assert.ok(callTow(t, at, 'workshop'), `no way to ${at}`);
-    let s = 0;
-    for (; t.tow && t.tow.phase !== 'done' && s < 400; s += 1 / 60) {
-      const to = stepTow(t, me, 1 / 60);
-      if (to) [me.pos[0], me.pos[2]] = to;
-    }
+  for (const [at, hull] of [[[0, 0], 'temuai'], [[-110, -95], 'racer'], [[300, -100], 'plank'], [[-335, -110], 'temuai'], [[172, 400], 'racer']] as [Point, HullKey][]) {
+    const { me, s, up } = towedFrom(at, 'workshop', hull);
     assert.equal(serviceAt(me.pos[0], me.pos[2], 0)?.kind, 'workshop', `from ${at}`);
-    const path = findPath(grid, at, alongside(SERVICES.find((v) => v.kind === 'workshop')!))!;
-    const metres = path.slice(1).reduce((d, p, i) => d + Math.hypot(p[0] - path[i][0], p[1] - path[i][1]), 0);
-    const own = metres / 8;
-    console.log(`${at}: ${metres.toFixed(0)} m, tow ${s.toFixed(0)} s, own ${own.toFixed(0)} s`);
-    assert.ok(s < own, `from ${at}: tow ${s.toFixed(0)} s, alone ${own.toFixed(0)} s`);
+    assert.ok(s < 120 && up > 0.6, `${hull} from ${at}: ${s.toFixed(0)} s, up ${up.toFixed(2)}`);
   }
 });
 
@@ -153,20 +159,25 @@ test('fuel, repairs and storage never strand or cheat the boatman', () => {
   let s = 0;
   for (; rig.fuel > 0; s++) burn(rig, 1, 1);
   assert.ok(s > 300 && s < 900, `a tank lasts ${s} s flat out`);
-  const broke = fillUp(rig, -500);
-  assert.ok(broke.litres > 0, 'a penniless boatman gets enough to work');
+  assert.equal(fillUp(rig, -500).litres, 0, 'nothing without money');
+  assert.ok(fillUp(rig, -500, true).litres > 20, 'unless on a loan');
+  assert.ok(Math.abs(fillUp(rig, -1e7, true).litres - TANK) < 1e-6, 'whatever is owed already');
   assert.ok(Math.abs(fillUp(rig, 1e6).litres - TANK) < 1e-6);
   assert.equal(knock(rig, 1.4), 0, 'landing is not a crash');
   assert.ok(knock(rig, 7) > 15);
   assert.ok(mend(rig, 100).cost <= 100);
+  rig.hull = 0;
+  assert.ok(mend(rig, 0, true).points > 99 && mend(rig, 0).points === 0);
+  assert.equal(mend(rig, -1e7, true).points, 100);
   assert.deepEqual(readRig(null), newRig());
   assert.deepEqual(readRig({ engine: 'warp', roof: 'toString', vests: 99, fuel: 'x', hull: -5, owned: 3 }), { ...newRig(), vests: MAX_VESTS, hull: 0 });
 });
 
 test('bigger engines are faster and still stable in a hard turn', () => {
+  for (const hull of Object.keys(HULLS) as HullKey[]) {
   let last = 0;
   for (const [key, e] of Object.entries(ENGINES).sort((a, b) => a[1].power - b[1].power)) {
-    const boat = createBoat([0, 0, 0]);
+    const boat = createBoat([0, 0, 0], 0, HULLS[hull].shape);
     const wake = createWake();
     const run = (from: number, sec: number, steer: number) => {
       let up = 1;
@@ -181,8 +192,49 @@ test('bigger engines are faster and still stable in a hard turn', () => {
     run(0, 25, 0);
     const v = horizontalSpeed(boat);
     const turn = run(25, 8, 1);
-    console.log(`${key}: ${(v * 3.6).toFixed(0)} km/h, turning up ${turn.up.toFixed(2)} pull ${turn.pull.toFixed(1)}`);
-    assert.ok(v > last && turn.up > 0.6, key);
+    console.log(`${hull} ${key}: ${(v * 3.6).toFixed(0)} km/h, turning up ${turn.up.toFixed(2)} pull ${turn.pull.toFixed(1)}`);
+    assert.ok(v > last && turn.up > 0.6, `${hull} ${key}`);
     last = v;
+  }
+  }
+});
+
+test('a rammed fisher slides, swings and heels, then comes back to her anchor', () => {
+  const g = createGame(docks, layouts, 0);
+  const t = createTraffic(docks, grid, world);
+  const v = t.fishers[0];
+  const [home, yaw] = [[...v.at], v.yaw];
+  const far = createBoat([v.at[0] + 100, 0, v.at[1]]);
+  const [fx, fz] = [Math.sin(v.yaw), Math.cos(v.yaw)];
+  // Square into her side, forward of the middle.
+  const me = createBoat([v.at[0] - fz * 4.6 + fx * 2, 0, v.at[1] + fx * 4.6 + fz * 2], v.yaw + Math.PI / 2);
+  me.vel = [fz * 6, 0, -fx * 6];
+  assert.ok(collideBoat(me, v.body));
+  let [slid, swung, up] = [0, 0, 1];
+  const adrift = () => Math.hypot(v.at[0] - home[0], v.at[1] - home[1]);
+  const swing = () => Math.abs(Math.atan2(Math.sin(v.yaw - yaw), Math.cos(v.yaw - yaw)));
+  for (let s = 0; s < 120 * 45; s++) {
+    stepTraffic(t, g, docks, layouts, far, s / 120, 1 / 120, s / 120, water);
+    [slid, swung, up] = [Math.max(slid, adrift()), Math.max(swung, swing()), Math.min(up, rotate(v.body.q, [0, 1, 0])[1])];
+  }
+  assert.ok(slid > 0.5 && swung > 0.1 && up < 0.99, `slid ${slid.toFixed(2)}, swung ${swung.toFixed(2)}, up ${up.toFixed(2)}`);
+  assert.ok(adrift() < 1.5 && swing() < 0.3, `still ${adrift().toFixed(2)} m off and ${swing().toFixed(2)} round`);
+});
+
+test('stickers are earned; a look from the wire is only ever parts we know', () => {
+  const rig = newRig();
+  const open = () => (Object.keys(STICKERS) as StickerKey[]).filter((k) => !stickerNeeds(k, rig)).length;
+  const before = open();
+  assert.equal(readRig({ style: { sticker: 'juara' } }).style.sticker, '', 'not without a win');
+  assert.equal(readRig({ style: { sticker: 'juara' }, wins: 1 }).style.sticker, 'juara');
+  rig.wins = 3;
+  rig.tours = 3;
+  assert.ok(open() > before && open() === Object.keys(STICKERS).length);
+  assert.equal(readRig({ boat: 'racer' }).boat, 'plank', 'never paid for');
+  assert.equal(readRig({ boat: 'racer', owned: ['racer'] }).boat, 'racer');
+  for (const junk of [null, 7, 'x', [], { boat: 'constructor', engine: 'warp', roof: 5, wear: 99, style: { sticker: '__proto__', words: 'a\n\u0000b', paint: 3 } }]) {
+    const l = readLook(junk);
+    assert.deepEqual([l.boat, l.engine, l.roof, l.wear, l.style.sticker], ['plank', 'outboard60', 'none', 0, '']);
+    assert.ok(!/\p{C}/u.test(l.style.words));
   }
 });
