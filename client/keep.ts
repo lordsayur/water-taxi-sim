@@ -15,7 +15,7 @@ export function packSave(s: Save): string {
 /** What a pasted code holds, with only what we know kept; null if it is not one, or not all of it. */
 export function readSave(text: string): Save | null {
   const code = text.replace(/\s+/g, '');
-  if (!code.startsWith(MARK) || code.length > 50000) return null;
+  if (!code.startsWith(MARK) || code.length > 100000) return null;
   try {
     const raw = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(code.slice(MARK.length)), (c) => c.charCodeAt(0)))) as Partial<Save> | null;
     if (!raw || typeof raw.money !== 'number' || !Number.isFinite(raw.money) || !raw.rig) return null;

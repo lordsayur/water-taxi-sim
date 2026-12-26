@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { halfBeam } from '../shared/boat';
-import { HULLS, type EngineKey, type HullKey, type Look, type PropKey, type RoofKey, type StickerKey } from '../shared/rig';
+import { HULLS, type EngineKey, type HullKey, type Look, type PropKey, type RoofKey, type StickerKey, type Style } from '../shared/rig';
+import { SHEET } from '../shared/drawing';
+import { paintDrawing } from './pad';
 import { buildPerson } from './people';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PAINT, Solid, baked, place, type V } from './solid';
@@ -156,7 +158,7 @@ function temuaiHull(p: BoatPaint): THREE.Object3D {
 function racerHull(p: BoatPaint): THREE.Object3D {
   const g = hull(p);
   const s = new Solid();
-  const [a, b] = [lines(0.8), lines(0.72)];
+  const [a, b] = [lines(0.8), lines(0.768)];
   s.quad([-a.b * 0.9, a.top + 0.02, a.z], [a.b * 0.9, a.top + 0.02, a.z], [b.b * 0.86, a.top + 0.3, b.z], [-b.b * 0.86, a.top + 0.3, b.z], '#8fb6c4', true);
   s.bar([-b.b * 0.86, a.top + 0.3, b.z], [b.b * 0.86, a.top + 0.3, b.z], 0.03, 0.03, '#d9dde0');
   for (const x of [-0.09, 0.09]) for (let i = 0; i < 4; i++) {
@@ -606,6 +608,9 @@ export interface Trim {
   /** Neon under the rub rail; empty for none. */
   neon: string;
   props: PropKey[];
+  /** Drawn by hand, for the big flag and the `own` sticker; and the flag's cloth. */
+  drawing: string;
+  cloth: string;
   /** How battered she is, 0 to 3: see wearOf in shared/rig.ts. */
   wear: number;
 }
@@ -616,7 +621,7 @@ export interface BoatOptions extends Fit, Trim {
 /** The base boat: varnished planks, dark band with a yellow pinstripe, a grey 60. */
 export const BASE_BOAT: BoatOptions = {
   hull: 'plank', deck: 'boards', bow: 'foredeck', seats: 'benches', canopy: 'none', engine: 'outboard60', extras: 'working',
-  name: 'KE MANA BOS?', words: '', sticker: '', ink: '#f4f1e6', neon: '', props: [], wear: 0,
+  name: 'KE MANA BOS?', words: '', sticker: '', ink: '#f4f1e6', neon: '', props: [], drawing: '', cloth: '#f4f1e6', wear: 0,
   paint: {
     wood: '#b98350', strake: '#a8602f', band: '#2b3a2e', stripe: '#e2b22c', bottom: '#5b2f25', inside: '#7d8a5a',
     seat: '#b06a42', canopy: '#2f7fa8', cowl: '#4a4f56', flash: '#d0342c',
@@ -633,10 +638,23 @@ export const LIVERIES: Partial<BoatPaint>[] = [
   { strake: '#c98a4b', band: '#8a2f4f', stripe: '#e2b22c', inside: '#8fa07a', seat: '#d08a4a', cowl: '#2c4f8f' },
 ];
 
+/** The workshop's paint schemes. */
+export const SCHEMES: { name: string; paint: Partial<BoatPaint> }[] = [
+  ...['Varnish', 'Teal', 'Mango', 'Brick', 'River blue', 'Honey'].map((name, i) => ({ name, paint: LIVERIES[i] })),
+  { name: 'Black gold', paint: { strake: '#1d1f24', band: '#0f1013', stripe: '#e2b22c', wood: '#7a5230', inside: '#4a4236', seat: '#a8752f', canopy: '#1d1f24', cowl: '#15171b' } },
+  { name: 'Hibiscus', paint: { strake: '#e0528d', band: '#8f2258', stripe: '#fff1d6', inside: '#f0c3d2', seat: '#d98aa8', canopy: '#e0528d', cowl: '#f4f1e6' } },
+  { name: 'Pandan', paint: { strake: '#7fc08a', band: '#2f6b46', stripe: '#fff6d8', inside: '#cfe3bd', seat: '#d9a35c', canopy: '#3f8f5a', cowl: '#f4f1e6' } },
+  { name: 'Royal', paint: { strake: '#f2c41d', band: '#1a1a1a', stripe: '#ffffff', inside: '#e8d9a8', seat: '#b98350', canopy: '#f2c41d', cowl: '#1a1a1a' } },
+  { name: 'Pearl', paint: { strake: '#f2f1ec', band: '#7f97a8', stripe: '#c9a24a', wood: '#d8c3a0', inside: '#e4e8e8', seat: '#d8c3a0', canopy: '#f2f1ec', cowl: '#f2f1ec' } },
+  { name: 'Dusk', paint: { strake: '#5a3a86', band: '#2a1d4a', stripe: '#ff9a5c', inside: '#a08ac0', seat: '#c98a6b', canopy: '#5a3a86', cowl: '#2a1d4a' } },
+];
+
 // --- Trim: stickers, words, neon and props -------------------------------------------
 
 const [ART_W, ART_H] = [1024, 256];
-type Art = (x: CanvasRenderingContext2D, ink: string) => void;
+type Art = (x: CanvasRenderingContext2D, ink: string, drawing: string) => void;
+/** A star, point up. */
+const star = (x: CanvasRenderingContext2D, cx: number, cy: number, r: number) => shape(x, Array.from({ length: 10 }, (_, i): [number, number] => [cx + Math.sin((i * Math.PI) / 5) * r * (i % 2 ? 0.42 : 1), cy - Math.cos((i * Math.PI) / 5) * r * (i % 2 ? 0.42 : 1)]));
 const shape = (x: CanvasRenderingContext2D, pts: [number, number][]) => {
   x.beginPath();
   for (const [a, b] of pts) x.lineTo(a, b);
@@ -741,6 +759,49 @@ export const STICKER_ART: Record<StickerKey, Art> = {
     x.fillStyle = ink;
     for (const [y, h, l] of [[56, 44, 1000], [116, 24, 860], [156, 14, 700]]) shape(x, [[0, y], [l, y], [l - 60, y + h], [0, y + h]]);
   },
+  stars: (x, ink) => {
+    // Thick at the bow, thinning aft.
+    x.fillStyle = ink;
+    for (let i = 0; i < 26; i++) {
+      const k = i / 26;
+      star(x, 40 + k ** 1.25 * 940, 128 + Math.sin(i * 2.4) * (96 - 40 * k), (44 - 30 * k) * (i % 3 ? 0.62 : 1));
+    }
+  },
+  batik: (x, ink) => {
+    // Curling shoots and leaves along a stem, as on batik cloth.
+    x.strokeStyle = x.fillStyle = ink;
+    x.lineCap = 'round';
+    x.lineWidth = 11;
+    const y = (a: number) => 128 + Math.sin(a / 90) * 34;
+    x.beginPath();
+    for (let a = 16; a <= 1000; a += 8) x.lineTo(a, y(a));
+    x.stroke();
+    x.lineWidth = 8;
+    for (let i = 0; i < 9; i++) {
+      const [a, up] = [70 + i * 108, i % 2 ? 1 : -1];
+      x.beginPath();
+      for (let k = 0; k <= 26; k++) {
+        const [t, q] = [k / 26 * 5.2, 40 - k * 1.25];
+        x.lineTo(a + 34 + Math.sin(t) * q, y(a) + up * (62 - Math.cos(t) * q));
+      }
+      x.stroke();
+      for (const [dx, dy, turn] of [[-26, 34, 0.7], [70, 20, -0.6]]) {
+        x.beginPath();
+        x.ellipse(a + dx, y(a + dx) + up * dy, 26, 10, up * turn, 0, 7);
+        x.fill();
+      }
+    }
+  },
+  own: (x, _, drawing) => {
+    // The strip is some seven times as long as it is high, the canvas four.
+    const [h, w] = [236, 236 * SHEET * 0.55];
+    for (let i = 0; i < 4; i++) {
+      x.save();
+      x.translate(40 + i * 246, 10);
+      paintDrawing(x, drawing, w, h);
+      x.restore();
+    }
+  },
   juara: (x, ink) => {
     // A champion's cup between laurels, and stars trailing aft.
     x.fillStyle = x.strokeStyle = ink;
@@ -751,10 +812,9 @@ export const STICKER_ART: Record<StickerKey, Art> = {
       x.arc(cx, 84, 32, a, b);
       x.stroke();
     }
-    const star = (cx: number, cy: number, r: number) => shape(x, Array.from({ length: 10 }, (_, i): [number, number] => [cx + Math.sin((i * Math.PI) / 5) * r * (i % 2 ? 0.42 : 1), cy - Math.cos((i * Math.PI) / 5) * r * (i % 2 ? 0.42 : 1)]));
-    for (const [i, r] of [66, 52, 42, 32, 24].entries()) star(390 + i * 128, 128 + (i % 2 ? 22 : -14), r);
+    for (const [i, r] of [66, 52, 42, 32, 24].entries()) star(x, 390 + i * 128, 128 + (i % 2 ? 22 : -14), r);
     x.fillStyle = '#c23b2c';
-    star(180, 92, 32);
+    star(x, 180, 92, 32);
   },
   naga: (x, ink) => {
     // A river dragon, swimming.
@@ -923,6 +983,80 @@ export function beam(at: V, r: number, len: number, lens: number): THREE.Mesh {
 /** The spotlight's lamp, boat space. */
 export const SPOT: V = [0, 1.22, 3.3];
 
+/** The big flag: the top of its pole, by the port quarter, and its cloth in metres. */
+const BANNER: V = [0.58, 2.95, -3.55];
+const CLOTH = 0.98;
+/** Its cloth, waving aft and a little out so that it can be read from behind, the right way round
+ * from both sides. Hung from the origin. */
+function bannerCloth({ drawing, cloth, ink }: Pick<Trim, 'drawing' | 'cloth' | 'ink'>): THREE.Object3D {
+  if (typeof document === 'undefined') return new THREE.Group(); // tests
+  const c = document.createElement('canvas');
+  [c.width, c.height] = [768, 512];
+  paintFlag(c.getContext('2d')!, { drawing, cloth, ink });
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const [pos, uv, index]: [number[], number[], number[]] = [[], [], []];
+  const n = 18;
+  for (const side of [1, -1]) for (let i = 0; i <= n; i++) {
+    const k = i / n;
+    const [along, wave] = [k * CLOTH * SHEET, 0.1 * Math.sin(k * 7.5) * Math.min(1, k * 2.5) + side * 0.003];
+    for (const down of [0, 1]) {
+      pos.push(along * 0.42 + wave * 0.9, -down * CLOTH - 0.05 * k, -along * 0.9 + wave * 0.42);
+      uv.push(side > 0 ? 1 - k : k, 1 - down);
+    }
+    const o = pos.length / 3 - 4;
+    if (i) index.push(...(side > 0 ? [o, o + 2, o + 1, o + 1, o + 2, o + 3] : [o, o + 1, o + 2, o + 2, o + 1, o + 3]));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.22 })); // thin cloth lets light through
+}
+/** The flag as it is painted, filling its canvas: the player's drawing, or a simpur until there is one. */
+export function paintFlag(x: CanvasRenderingContext2D, { drawing, cloth, ink }: Pick<Trim, 'drawing' | 'cloth' | 'ink'>): void {
+  const { width: w, height: h } = x.canvas;
+  x.clearRect(0, 0, w, h);
+  if (drawing) paintDrawing(x, drawing, w, h);
+  else {
+    x.save();
+    x.scale(w / 384, h / 256);
+    x.translate(22, 0);
+    STICKER_ART.simpur(x, ink === cloth ? '#e2b22c' : ink, '');
+    x.restore();
+  }
+  x.save();
+  x.globalCompositeOperation = 'destination-over'; // behind, or rubbing out would go through the cloth
+  x.fillStyle = cloth;
+  x.fillRect(0, 0, w, h);
+  x.restore();
+}
+
+/** A line along the roof's edge, or between short sticks on the gunwales, to hang things from. */
+function strung(s: Solid, o: BoatOptions): { at: (side: number, k: number) => V; n: number; bays: number } {
+  const roof = o.canopy !== 'none';
+  const [z0, z1, bays] = roof ? [-2.4, 2.1, 4] : [-2.6, 2.4, 5];
+  const at = (side: number, k: number): V => {
+    const z = z0 + (z1 - z0) * k;
+    const sag = Math.abs(Math.sin(k * bays * Math.PI)) * 0.13;
+    const l = lines((z - STERN) / LEN);
+    return roof ? [side * 0.8, 1.72 - sag, z] : [side * (l.b - 0.01), l.top + 0.52 - sag, z];
+  };
+  const n = 40;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < n; i++) s.rod(at(side, i / n), at(side, (i + 1) / n), 0.006, 0.006, '#23262b', 3);
+    if (!roof) for (let i = 0; i <= bays; i++) {
+      const top = at(side, i / bays);
+      s.rod([top[0], top[1] - 0.52, top[2]], top, 0.014, 0.011, '#d9d9d4', 5);
+    }
+  }
+  return { at, n, bays };
+}
+/** What hangs from that line, and so is as long as the boat. */
+export const STRUNG: PropKey[] = ['fairy', 'bunting', 'lanterns'];
+
 type Prop = (s: Solid, lit: Solid, o: BoatOptions) => void;
 /** What can stand on her. Names and prices are in shared/rig.ts. */
 const PROPS: Record<PropKey, Prop> = {
@@ -934,25 +1068,109 @@ const PROPS: Record<PropKey, Prop> = {
     lit.rod([x, y - 0.014, z + 0.075], [x, y - 0.016, z + 0.095], 0.112, 0.112, '#fff3cf', 12);
   },
   fairy: (s, lit, o) => {
-    // Along the roof's edge, or strung between short sticks on the gunwales.
-    const roof = o.canopy !== 'none';
-    const [z0, z1, bays] = roof ? [-2.4, 2.1, 4] : [-2.6, 2.4, 5];
-    const at = (side: number, k: number): V => {
-      const z = z0 + (z1 - z0) * k;
-      const sag = Math.abs(Math.sin(k * bays * Math.PI)) * 0.13;
+    const { at, n } = strung(s, o);
+    for (const side of [-1, 1]) for (let i = 1; i < n; i += 2) lit.ball(at(side, i / n), 0.028, ['#ffd27a', '#ff7a5c', '#8fe07a', '#7ac4ff'][((i - 1) / 2) % 4], [1, 1.25, 1], 6);
+  },
+  bunting: (s, _, o) => {
+    const { at, n } = strung(s, o);
+    const colors = [o.paint.stripe, '#f4f1e6', o.paint.strake, '#c8302a', '#2f7fa8'];
+    for (const side of [-1, 1]) for (let i = 1; i < n - 1; i += 2) {
+      const [a, b] = [at(side, i / n), at(side, (i + 1.3) / n)];
+      const tip: V = [(a[0] + b[0]) / 2 + side * 0.03, Math.min(a[1], b[1]) - 0.19, (a[2] + b[2]) / 2];
+      s.quad(a, b, tip, tip, colors[((i - 1) / 2) % 5], true);
+    }
+  },
+  lanterns: (s, lit, o) => {
+    const { at, bays } = strung(s, o);
+    for (const side of [-1, 1]) for (let i = 0; i < bays; i++) {
+      const [x, y, z] = at(side, (i + 0.5) / bays);
+      s.rod([x, y, z], [x, y - 0.05, z], 0.005, 0.005, '#23262b', 3);
+      s.rod([x, y - 0.045, z], [x, y - 0.07, z], 0.035, 0.03, '#e2b22c', 8);
+      lit.ball([x, y - 0.15, z], 0.1, i % 2 ? '#ff8a2e' : '#f0402a', [1, 0.85, 1], 10);
+      s.rod([x, y - 0.25, z], [x, y - 0.23, z], 0.03, 0.035, '#e2b22c', 8);
+      s.rod([x, y - 0.33, z], [x, y - 0.25, z], 0.012, 0.006, '#e2b22c', 5);
+    }
+  },
+  // Only the pole: the cloth has a picture on it (bannerCloth).
+  banner: (s) => {
+    const [x, top, z] = BANNER;
+    s.rod([x, 0.1, z], [x, top + 0.06, z], 0.024, 0.017, '#e8e6e0', 8);
+    s.ball([x, top + 0.1, z], 0.045, '#e2b22c', [1, 1.2, 1], 8);
+  },
+  rods: (s) => {
+    // Two in their holders, leaning out over the port quarter.
+    for (const [z, lean, color] of [[-3.05, 0.55, '#2f5f8f'], [-2.75, 0.4, '#a8382b']] as const) {
       const l = lines((z - STERN) / LEN);
-      return roof ? [side * 0.8, 1.72 - sag, z] : [side * (l.b - 0.01), l.top + 0.52 - sag, z];
+      const [x, y] = [l.b - 0.03, l.top - 0.02];
+      const up = (k: number): V => [x + lean * k ** 1.4, y + 1.75 * k, z - 0.45 * k];
+      s.rod([x, y - 0.16, z], [x, y + 0.08, z], 0.03, 0.034, '#c9ccd0', 8);
+      s.rod(up(0), up(0.16), 0.017, 0.015, '#2a2320', 6);
+      for (let i = 1; i < 7; i++) s.rod(up(0.02 + i * 0.14), up(0.02 + (i + 1) * 0.14), 0.013 - i * 0.0014, 0.0116 - i * 0.0014, color, 5);
+      const [rx, ry, rz] = up(0.17);
+      s.rod([rx - 0.05, ry, rz], [rx + 0.03, ry, rz], 0.045, 0.045, '#d9b23c', 10);
+      const tip = up(1);
+      s.rod(tip, [tip[0] + 0.02, tip[1] - 0.5, tip[2] - 0.02], 0.003, 0.003, '#e8eaea', 3);
+      s.ball([tip[0] + 0.02, tip[1] - 0.52, tip[2] - 0.02], 0.025, '#e0542a', [1, 1.3, 1], 6);
+    }
+  },
+  fruit: (s) => {
+    const y = lines(0.8).top;
+    const basket = (x: number, z: number, r: number) => {
+      s.lathe([x, y, z], [[r * 0.72, 0], [r * 0.9, 0.06], [r, 0.13], [r * 1.06, 0.14], [r * 0.94, 0.13], [r * 0.7, 0.06]], '#c79a5a', 12);
+      for (const h of [0.03, 0.09]) s.add(new THREE.TorusGeometry(r * (0.8 + h * 1.5), 0.008, 4, 14), '#8a6234', place([x, y + h, z], [Math.PI / 2, 0, 0]));
     };
-    const n = 40;
+    basket(0.27, 2.36, 0.17);
+    for (let h = 0; h < 2; h++) for (let i = 0; i < 6; i++) {
+      const a = -0.9 + i * 0.34;
+      const [x, z] = [0.27 + Math.sin(a) * 0.1, 2.36 - 0.05 + h * 0.1];
+      s.tube([[0.27, y + 0.27, z], [x, y + 0.24, z + 0.02], [x + Math.sin(a) * 0.08, y + 0.15, z + 0.04]], [0.012, 0.026, 0.012], i % 3 ? '#f2c930' : '#d9c23a', 6);
+    }
+    basket(-0.02, 2.3, 0.14);
+    for (let i = 0; i < 17; i++) {
+      const [a, q] = [i * 2.4, Math.sqrt(i / 17) * 0.11];
+      s.ball([-0.02 + Math.cos(a) * q, y + 0.17 - q * 0.45, 2.3 + Math.sin(a) * q], 0.036, i % 4 ? '#c8252c' : '#e0662a', [1, 1, 1], 6);
+    }
+  },
+  cat: (s) => {
+    // An orange tabby on the foredeck, watching where they are going.
+    const [x, y, z] = [-0.24, lines(0.815).top, 2.52];
+    const [fur, pale, dark] = ['#d9853b', '#f6e6cf', '#a8571f'];
+    s.tube([[x, y + 0.06, z - 0.08], [x, y + 0.17, z - 0.03], [x, y + 0.27, z + 0.03]], [0.085, 0.08, 0.05], fur, 12);
+    for (const [h, r] of [[0.13, 0.087], [0.2, 0.077]]) s.add(new THREE.TorusGeometry(r, 0.009, 5, 14), dark, place([x, y + h, z - 0.05 + h * 0.2], [Math.PI / 2 - 0.35, 0, 0]), true);
+    s.ball([x, y + 0.2, z + 0.055], 0.045, pale, [0.9, 1.3, 0.7], 8);
+    s.ball([x, y + 0.35, z + 0.06], 0.072, fur, [1.08, 0.95, 1], 12);
+    s.ball([x, y + 0.332, z + 0.12], 0.034, pale, [1.2, 0.8, 0.8], 8);
+    s.ball([x, y + 0.342, z + 0.147], 0.009, '#c8626a', [1.3, 1, 1], 6);
     for (const side of [-1, 1]) {
-      for (let i = 0; i < n; i++) {
-        s.rod(at(side, i / n), at(side, (i + 1) / n), 0.006, 0.006, '#23262b', 3);
-        if (i % 2) lit.ball(at(side, i / n), 0.028, ['#ffd27a', '#ff7a5c', '#8fe07a', '#7ac4ff'][((i - 1) / 2) % 4], [1, 1.25, 1], 6);
-      }
-      if (!roof) for (let i = 0; i <= bays; i++) {
-        const top = at(side, i / bays);
-        s.rod([top[0], top[1] - 0.52, top[2]], top, 0.014, 0.011, '#d9d9d4', 5);
-      }
+      s.rod([x + side * 0.045, y + 0.4, z + 0.055], [x + side * 0.055, y + 0.465, z + 0.05], 0.028, 0.002, fur, 5);
+      s.ball([x + side * 0.03, y + 0.362, z + 0.122], 0.013, '#22301c', [1, 1.2, 0.6], 6);
+      s.tube([[x + side * 0.04, y + 0.17, z + 0.06], [x + side * 0.042, y + 0.02, z + 0.085], [x + side * 0.042, y + 0.015, z + 0.12]], [0.024, 0.02, 0.018], fur, 7);
+      s.ball([x + side * 0.07, y + 0.05, z - 0.03], 0.055, fur, [0.7, 0.9, 1.2], 8);
+      for (const h of [-0.006, 0.006]) s.rod([x + side * 0.03, y + 0.33, z + 0.14], [x + side * 0.1, y + 0.33 + h * 3, z + 0.13], 0.0015, 0.001, '#ffffff', 3);
+    }
+    s.tube([[x, y + 0.03, z - 0.15], [x + 0.1, y + 0.03, z - 0.17], [x + 0.17, y + 0.04, z - 0.09], [x + 0.16, y + 0.06, z - 0.02]], [0.022, 0.021, 0.019, 0.014], fur, 7);
+  },
+  figurehead: (s, _, { paint: p }) => {
+    // The river dragon, rearing over the stem.
+    const [y, z] = [lines(1).top, 3.98];
+    const [gold, red] = ['#e2b22c', '#c23b2c'];
+    const neck: V[] = [[0, y - 0.12, z - 0.02], [0, y + 0.12, z + 0.1], [0, y + 0.34, z + 0.1], [0, y + 0.53, z + 0.06], [0, y + 0.62, z + 0.15]];
+    s.tube(neck, [[0.07, 0.11], [0.075, 0.11], [0.07, 0.1], [0.07, 0.095], [0.075, 0.085]], p.strake, 12);
+    for (let i = 0; i < 7; i++) {
+      const k = i / 6 * 3.4;
+      const at = mix(neck[Math.floor(k)], neck[Math.floor(k) + 1], k % 1);
+      s.rod([0, at[1], at[2] - 0.07], [0, at[1] + 0.07, at[2] - 0.17], 0.035, 0.002, red, 5); // the crest
+      s.add(new THREE.TorusGeometry(0.076, 0.007, 4, 14), gold, place(at, [Math.PI / 2 - (i > 4 ? 0.5 : 0.1), 0, 0], [1, 1.35, 1]), true);
+    }
+    s.tube([[0, y + 0.66, z + 0.13], [0, y + 0.67, z + 0.27], [0, y + 0.65, z + 0.44]], [[0.09, 0.07], [0.072, 0.05], [0.045, 0.03]], p.strake, 12);
+    s.tube([[0, y + 0.57, z + 0.17], [0, y + 0.54, z + 0.28], [0, y + 0.52, z + 0.4]], [[0.06, 0.03], [0.05, 0.022], [0.03, 0.014]], gold, 10);
+    s.tube([[0, y + 0.6, z + 0.2], [0, y + 0.58, z + 0.36], [0, y + 0.61, z + 0.5]], [0.022, 0.016, 0.005], red, 6);
+    for (const side of [-1, 1]) {
+      s.ball([side * 0.062, y + 0.71, z + 0.22], 0.027, '#fff6da', [1, 1, 1], 8);
+      s.ball([side * 0.08, y + 0.712, z + 0.236], 0.013, '#1d1a17', [1, 1, 1], 6);
+      s.tube([[side * 0.05, y + 0.71, z + 0.13], [side * 0.1, y + 0.84, z + 0.04], [side * 0.08, y + 0.96, z + 0.03]], [0.022, 0.015, 0.004], gold, 7);
+      s.tube([[side * 0.04, y + 0.64, z + 0.43], [side * 0.13, y + 0.6, z + 0.44], [side * 0.18, y + 0.68, z + 0.38]], [0.01, 0.008, 0.002], gold, 5);
+      for (let i = 0; i < 4; i++) s.rod([side * (0.055 - i * 0.007), y + 0.63, z + 0.28 + i * 0.045], [side * (0.053 - i * 0.007), y + 0.585, z + 0.285 + i * 0.045], 0.01, 0.001, '#fffdf2', 4);
     }
   },
   flag: (s, _, { paint: p }) => {
@@ -1021,7 +1239,7 @@ function trimmings(o: BoatOptions): THREE.Group {
     const box = new THREE.Box3();
     for (const { geo } of made) box.union(new THREE.Box3().setFromBufferAttribute(geo.attributes.position as THREE.BufferAttribute));
     const { x, z } = box.getCenter(new THREE.Vector3());
-    const m = k === 'fairy' ? stretch : new THREE.Matrix4().makeTranslation(x * (wide - 1), 0, z * (length - 1));
+    const m = STRUNG.includes(k) ? stretch : new THREE.Matrix4().makeTranslation(x * (wide - 1), 0, z * (length - 1));
     for (const { geo, to } of made) to.take(geo.applyMatrix4(m));
   }
   if (o.neon) for (const side of [-1, 1]) {
@@ -1037,12 +1255,17 @@ function trimmings(o: BoatOptions): THREE.Group {
   }
   if (!s.empty) g.add(s.mesh());
   if (!lit.empty) g.add(lit.mesh(LIT));
+  if (o.props.includes('banner')) {
+    const cloth = bannerCloth(o);
+    cloth.position.set(BANNER[0] * wide, BANNER[1], BANNER[2] * length);
+    g.add(cloth);
+  }
   if (o.props.includes('spot')) g.add(beam([SPOT[0], SPOT[1], SPOT[2] * length], 2.6, 14, 0.112));
   const sides = new THREE.Group();
   sides.scale.set(wide, 1, length);
   g.add(sides);
   const art = o.sticker && STICKER_ART[o.sticker];
-  if (art) sides.add(decal(0.52, 0.985, 0.17, 0.92, false, (x) => art(x, o.ink)));
+  if (art) sides.add(decal(0.52, 0.985, 0.17, 0.92, o.sticker === 'own', (x) => art(x, o.ink, o.drawing)));
   if (o.words) sides.add(decal(0.325, 0.595, 0.15, 0.42, true, (x) => {
     x.fillStyle = o.ink;
     // The strip is eight times as long as it is high, the canvas four: letters are drawn narrow.
@@ -1054,6 +1277,10 @@ function trimmings(o: BoatOptions): THREE.Group {
   }));
   return g;
 }
+
+/** One thing for her on its own, for its picture in the workshop. */
+export const propAlone = (k: PropKey, style: Style): THREE.Object3D => trimmings({ ...BASE_BOAT, ...style, paint: { ...BASE_BOAT.paint, ...style.paint }, sticker: '', words: '', neon: '', props: [k] });
+export const engineAlone = (k: EngineKey, paint: Partial<BoatPaint> = {}): THREE.Object3D => PARTS.engine[k]({ ...BASE_BOAT.paint, ...paint }, BASE_BOAT);
 
 /** On the transom. */
 const ENGINE_AT: V = [0, 0.33, -0.06];

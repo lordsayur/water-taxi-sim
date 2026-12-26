@@ -37,7 +37,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Water Taxi" />
-    <link rel="stylesheet" href="./style.css?v=17" />
+    <link rel="stylesheet" href="./style.css?v=19" />
   </head>
   <body>
     <canvas id="app"></canvas>
@@ -64,6 +64,17 @@
       <button id="horn-btn" type="button" aria-label="Horn" title="Horn (H)">📣</button>
     </div>
     <button id="banner" type="button" hidden><i aria-hidden="true"></i><span><b>Water Taxi</b><span id="banner-text"></span></span></button>
+    <dialog id="pad" aria-label="Draw a logo">
+      <div class="pad-page">
+        <div class="pad-sheet"><canvas id="pad-sheet" width="1152" height="768"></canvas><span id="pad-left" role="status"></span></div>
+        <div class="pad-tools">
+          <div id="pad-inks"></div>
+          <div id="pad-nibs"></div>
+          <div class="pad-row"><button id="pad-undo" type="button">↩️ Undo</button><button id="pad-clear" type="button">🗑️ Clear</button></div>
+          <div class="pad-row"><button id="pad-cancel" type="button">Cancel</button><button id="pad-done" type="button">Done</button></div>
+        </div>
+      </div>
+    </dialog>
     <dialog id="leave" aria-labelledby="leave-ask">
       <p id="leave-ask">Open <b id="leave-where"></b> in a new tab?</p>
       <a id="leave-go" target="_blank" rel="noopener noreferrer">Open</a>
@@ -112,6 +123,10 @@
     <button id="phone-btn" type="button" aria-label="Phone" title="Phone (P)">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M7 1h10a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2Zm0 4v13h10V5H7Zm5 14.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Z"/></svg>
     </button>
+    <div id="yard-view">
+      <button id="yard-helm" type="button" aria-label="See her from the helm" aria-pressed="false">👁️</button>
+      <button id="yard-night" type="button" aria-label="See her at night" aria-pressed="false">🌙</button>
+    </div>
     <div id="phone" role="dialog" aria-label="Phone" hidden>
       <div class="phone-status"><span class="game-clock"></span><i class="phone-camera"></i><svg viewBox="0 0 62 14" width="62" height="14" aria-hidden="true" fill="currentColor"><path d="M0 10h3v4H0zM4.5 7h3v7h-3zM9 4h3v10H9zM13.5 1h3v13h-3z"/><path d="M29 13.5 26.2 10a4.4 4.4 0 0 1 5.6 0ZM24.7 8.2 23 6.100a9.500 9.500 0 0 1 12 0l-1.700 2.100a6.800 6.800 0 0 0-8.600 0ZM21.700 4.500 20 2.400a14.300 14.300 0 0 1 18 0l-1.700 2.100a11.600 11.600 0 0 0-14.600 0Z"/><path fill-rule="evenodd" d="M43 2h15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H43a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 1.200a.8.8 0 0 0-.8.8v6c0 .44.36.8.8.8h15a.8.8 0 0 0 .8-.8V4a.8.8 0 0 0-.8-.8ZM43.200 4.200h11v5.600h-11ZM60.700 5.500h1v3h-1z"/></svg></div>
       <div class="phone-bar"><button id="phone-back" type="button" aria-label="Back to the home screen">‹</button><b id="phone-title"></b><button id="phone-close" type="button" aria-label="Put the phone away">✕</button></div>
@@ -130,6 +145,7 @@
           </div>
           <div class="apps dock">
             <button type="button" data-app="map"><i style="background: #2f8f6b">🗺️</i>Map</button>
+            <button type="button" data-app="contacts"><i style="background: #3aa655">💬</i>Messages</button>
             <button type="button" data-app="inbox"><i style="background: #b8433a">🔔</i>Inbox</button>
             <button type="button" data-app="feedback"><i style="background: #24292f">🐞</i>Feedback</button>
             <button type="button" data-app="settings"><i style="background: #66727c">⚙️</i>Settings</button>
@@ -155,7 +171,16 @@
         <div data-page="garage" hidden>
           <div id="garage-note" class="hint" role="status"></div>
           <button id="garage-home" type="button" class="ghost">🏠 Guide me home</button>
-          <div id="garage-list"></div>
+          <div id="garage-list" class="goods"></div>
+        </div>
+        <div data-page="hull" hidden>
+          <canvas id="hull-view" aria-label="The boat: drag to turn her"></canvas>
+          <div class="stack">
+            <div id="hull-about"></div>
+            <div id="hull-facts"></div>
+            <div id="hull-note" class="hint" role="status"></div>
+            <button id="hull-go" type="button"></button>
+          </div>
         </div>
         <div data-page="race" hidden>
           <div id="race-note" class="hint"></div>
@@ -201,6 +226,16 @@
         </div>
         <div data-page="inbox" hidden>
           <div id="inbox-list"></div>
+        </div>
+        <div data-page="contacts" hidden>
+          <button id="mama" type="button" class="ghost mail"><i>👩</i><b>mama</b><span id="mama-last">Tap to chat</span></button>
+        </div>
+        <div data-page="chat" hidden>
+          <div id="chat-log" role="log"></div>
+          <form id="chat-form">
+            <input id="chat-text" type="text" maxlength="120" autocomplete="off" placeholder="Message" aria-label="Message to mama" />
+            <button type="submit" aria-label="Send">➤</button>
+          </form>
         </div>
         <div data-page="notice" hidden>
           <div id="notice-body"></div>
@@ -275,6 +310,11 @@
           <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>
         </ul>
         </div>
+      </div>
+      <div id="deal" role="status" hidden>
+        <div><b id="deal-name"></b><span id="deal-note"></span></div>
+        <button id="deal-no" type="button">No thanks</button>
+        <button id="deal-yes" type="button"></button>
       </div>
       <button id="phone-home" type="button" aria-label="Phone home screen"></button>
     </div>

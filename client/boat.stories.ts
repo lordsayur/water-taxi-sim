@@ -22,7 +22,7 @@ const meta: Meta<Args> = {
     wear: { control: { type: 'range', min: 0, max: 3, step: 1 } },
     props: { control: 'check', options: Object.keys(PROPS) },
   },
-  args: { ...Object.fromEntries(slots.map((s) => [s, BASE_BOAT[s]])), livery: 0, crew: true, sticker: 'songket', ink: '#e2b22c', neon: '', words: '', props: [], wear: 0 },
+  args: { ...Object.fromEntries(slots.map((s) => [s, BASE_BOAT[s]])), livery: 0, crew: true, sticker: 'songket', ink: '#e2b22c', neon: '', words: '', props: ['banner', 'cat', 'figurehead'], wear: 0 },
 };
 export default meta;
 

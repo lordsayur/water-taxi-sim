@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import releases from '../client/releases.json' with { type: 'json' };
+import { askMama } from '../client/mama';
 import { loadNotices } from '../client/news';
 import { BILLBOARDS, BOARD, ISLANDS, boardPosts } from '../shared/islands';
 import { worldCollision, worldDocks } from '../shared/city';
@@ -30,4 +31,11 @@ test('billboards stand clear of docks, races, islands and everything built', () 
     for (const c of COURSES) for (const g of [c.start, ...c.gates]) assert.ok(off(g.x, g.z) > 28, c.name);
     assert.ok(off(HOME_GATE.x, HOME_GATE.z) > 40);
   }
+});
+
+test('mama gives what is asked for, and never what would break the saved money', () => {
+  const sen = (text: string) => askMama(text).sen;
+  assert.deepEqual(askMama('ma mintaku 100'), { reply: 'ok lai', sen: 10000 });
+  assert.deepEqual([sen('MINTA duit 1,500 ma'), sen('50.75 minta ma'), sen('minta 0'), sen('minta duit'), sen('ma 100')], [150000, 5075, 0, 0, 0]);
+  assert.ok(Number.isSafeInteger(sen(`minta ${'9'.repeat(100)}`)));
 });

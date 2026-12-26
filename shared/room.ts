@@ -51,7 +51,8 @@ export class Room {
     const { id } = player;
     send('welcome', { id });
     send('names', [...world.players.values()].map((p) => [p.id, p.name]));
-    send('looks', [...world.players.values()].flatMap((p) => (p.look ? [[p.id, p.look] as [number, typeof p.look]] : [])));
+    // One at a time: with a drawing each, together they are more than PeerJS sends in one message.
+    for (const p of world.players.values()) if (p.look) send('looks', [[p.id, p.look]]);
     this.tell('names', [[id, player.name]]);
     this.sends.set(id, send);
 
@@ -104,7 +105,7 @@ export class Room {
     if (++this.ticks % TICKS_PER_SNAPSHOT || !this.sends.size) return;
     const full = (this.ticks / TICKS_PER_SNAPSHOT) % FULL_EVERY === 0;
     if (full && this.changed.size) {
-      this.tell('looks', [...this.changed].map((id) => [id, world.players.get(id)!.look!]));
+      for (const id of this.changed) this.tell('looks', [[id, world.players.get(id)!.look!]]);
       this.changed.clear();
     }
     const snap = world.snapshot();

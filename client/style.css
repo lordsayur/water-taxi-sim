@@ -273,7 +273,7 @@ h1 small {
   from { opacity: 0; transform: translateY(1.1rem); }
 }
 /* Brass buttons that go down when pressed. */
-:is(#name-go, #picker button, #phone .phone-screen button:not([data-app], .ghost, .tin)) {
+:is(#name-go, #picker button, #phone .phone-screen button:not([data-app], .ghost)) {
   border: 0;
   background: var(--brass);
   box-shadow: 0 3px 0 #a86f10, 0 6px 12px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.6);
@@ -281,7 +281,7 @@ h1 small {
   cursor: pointer;
   transition: transform 0.12s, box-shadow 0.12s;
 }
-:is(#name-go, #picker button, #phone .phone-screen button:not([data-app], .ghost, .tin)):active:not(:disabled) {
+:is(#name-go, #picker button, #phone .phone-screen button:not([data-app], .ghost)):active:not(:disabled) {
   transform: translateY(3px);
   box-shadow: 0 0 0 #a86f10, 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
@@ -524,7 +524,7 @@ input:focus-visible {
 }
 
 .apps.dock {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   margin: 0;
   padding: 0.7rem 0.4rem 0.5rem;
   border-radius: 1.7rem;
@@ -615,8 +615,8 @@ input:focus-visible {
   accent-color: #ffd24a;
 }
 
-#race-list,
-#garage-list {
+
+#race-list {
   display: grid;
   gap: 0.6rem;
 }
@@ -1200,21 +1200,6 @@ body.yard :is(#hud, #toots, #picker, #guide, #touch, #minimap, #hud-speed) {
   opacity: 0.75;
 }
 
-#yard button small {
-  display: block;
-  margin-top: 0.15rem;
-}
-
-#yard .tins {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 0.45rem;
-}
-
-#phone .phone-screen button.tin:not([data-app]) {
-  border: 2px solid rgba(255, 255, 255, 0.35);
-}
-
 #phone #yard label {
   display: grid;
   gap: 0.3rem;
@@ -1273,7 +1258,7 @@ body.yard :is(#hud, #toots, #picker, #guide, #touch, #minimap, #hud-speed) {
 
 @media (max-height: 520px) and (min-width: 560px) {
   #phone[data-on='boat'] {
-    width: min(23rem, 46vw);
+    width: min(25rem, 48vw);
   }
 }
 
@@ -1332,9 +1317,6 @@ body.touch #toots {
 body:has(#phone:not([hidden])) #turn,
 #turn[hidden] {
   display: none;
-}
-#yard button:disabled {
-  opacity: 0.55;
 }
 /* A phone held sideways has little height. */
 @media (max-height: 520px) {
@@ -1533,4 +1515,427 @@ body.touch.ashore #toots {
 #leave a {
   background: #ffd24a;
   color: #14181d;
+}
+
+/* Things for sale: a picture, a name and what it costs. */
+.goods {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.2rem, 1fr));
+  gap: 0.55rem;
+}
+#phone .phone-screen button.good:not([data-app]) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  padding: 0.35rem 0.35rem 0.5rem;
+  border-radius: 1rem;
+  text-align: left;
+}
+.good canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  margin-bottom: 0.25rem;
+  border-radius: 0.75rem;
+  background: #2f6377;
+}
+.good :is(b, small) {
+  padding: 0 0.3rem;
+}
+.good small {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  opacity: 0.8;
+}
+#yard .good,
+#garage-list .good {
+  scroll-margin: 3.6rem 0 0.4rem;
+}
+#phone .good .tag {
+  margin-top: auto;
+  padding-top: 0.15rem;
+  color: var(--gold);
+  font-weight: 700;
+  opacity: 1;
+}
+#phone .phone-screen button.good[aria-pressed='true']:not([data-app]) {
+  box-shadow: inset 0 0 0 2px #7fd08a;
+}
+#phone .good[aria-pressed='true'] .tag {
+  color: #9be2a4;
+}
+#phone .phone-screen button.good.trying:not([data-app]) {
+  background: rgba(255, 210, 74, 0.2);
+  box-shadow: inset 0 0 0 2px var(--gold);
+}
+#yard .tabs {
+  position: sticky;
+  top: -0.2rem;
+  z-index: 2;
+  display: flex;
+  gap: 0.4rem;
+  margin: 0 -0.7rem;
+  padding: 0.3rem 0.7rem 0.45rem;
+  overflow-x: auto;
+  background: #102b38;
+  box-shadow: 0 -0.6rem 0 #102b38;
+  scrollbar-width: none;
+}
+#phone #yard .tabs button:not([data-app]) {
+  flex: none;
+  min-height: 40px;
+  border-radius: 2rem;
+  white-space: nowrap;
+}
+#phone #yard .tabs button[aria-pressed='true']:not([data-app]) {
+  background: var(--gold);
+  color: #14181d;
+}
+#yard .hint {
+  margin: 0;
+}
+.stack {
+  display: grid;
+  align-content: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+#yard .drawn {
+  display: block;
+  width: 100%;
+  border-radius: 0.6rem;
+}
+/* What is held up against her: yes or no. */
+#deal {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 0.45rem;
+  margin: 0 0.4rem;
+  padding: 0.6rem 0.7rem 0.7rem;
+  border-radius: 1.1rem;
+  background: #1d4152;
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35);
+  animation: page 0.25s ease-out;
+}
+#deal > div {
+  grid-column: 1 / 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 0.7rem;
+}
+#deal b {
+  font-size: 15px;
+}
+#deal span {
+  font-size: 12.5px;
+  opacity: 0.85;
+}
+#deal button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  font: 700 14px/1.2 var(--type);
+  cursor: pointer;
+}
+#deal #deal-yes {
+  background: var(--brass);
+  color: var(--ink);
+}
+/* One boat, turning. */
+#hull-view {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 1rem;
+  background: #2f6377;
+  cursor: grab;
+  touch-action: none;
+}
+#hull-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+#hull-facts span {
+  padding: 0.25rem 0.6rem;
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 12.5px;
+}
+#hull-note:empty {
+  display: none;
+}
+/* At the workshop: from the helm, and after dark. */
+#yard-view {
+  position: fixed;
+  top: calc(0.8rem + env(safe-area-inset-top));
+  left: calc(0.9rem + env(safe-area-inset-left));
+  z-index: 15;
+  display: none;
+  gap: 0.5rem;
+}
+body.yard #yard-view {
+  display: flex;
+}
+#yard-view button {
+  width: 2.9rem;
+  height: 2.9rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--glass);
+  box-shadow: var(--lift);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+#yard-view button[aria-pressed='true'] {
+  box-shadow: var(--lift), 0 0 0 2px var(--gold);
+}
+#pad button {
+  touch-action: manipulation;
+}
+/* The drawing pad: the sheet as big as the screen allows, the inks below or beside it. */
+#pad {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #0d2230;
+  color: #eef4f8;
+  font: 14px/1.4 var(--type);
+  overscroll-behavior: none;
+}
+.pad-page {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.9rem;
+  box-sizing: border-box;
+  height: 100%;
+  padding: calc(0.8rem + env(safe-area-inset-top)) calc(0.8rem + env(safe-area-inset-right)) calc(0.8rem + env(safe-area-inset-bottom)) calc(0.8rem + env(safe-area-inset-left));
+}
+.pad-sheet {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+#pad-sheet {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  border-radius: 0.5rem;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  cursor: crosshair;
+  touch-action: none;
+}
+#pad-left {
+  position: absolute;
+  inset: auto 0 0.6rem;
+  color: #14202b;
+  font-weight: 650;
+  text-align: center;
+  text-shadow: 0 0 5px #fff, 0 0 5px #fff;
+  pointer-events: none;
+}
+.pad-tools {
+  display: grid;
+  gap: 0.7rem;
+}
+#pad-inks {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.4rem;
+  justify-items: center;
+}
+#pad-inks button {
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  font-size: 18px;
+  cursor: pointer;
+}
+:is(#pad-inks, #pad-nibs) button[aria-pressed='true'] {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+#pad-nibs,
+.pad-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 0.5rem;
+}
+#pad-nibs button,
+.pad-row button {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border: 0;
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  font: 700 14px/1.2 var(--type);
+  cursor: pointer;
+}
+#pad-nibs i {
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+.pad-row button:disabled {
+  opacity: 0.4;
+}
+#pad #pad-done {
+  background: var(--brass);
+  color: var(--ink);
+}
+@media (orientation: landscape) {
+  .pad-page {
+    flex-direction: row;
+    align-items: center;
+  }
+  .pad-sheet {
+    flex: none;
+    width: min(calc((100dvh - 1.6rem) * 1.5), calc(100vw - 17.5rem - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  .pad-tools {
+    flex: 1;
+    max-width: 22rem;
+  }
+  #pad-inks {
+    grid-template-columns: repeat(5, 1fr);
+  }
+}
+@media (orientation: portrait) {
+  .pad-sheet {
+    width: 100%;
+    max-width: calc((100dvh - 19rem) * 1.5);
+    margin: 0 auto;
+  }
+}
+@media (max-height: 520px) and (min-width: 560px) {
+  #phone [data-page='hull'] {
+    grid-template-columns: 1.15fr 1fr;
+    height: 100%;
+  }
+  #hull-view {
+    height: 100%;
+    aspect-ratio: auto;
+  }
+  #phone[data-on='boat'] .phone-status {
+    display: none;
+  }
+  #phone[data-on='boat'] .phone-bar {
+    margin-top: 0.2rem;
+  }
+  #pad-inks button {
+    width: 2.3rem;
+    height: 2.3rem;
+  }
+  .pad-tools {
+    gap: 0.5rem;
+  }
+}
+/* The narrowest phones. */
+.pad-tools {
+  grid-template-columns: minmax(0, 1fr);
+}
+#phone-title {
+  white-space: nowrap;
+}
+@media (max-width: 370px) {
+  #pad-inks button {
+    width: 2.2rem;
+    height: 2.2rem;
+  }
+}
+
+/* Five in the dock. */
+.apps.dock button {
+  min-width: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.apps.dock i {
+  width: min(3.1rem, 100%);
+  height: auto;
+  aspect-ratio: 1;
+}
+/* Messages. */
+#phone [data-page='chat'] {
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+}
+#chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+#chat-log p {
+  align-self: flex-start;
+  max-width: 78%;
+  margin: 0;
+  padding: 0.5rem 0.8rem;
+  border-radius: 1.1rem 1.1rem 1.1rem 0.3rem;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+#chat-log p:first-child {
+  margin-top: auto;
+}
+#chat-log p.mine {
+  align-self: flex-end;
+  border-radius: 1.1rem 1.1rem 0.3rem;
+  background: #2f8f4c;
+}
+#chat-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+}
+#chat-text {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 1.4rem;
+  background: rgba(5, 15, 25, 0.9);
+  color: inherit;
+  font: 16px/1.3 var(--type);
+}
+#phone #chat-form button:not([data-app]) {
+  min-width: 3.2rem;
+  font-size: 18px;
+}
+@media (max-width: 370px) {
+  #phone [data-page='home'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .apps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .apps.dock {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.15rem;
+    padding-inline: 0.25rem;
+  }
+  .apps button {
+    padding: 0;
+  }
+  .apps.dock button {
+    font-size: 10.5px;
+  }
 }

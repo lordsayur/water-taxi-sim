@@ -1,4 +1,5 @@
 import { PLANK, shapeHull, type HullShape } from './boat';
+import { readDrawing } from './drawing';
 import type { Customer } from './game';
 
 // What the boatman owns and what it costs to keep: the engine, roof and life vests fitted, the
@@ -76,6 +77,13 @@ export const PROPS = {
   flowers: { name: '🌺 Bougainvillea', price: 1200 },
   cooler: { name: '🧊 Cool box', price: 2000 },
   lifebuoy: { name: '🛟 Lifebuoy', price: 1500 },
+  banner: { name: '🏴 Big flag', price: 2500 },
+  bunting: { name: '🎏 Bunting', price: 1500 },
+  lanterns: { name: '🏮 Lanterns', price: 3500 },
+  rods: { name: '🎣 Fishing rods', price: 1800 },
+  fruit: { name: '🍌 Fruit baskets', price: 1000 },
+  cat: { name: '🐈 Ship\'s cat', price: 6000 },
+  figurehead: { name: '🐲 Naga figurehead', price: 9000 },
 };
 export type PropKey = keyof typeof PROPS;
 export const NEON_PRICE = 8000;
@@ -100,6 +108,9 @@ export const STICKERS = {
   simpur: { name: '🌼 Simpur' },
   songket: { name: '💠 Songket' },
   stripes: { name: '🏎️ Stripes' },
+  stars: { name: '⭐ Bintang' },
+  batik: { name: '🌿 Batik' },
+  own: { name: '✏️ My drawing' },
   juara: { name: '🏆 Juara', needs: { wins: 1 } },
   naga: { name: '🐉 Naga', needs: { wins: 3 } },
   bekantan: { name: '🐒 Bekantan', needs: { tours: 1 } },
@@ -124,9 +135,13 @@ export interface Style {
   /** '' is off. */
   neon: string;
   props: PropKey[];
+  /** Drawn by hand (shared/drawing.ts), for the big flag and the `own` sticker. */
+  drawing: string;
+  /** The big flag's cloth. */
+  cloth: string;
 }
 
-export const newStyle = (): Style => ({ paint: {}, name: 'KE MANA BOS?', words: '', sticker: '', ink: '#f4f1e6', neon: '', props: [] });
+export const newStyle = (): Style => ({ paint: {}, name: 'KE MANA BOS?', words: '', sticker: '', ink: '#f4f1e6', neon: '', props: [], drawing: '', cloth: '#f4f1e6' });
 
 /** `rig` is what she has earned and paid for; null trusts it, for another player's boat. */
 function readStyle(raw: unknown, rig: Pick<Rig, 'owned' | 'wins' | 'tours'> | null): Style {
@@ -144,6 +159,8 @@ function readStyle(raw: unknown, rig: Pick<Rig, 'owned' | 'wins' | 'tours'> | nu
     ink: hex(r.ink, d.ink),
     neon: has('neon') ? hex(r.neon, '') : '',
     props: (Object.keys(PROPS) as PropKey[]).filter((k) => has(k) && Array.isArray(r.props) && r.props.includes(k)),
+    drawing: readDrawing(r.drawing),
+    cloth: hex(r.cloth, d.cloth),
   };
 }
 

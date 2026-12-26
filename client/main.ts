@@ -24,7 +24,10 @@ import { DOCK_MAX_SPEED, alongStair, approach, berthPoint, dockedAt, holdStair }
 import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, choices, createGame, isNight, refusing, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
-import { BASE_BOAT, HELM, LAMP, LIVERIES, SPOT, aboard, buildBoat, facing, lines, optionsOf, seatsOf, setBeam, type Boat } from './boatModel';
+import { BASE_BOAT, HELM, LAMP, LIVERIES, SCHEMES, SPOT, STICKER_ART, STRUNG, aboard, buildBoat, engineAlone, facing, lines, optionsOf, paintFlag, propAlone, seatsOf, setBeam, type Boat } from './boatModel';
+import { askMama } from './mama';
+import { openPad } from './pad';
+import { makeStudio, type Shot } from './studio';
 import { buildHome } from './home';
 import { HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, toWorld, walk, type Walker } from '../shared/home';
 import { installable, installed, paintInstall, setUpApp, updateReady } from './app';
@@ -41,7 +44,7 @@ import { makeLabels, type Label } from './labels';
 import { makeBirds, makeRain } from './climate';
 import { JONG_BATU_LEGEND, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
-import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANK, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type RoofKey, type StickerKey } from '../shared/rig';
+import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANK, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
 import { callTow, createTraffic, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Vessel } from '../shared/traffic';
 import { addLandmarks } from './landmarks';
 import { skyAt } from './daylight';
@@ -519,7 +522,8 @@ function syncPassengers() {
   });
 
   // Nobody can be made out from across the river.
-  for (const { root } of passengers.values()) root.visible = root.parent !== scene || Math.hypot(root.position.x - camera.position.x, root.position.z - camera.position.z) < 220;
+  const swapped = fitted().boat !== rig.boat; // no seats for them on a boat only tried on
+  for (const { root } of passengers.values()) root.visible = root.parent === boatGroup ? !swapped : root.parent !== scene || Math.hypot(root.position.x - camera.position.x, root.position.z - camera.position.z) < 220;
 
   const sos = game.overboard.map((c): Beacon => ({ x: c.fell!.x, z: c.fell!.z, kind: 3 }));
   const starts = net || race ? [] : COURSES;
@@ -1181,17 +1185,21 @@ function saveCareer() {
     localStorage.setItem(CAREER_KEY, careerText);
   } catch { /* best-effort */ }
 }
+/** Something at the workshop held up against her, not paid for: `on` is the rig with it fitted. */
+let trial: { good: Good; on: Rig } | null = null;
+/** What she is shown with. Only for looks: the rig itself is what sails. */
+const fitted = (): Rig => trial?.on ?? rig;
 /** The boat herself, from the rig: hull, engine, roof and everything about her looks. */
 function dressUp() {
-  taxi.wear(lookOf(rig));
+  taxi.wear(lookOf(fitted()));
   boat.hull = HULLS[rig.boat].shape;
-  driver.position.set(...aboard(HELM, rig.boat));
-  spotlight.position.set(...aboard(bigLamp() ? SPOT : LAMP, rig.boat));
+  driver.position.set(...aboard(HELM, fitted().boat));
+  spotlight.position.set(...aboard(bigLamp() ? SPOT : LAMP, fitted().boat));
   spotlight.angle = bigLamp() ? 0.42 : 0.32;
   home.berth(rig);
   game.roof = hasRoof(rig);
   game.seats = HULLS[rig.boat].seats;
-  neonGlow.set(rig.style.neon || '#000000').multiplyScalar(0.9);
+  neonGlow.set(fitted().style.neon || '#000000').multiplyScalar(0.9);
   document.getElementById('tune-btn')!.hidden = !rig.style.props.includes('speaker');
 }
 /** What the others have last been told of her. */
@@ -1205,7 +1213,7 @@ function showLook() {
 }
 const neonGlow = new THREE.Color();
 // The lamp on the bow, which is all the light she has after dark; the big one costs money.
-const bigLamp = () => rig.style.props.includes('spot');
+const bigLamp = () => fitted().style.props.includes('spot');
 const spotlight = new THREE.SpotLight(0xfff0cc, 0, 90, 0.32, 0.6, 1.2);
 spotlight.target.position.set(0, 0.4, 24);
 boatGroup.add(spotlight, spotlight.target);
@@ -1834,11 +1842,11 @@ nameInput?.addEventListener('keydown', (e) => {
 });
 
 // The phone: everything that is not driving lives in it, one page per app. null is put away.
-type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat' | 'garage' | 'keep' | 'inbox' | 'notice' | 'ad';
+type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat' | 'garage' | 'keep' | 'inbox' | 'notice' | 'ad' | 'hull' | 'contacts' | 'chat';
 let phonePage: Page | null = null;
 const phone = document.getElementById('phone')!;
 const phoneTitle = document.getElementById('phone-title')!;
-const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop', garage: 'My boats', keep: 'Keep my progress', inbox: 'Inbox', notice: 'Message', ad: 'Advertisement' };
+const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop', garage: 'My boats', keep: 'Keep my progress', inbox: 'Inbox', notice: 'Message', ad: 'Advertisement', hull: 'My boats', contacts: 'Messages', chat: 'mama' };
 function openPhone(page: Page | null): void {
   if ((page === 'boat') !== (phonePage === 'boat')) visitYard(page === 'boat');
   phonePage = page;
@@ -1847,12 +1855,14 @@ function openPhone(page: Page | null): void {
     canvas.focus();
     return;
   }
+  if (phone.dataset.on !== page) phone.querySelector('.phone-screen')!.scrollTop = 0;
   phoneTitle.textContent = TITLES[page];
   phone.dataset.on = page;
   for (const p of phone.querySelectorAll<HTMLElement>('[data-page]')) p.hidden = p.dataset.page !== page;
   if (page === 'settings' && settingsName) settingsName.value = myName;
   if (page === 'boat') paintYard();
   if (page === 'garage') paintGarage();
+  if (page === 'hull') paintHull();
   if (page === 'keep') {
     keepSay('');
     void paintInstall();
@@ -1866,7 +1876,7 @@ function openPhone(page: Page | null): void {
 }
 document.getElementById('phone-btn')?.addEventListener('click', () => openPhone(phonePage ? null : 'home'));
 document.getElementById('phone-close')?.addEventListener('click', () => openPhone(null));
-document.getElementById('phone-back')?.addEventListener('click', () => openPhone(phonePage === 'report' ? 'feedback' : phonePage === 'notice' ? 'inbox' : phonePage === 'boat' || phonePage === 'ad' ? null : 'home'));
+document.getElementById('phone-back')?.addEventListener('click', () => openPhone(phonePage === 'report' ? 'feedback' : phonePage === 'notice' ? 'inbox' : phonePage === 'hull' ? 'garage' : phonePage === 'chat' ? 'contacts' : phonePage === 'boat' || phonePage === 'ad' ? null : 'home'));
 document.getElementById('phone-home')?.addEventListener('click', () => openPhone(phonePage === 'home' ? null : 'home'));
 for (const b of phone.querySelectorAll<HTMLElement>('[data-app]')) b.addEventListener('click', () => openPhone(b.dataset.app as Page));
 
@@ -1938,6 +1948,31 @@ async function setUpInbox(): Promise<void> {
   };
   setTimeout(drop, 2500);
 }
+
+// Messages: one contact, who gives money when asked (client/mama.ts).
+// ponytail: the chat is forgotten with the page; upgrade path is keeping it beside the read messages.
+const chatLog = document.getElementById('chat-log')!;
+const chatText = document.getElementById('chat-text') as HTMLInputElement;
+function bubble(text: string, mine: boolean): void {
+  chatLog.append(el('p', { className: mine ? 'mine' : '' }, text));
+  document.getElementById('mama-last')!.textContent = text;
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+document.getElementById('mama')!.addEventListener('click', () => openPhone('chat'));
+document.getElementById('chat-form')!.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = chatText.value.trim();
+  if (!text) return;
+  chatText.value = '';
+  bubble(text, true);
+  const { reply, sen } = askMama(text);
+  setTimeout(() => {
+    bubble(reply, false);
+    game.score += sen;
+    saveCareer();
+  }, 900);
+});
+chatText.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }); // typing is not driving
 
 // Feedback: a form on the phone, posted to GitHub by a Worker (server/feedback.ts) so nobody needs an account.
 // Without one (VITE_FEEDBACK empty, as in dev) the buttons stay links to GitHub's own forms.
@@ -2059,16 +2094,27 @@ for (const b of phone.querySelectorAll<HTMLElement>('[data-go]')) {
 }
 
 // --- The workshop -------------------------------------------------------------
-// Hulls, engines, roofs, paint, stickers, words and lights, tried on the boat itself: the page sits beside or below
-// her and the camera comes round to look.
+// Everything for sale, a tab for each kind and a picture of each thing. A tap holds it up against the
+// boat herself (`trial`), with its price to say yes or no to; what is hers already goes straight on.
+// The page sits beside or below her and the camera comes round to look.
+const studio = makeStudio(renderer, () => calm.matches);
 let orbitWas: typeof orbit | null = null;
 let atNight = false;
+/** At the workshop: seen from the helm, and where the camera is on its way round to. */
+let fromHelm = false;
+let comeRound: number | null = null;
+canvas.addEventListener('pointerdown', () => { comeRound = null; });
+const helmBtn = document.getElementById('yard-helm')!;
+const nightBtn = document.getElementById('yard-night')!;
 function visitYard(on: boolean): void {
+  setEyes(false);
+  fromHelm = false;
+  comeRound = null;
   if (on) {
-    setEyes(false);
     orbitWas = { ...orbit };
-    Object.assign(orbit, { yaw: 2.35, pitch: 0.3, distance: innerWidth < innerHeight ? 14 : 8.5 });
+    Object.assign(orbit, { yaw: clearSide(2.35), pitch: 0.3, distance: yardDistance() });
   } else {
+    dropTrial();
     if (orbitWas) Object.assign(orbit, orbitWas);
     orbitWas = null;
     atNight = false;
@@ -2076,181 +2122,355 @@ function visitYard(on: boolean): void {
     saveCareer();
     showLook();
   }
+  for (const b of [helmBtn, nightBtn]) b.setAttribute('aria-pressed', 'false');
   document.body.classList.toggle('yard', on);
   frameYard();
+}
+/** Room for all of her, whatever her length. */
+const yardDistance = () => (innerWidth < innerHeight ? 14 : 9.5) * Math.max(1, HULLS[fitted().boat].shape.length * 0.92);
+/** That way round, or the same from her other side if the workshop itself is in the way. */
+function clearSide(yaw: number): number {
+  const s = nearestService('workshop', boat.pos[0], boat.pos[2]);
+  const off = (y: number) => Math.hypot(boat.pos[0] - Math.sin(camHeading + y) * 10 - s.x, boat.pos[2] - Math.cos(camHeading + y) * 10 - s.z);
+  return off(yaw) >= off(-yaw) ? yaw : -yaw;
 }
 /** Keep the boat in the part of the screen the page leaves free. */
 function frameYard(): void {
   const [w, h] = [innerWidth, innerHeight];
   if (!orbitWas) camera.clearViewOffset();
   else if (w < h) camera.setViewOffset(w, h, 0, h * 0.27, w, h);
-  else camera.setViewOffset(w, h, w * 0.16, 0, w, h);
+  else camera.setViewOffset(w, h, w * 0.2, 0, w, h);
 }
+helmBtn.addEventListener('click', () => {
+  fromHelm = !fromHelm;
+  helmBtn.setAttribute('aria-pressed', String(fromHelm));
+});
+nightBtn.addEventListener('click', () => {
+  atNight = !atNight;
+  nightBtn.setAttribute('aria-pressed', String(atNight));
+  paintTime();
+});
 document.getElementById('yard')!.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }); // typing is not driving
-const NEONS = { '': 'Off', '#22e6ff': 'Cyan', '#ff2fb3': 'Pink', '#7dff3a': 'Lime', '#8a4dff': 'Violet', '#ff5a1f': 'Orange', '#ffd23f': 'Gold' };
-function paintYard(): void {
-  const { style, owned } = rig;
-  const page = document.getElementById('yard')!;
-  const change = (again = true) => {
+
+/** Something to have: `fit` puts it on, or takes it off if it is on already. */
+interface Good {
+  key: string;
+  name: string;
+  price: number;
+  on: boolean;
+  fit: (r: Rig) => void;
+  /** What paying makes hers for good; left out when it is used up, or free. */
+  buys?: string;
+  about?: string;
+  /** Why she cannot have it yet, or ''. */
+  no?: string;
+  shot?: Shot | HTMLCanvasElement;
+  /** Where the camera goes to look at it, and how many times as far off as usual. */
+  view?: number;
+  back?: number;
+}
+const hers = (g: Good) => !g.price || (!!g.buys && rig.owned.includes(g.buys));
+const purseNote = () => (game.score < 0 ? `You owe ${bnd(-game.score)}` : `You have ${bnd(game.score)}`);
+/** Hold it up against her: on a copy of the rig, so that nothing is spent or saved. */
+function holdUp(good: Good): void {
+  const on = structuredClone(rig);
+  if (good.buys && !on.owned.includes(good.buys)) on.owned.push(good.buys);
+  good.fit(on);
+  trial = { good, on };
+}
+function dropTrial(): void {
+  if (!trial) return;
+  trial = null;
+  dressUp();
+  paintDeal();
+}
+/** Anything about the rig has changed: put it on her, and keep it. */
+function refit(): void {
+  if (trial && trial.on.boat === rig.boat) holdUp(trial.good);
+  else trial = null; // paint is for the boat she has
+  dressUp();
+  saveCareer();
+  paintDeal();
+}
+function tap(good: Good): void {
+  if (trial?.good.key === good.key) dropTrial();
+  else if (hers(good) && !good.no) {
+    trial = null;
+    good.fit(rig);
+    refit();
+  } else {
+    holdUp(good);
     dressUp();
-    saveCareer();
-    if (again) paintYard();
-  };
-  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: object = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
-    const e = document.createElement(tag);
-    Object.assign(e, props);
-    e.append(...kids);
-    return e;
-  };
-  const head = (text: string, note = '') => el('h3', {}, text, el('small', {}, note));
-  const pick = (label: string, on: boolean, act: () => void, price = '', off = false) => {
-    const b = el('button', { type: 'button', className: on ? '' : 'ghost', onclick: act }, label, ...(price ? [el('small', {}, price)] : []));
-    b.setAttribute('aria-pressed', String(on));
-    b.disabled = off;
+    paintDeal();
+  }
+  const { view } = good;
+  if (view !== undefined) comeRound = clearSide(view);
+  if (orbitWas && !eyes) orbit.distance = yardDistance() * (good.back ?? 1);
+  paintYard();
+  document.querySelector('#yard .trying')?.scrollIntoView({ block: 'nearest' });
+}
+/** The question under the page: buy what is on trial, or not. */
+function paintDeal(): void {
+  const bar = document.getElementById('deal')!;
+  bar.hidden = !trial;
+  if (!trial) return;
+  const { good } = trial;
+  const short = hers(good) ? 0 : good.price - game.score;
+  document.getElementById('deal-name')!.textContent = good.name;
+  document.getElementById('deal-note')!.textContent = good.no ? `Only a look: ${good.no}` : short > 0 ? `${purseNote()}, ${bnd(short)} short` : `${purseNote()}, ${bnd(-short)} after`;
+  const yes = document.getElementById('deal-yes') as HTMLButtonElement;
+  yes.disabled = !!good.no || short > 0;
+  yes.textContent = hers(good) ? 'Fit it' : `Buy for ${bnd(good.price)}`;
+}
+document.getElementById('deal-no')!.addEventListener('click', () => {
+  dropTrial();
+  paintYard();
+});
+document.getElementById('deal-yes')!.addEventListener('click', () => {
+  if (!trial) return;
+  const { good } = trial;
+  if (good.no || !pay(good.price)) return;
+  trial = null;
+  if (good.buys) rig.owned.push(good.buys);
+  good.fit(rig);
+  refit();
+  paintYard();
+});
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: object = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  e.append(...kids);
+  return e;
+};
+/** A picture drawn flat, for what is not a model. */
+function flat(draw: (x: CanvasRenderingContext2D) => void): HTMLCanvasElement {
+  const c = el('canvas', { width: 300, height: 200 });
+  draw(c.getContext('2d')!);
+  return c;
+}
+const emblem = (icon: string) => flat((x) => {
+  x.font = '110px system-ui, sans-serif';
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.fillText(icon, 150, 108);
+});
+/** Her as she would look with this done to her. */
+const shotOf = (change: (r: Rig) => void, more: Partial<Shot> = {}): Shot => {
+  const r = structuredClone(rig);
+  change(r);
+  const look = lookOf(r);
+  return { key: JSON.stringify([look, more]), look, ...more };
+};
+/** How any boat of hers looks, or a new one. */
+const lookFor = (k: HullKey): BoatLook => lookOf(k === rig.boat ? rig : { ...rig, ...parkedOf(rig, k), boat: k });
+const NEONS = { '#22e6ff': 'Cyan', '#ff2fb3': 'Pink', '#7dff3a': 'Lime', '#8a4dff': 'Violet', '#ff5a1f': 'Orange', '#ffd23f': 'Gold', '#ff2a2a': 'Red', '#f4f8ff': 'White' };
+/** Camera places: at her bow, abeam, and off her quarter. */
+const [BOW, SIDE, QUARTER] = [2.35, 1.75, 0.75];
+const FORWARD: PropKey[] = ['spot', 'fruit', 'cat', 'figurehead'];
+const swap = <T>(list: T[], one: T): T[] => (list.includes(one) ? list.filter((o) => o !== one) : [...list, one]);
+
+const goods = {
+  hull: () => (Object.keys(HULLS) as HullKey[]).map((k): Good => ({
+    key: k, name: HULLS[k].name, about: HULLS[k].about, price: HULLS[k].price, buys: k, on: rig.boat === k, no: rig.boat === k ? '' : boatBlocked(k), view: BOW,
+    fit: (r) => takeOut(r, k), shot: { key: JSON.stringify(lookFor(k)), look: lookFor(k) },
+  })),
+  engine: () => (Object.keys(ENGINES) as EngineKey[]).map((k): Good => {
+    const { name: label, price, power, thirst } = ENGINES[k];
+    const paint = { ...BASE_BOAT.paint, ...rig.style.paint };
+    return {
+      key: k, name: label, price, buys: k, on: rig.engine === k, view: QUARTER, fit: (r) => { r.engine = k; },
+      about: power === 1 ? 'standard' : `${power > 1 ? 'faster' : 'slower'}, ${thirst > 1 ? 'thirstier' : 'sips fuel'}`,
+      shot: { key: `${k}${paint.cowl}${paint.flash}`, model: () => engineAlone(k, paint), yaw: 0.85, pitch: 0.15 },
+    };
+  }),
+  roof: () => (Object.keys(ROOFS) as RoofKey[]).map((k): Good => ({
+    key: `roof-${k}`, name: ROOFS[k].name, price: ROOFS[k].price, buys: k, on: rig.roof === k, view: BOW, fit: (r) => { r.roof = k; }, shot: shotOf((r) => { r.roof = k; }),
+  })),
+  scheme: () => SCHEMES.map(({ name, paint }): Good => {
+    const mine = Object.fromEntries(Object.entries(paint).filter(([k]) => k in PAINTS));
+    return { key: `paint-${name}`, name, price: 0, on: JSON.stringify(rig.style.paint) === JSON.stringify(mine), fit: (r) => { r.style.paint = mine; }, shot: shotOf((r) => { r.style.paint = mine; r.style.props = []; }) };
+  }),
+  sticker: (keys: StickerKey[]) => keys.map((k): Good => {
+    const needs = stickerNeeds(k, rig);
+    return {
+      key: k, name: needs ? STICKERS[k].name.replace(/^\S+/, '🔒') : STICKERS[k].name, price: 0, on: rig.style.sticker === k, no: needs, view: SIDE,
+      fit: (r) => { r.style.sticker = r.style.sticker === k ? '' : k; },
+      shot: flat((x) => {
+        x.fillStyle = { ...BASE_BOAT.paint, ...rig.style.paint }.strake;
+        x.fillRect(0, 0, 300, 200);
+        // The end by the bow, or all of it would be too small to make out.
+        x.translate(10, 28);
+        x.scale(k === 'own' ? 1 : 0.56, 0.56); // that one is drawn narrow, to come out right on the boat
+        STICKER_ART[k](x, rig.style.ink, rig.style.drawing);
+      }),
+    };
+  }),
+  neon: () => Object.entries(NEONS).map(([k, name]): Good => ({
+    key: k, name, price: NEON_PRICE, buys: 'neon', on: rig.style.neon === k, view: BOW, fit: (r) => { r.style.neon = r.style.neon === k ? '' : k; }, shot: shotOf((r) => { r.style.neon = k; r.style.props = []; }, { glow: k, yaw: 1.15, pitch: 0.12 }),
+  })),
+  prop: (keys: PropKey[]) => keys.map((k): Good => ({
+    key: k, name: PROPS[k].name, price: PROPS[k].price, buys: k, on: rig.style.props.includes(k), view: STRUNG.includes(k) ? SIDE : FORWARD.includes(k) ? BOW : QUARTER, back: k === 'banner' ? 1.4 : 1,
+    fit: (r) => { r.style.props = swap(r.style.props, k); },
+    shot: STRUNG.includes(k) ? shotOf((r) => { r.style.props = [k]; }, { yaw: 1.2 })
+      : { key: `${k}${JSON.stringify([rig.style.paint, k === 'banner' && [rig.style.drawing, rig.style.cloth, rig.style.ink]])}`, model: () => propAlone(k, rig.style), yaw: k === 'figurehead' ? 1.1 : k === 'banner' || k === 'rods' ? 0.9 : 0.5, pitch: 0.2 },
+  })),
+  vest: (): Good[] => [{
+    key: 'vest', name: 'Life vest', about: `${rig.vests} of ${MAX_VESTS} in the locker`, price: VEST_PRICE, on: false, no: rig.vests >= MAX_VESTS ? 'the locker is full' : '', fit: (r) => { r.vests++; }, shot: emblem('🦺'),
+  }],
+};
+function shelf(list: Good[]): HTMLElement {
+  return el('div', { className: 'goods' }, ...list.map((g) => {
+    const trying = trial?.good.key === g.key;
+    const b = el('button', { type: 'button', className: `ghost good${trying ? ' trying' : ''}`, onclick: () => tap(g) },
+      ...(g.shot ? [g.shot instanceof HTMLCanvasElement ? g.shot : studio.picture(g.shot)] : []),
+      el('b', {}, g.name),
+      ...(g.about ? [el('small', {}, g.about)] : []),
+      el('small', { className: 'tag' }, trying ? 'Trying it' : g.on ? '✓ On her' : g.no || (g.price ? hers(g) ? 'Yours' : bnd(g.price) : 'Free')));
+    b.setAttribute('aria-pressed', String(g.on));
     return b;
-  };
-  /** Buy it the first time; after that it is on or off. */
-  const own = (key: string, price: number): boolean => {
-    if (!owned.includes(key) && pay(price)) owned.push(key);
-    return owned.includes(key);
-  };
-  const dear = (key: string, price: number) => !owned.includes(key) && game.score < price;
+  }));
+}
+const TABS = { boat: '🛶 Boat', engine: '⚙️ Engine', roof: '⛱️ Roof', paint: '🎨 Paint', sticker: '🔥 Stickers', drawing: '✏️ Draw', neon: '💡 Neon', props: '🎒 On board', vests: '🦺 Vests' };
+type Tab = keyof typeof TABS;
+let tab: Tab = 'boat';
+function paintYard(): void {
+  const { style } = rig;
+  const page = document.getElementById('yard')!;
   const colour = (label: string, value: string, set: (v: string) => void) => {
-    // `input` fires all the way along a drag: she is repainted at most once a frame.
+    // `input` fires all the way along a drag: she is repainted at most once a frame, the pictures when it is done.
     let due = 0;
-    const box = el('input', { type: 'color', value, oninput: () => {
+    const box = el('input', { type: 'color', value, onchange: paintYard, oninput: () => {
       set(box.value);
       cancelAnimationFrame(due);
-      due = requestAnimationFrame(() => change(false));
+      due = requestAnimationFrame(refit);
     } });
     return el('label', { className: 'swatch' }, box, label);
   };
   const words = (label: string, key: 'name' | 'words') => {
     const box = el('input', { type: 'text', maxLength: NAME_LENGTH, value: style[key], autocomplete: 'off', oninput: () => {
       style[key] = box.value;
-      change(false);
+      refit();
     } });
     return el('label', {}, label, box);
   };
-  /** Hulls, engines and roofs: one of a kind is on her at a time. */
-  const kinds = <K extends string>(list: Record<K, { name: string; price: number; about?: string }>, on: K, fit: (k: K) => void, blocked = (_: K) => '') => (Object.keys(list) as K[]).map((k) => {
-    const { name: label, price, about } = list[k];
-    return pick(label, on === k, () => {
-      if (on === k || !own(k, price)) return;
-      fit(k);
-      change();
-    }, blocked(k) || [about, owned.includes(k) ? '' : bnd(price)].filter(Boolean).join(' · '), !!blocked(k) || dear(k, price));
-  });
-  const engines = Object.fromEntries((Object.keys(ENGINES) as EngineKey[]).map((k) => {
-    const { name: label, price, power, thirst } = ENGINES[k];
-    return [k, { name: label, price, about: power === 1 ? 'standard' : `${power > 1 ? 'faster' : 'slower'}, ${thirst > 1 ? 'thirstier' : 'sips fuel'}` }];
-  })) as Record<EngineKey, { name: string; price: number; about: string }>;
+  const paddled = !!HULLS[rig.boat].paddled;
   const paints = { ...BASE_BOAT.paint, ...style.paint };
-  const tins = LIVERIES.map((l, i) => {
-    const all = { ...BASE_BOAT.paint, ...l };
-    const b = el('button', { type: 'button', className: 'tin', onclick: () => {
-      style.paint = Object.fromEntries(Object.entries(l).filter(([k]) => k in PAINTS));
-      change();
-    } });
-    b.style.background = `linear-gradient(${all.strake} 45%, ${all.stripe} 45% 56%, ${all.band} 56%)`;
-    b.setAttribute('aria-label', `Paint scheme ${i + 1}`);
+  const drawn = () => {
+    const c = el('canvas', { width: 480, height: 320, className: 'drawn' });
+    paintFlag(c.getContext('2d')!, style);
+    return c;
+  };
+  const shelves: Record<Tab, () => (Node | string)[]> = {
+    boat: () => [shelf(goods.hull())],
+    engine: () => [shelf(goods.engine())],
+    roof: () => [el('div', { className: 'hint' }, HULLS[rig.boat].roofed ? 'She has a canopy of her own.' : 'Nobody boards an open boat in the rain.'), shelf(goods.roof())],
+    paint: () => [shelf(goods.scheme()), el('h3', {}, 'Mix your own'), el('div', { className: 'pair' }, ...(Object.keys(PAINTS) as PaintKey[]).map((k) => colour(PAINTS[k], paints[k], (v) => { style.paint[k] = v; })))],
+    sticker: () => [
+      el('div', { className: 'pair' }, words('On her sides', 'words'), words('On the board inside', 'name')),
+      colour('Stickers and lettering', style.ink, (v) => { style.ink = v; }),
+      shelf(goods.sticker((Object.keys(STICKERS) as StickerKey[]).filter((k) => k !== 'own'))),
+    ],
+    drawing: () => [
+      el('div', { className: 'pair' }, drawn(), el('div', { className: 'stack' },
+        el('button', { type: 'button', onclick: () => openPad(style.drawing, style.cloth, (d) => {
+          style.drawing = d;
+          refit();
+          // Somewhere to see it: the flag, held up if it is not hers yet.
+          if (d && !style.props.includes('banner') && style.sticker !== 'own' && trial?.good.key !== 'banner') tap(goods.prop(['banner'])[0]);
+          comeRound = clearSide(QUARTER);
+          paintYard();
+        }) }, style.drawing ? '✏️ Change it' : '✏️ Draw a logo'),
+        colour('Cloth', style.cloth, (v) => { style.cloth = v; }))),
+      el('div', { className: 'hint' }, 'Draw with your finger, then fly it or stick it on. Each boat has a drawing of her own.'),
+      shelf([...goods.prop(['banner']), ...goods.sticker(['own']).map((g) => ({ ...g, name: 'On her sides', no: style.drawing ? '' : 'draw something first' }))]),
+    ],
+    neon: () => [shelf(goods.neon())],
+    props: () => [shelf(goods.prop((Object.keys(PROPS) as PropKey[]).filter((k) => k !== 'banner')))],
+    vests: () => [el('div', { className: 'hint' }, 'The river police fine you for every passenger without one.'), shelf(goods.vest())],
+  };
+  const shown = (Object.keys(TABS) as Tab[]).filter((k) => !paddled || (k !== 'engine' && k !== 'roof'));
+  if (!shown.includes(tab)) tab = 'boat';
+  const [screen, row] = [page.parentElement!, page.querySelector('.tabs')];
+  const [down, along] = [screen.scrollTop, row?.scrollLeft ?? 0];
+  const tabs = el('div', { className: 'tabs' }, ...shown.map((k) => {
+    const b = el('button', { type: 'button', className: 'ghost', onclick: () => {
+      if (tab === k) return;
+      dropTrial();
+      tab = k;
+      paintYard();
+      screen.scrollTop = 0;
+      page.querySelector('.tabs [aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    } }, TABS[k]);
+    b.setAttribute('aria-pressed', String(k === tab));
     return b;
-  });
-  const night = pick(atNight ? '☀️ Back to daylight' : '🌙 See her at night', atNight, () => {
-    atNight = !atNight;
-    paintTime();
-    paintYard();
-  });
-  const scroll = page.parentElement!.scrollTop;
-  page.replaceChildren(
-    night,
-    head('Boat', game.score < 0 ? `you owe ${bnd(-game.score)}` : `you have ${bnd(game.score)}`),
-    ...kinds(HULLS, rig.boat, (k) => takeOut(rig, k), boatBlocked),
-    ...(HULLS[rig.boat].paddled ? [] : [
-      head('Engine'),
-      el('div', { className: 'pair' }, ...kinds(engines, rig.engine, (k) => { rig.engine = k; })),
-      head('Roof', HULLS[rig.boat].roofed ? 'she has a canopy of her own' : 'nobody boards an open boat in the rain'),
-      el('div', { className: 'pair three' }, ...kinds(ROOFS, rig.roof, (k) => { rig.roof = k; })),
-    ]),
-    head('Life vests', `${rig.vests} of ${MAX_VESTS} in the locker`),
-    el('button', { type: 'button', className: 'ghost', disabled: rig.vests >= MAX_VESTS || game.score < VEST_PRICE, onclick: () => {
-      if (pay(VEST_PRICE)) rig.vests++;
-      change();
-    } }, '🦺 Buy a life vest', el('small', {}, bnd(VEST_PRICE))),
-    head('Paint', 'free'),
-    el('div', { className: 'tins' }, ...tins),
-    el('div', { className: 'pair' }, ...(Object.keys(PAINTS) as PaintKey[]).map((k) => colour(PAINTS[k], paints[k], (v) => { style.paint[k] = v; }))),
-    head('Sticker', 'free'),
-    el('div', { className: 'pair' }, pick('None', !style.sticker, () => { style.sticker = ''; change(); }), ...(Object.keys(STICKERS) as StickerKey[]).map((k) => {
-      const needs = stickerNeeds(k, rig);
-      return pick(needs ? STICKERS[k].name.replace(/^\S+/, '🔒') : STICKERS[k].name, style.sticker === k, () => { style.sticker = k; change(); }, needs, !!needs);
-    })),
-    colour('Sticker and lettering', style.ink, (v) => { style.ink = v; }),
-    words('On her sides', 'words'),
-    words('On the board inside', 'name'),
-    head('Neon', owned.includes('neon') ? 'yours' : bnd(NEON_PRICE)),
-    el('div', { className: 'pair three' }, ...Object.entries(NEONS).map(([k, name]) => {
-      const b = pick(name, style.neon === k, () => {
-        if (k && !own('neon', NEON_PRICE)) return;
-        style.neon = k;
-        change();
-      }, '', !!k && dear('neon', NEON_PRICE));
-      if (k) b.style.borderBottom = `4px solid ${k}`;
-      return b;
-    })),
-    head('On board'),
-    el('div', { className: 'pair' }, ...(Object.keys(PROPS) as PropKey[]).map((k) => {
-      const on = style.props.includes(k);
-      return pick(PROPS[k].name, on, () => {
-        if (!own(k, PROPS[k].price)) return;
-        style.props = on ? style.props.filter((o) => o !== k) : [...style.props, k];
-        change();
-      }, owned.includes(k) ? '' : bnd(PROPS[k].price), dear(k, PROPS[k].price));
-    })),
-  );
-  page.parentElement!.scrollTop = scroll;
+  }));
+  page.replaceChildren(tabs, ...shelves[tab]());
+  phoneTitle.textContent = `${TITLES.boat} · ${game.score < 0 ? 'owe ' : ''}${bnd(Math.abs(game.score))}`;
+  screen.scrollTop = down;
+  tabs.scrollLeft = along;
 }
 
 /** Why she cannot change to that boat now, or ''. */
 const boatBlocked = (k: HullKey) => (seatsFree(game) < game.seats && HULLS[k].seats < game.seats ? 'drop your passengers off first' : '');
-/** Every kind of boat: hers to take out, or to buy, at home or at a workshop. */
-function paintGarage(): void {
+/** Whether boats can be bought and changed here: at home or at a workshop. */
+function atBoats(): { here: boolean; yard: boolean } {
   const [x, z] = [boat.pos[0], boat.pos[2]];
   const yard = serviceAt(x, z, 0)?.kind === 'workshop';
-  const here = !net && (!!ashore || atHome(x, z, 0)) || yard;
-  document.getElementById('garage-note')!.textContent = `${game.score < 0 ? `You owe ${bnd(-game.score)}` : `You have ${bnd(game.score)}`}. ${here ? 'Those you are not using lie at your jetty.' : 'Buy boats or change over at home or at a workshop.'}`;
+  return { yard, here: yard || (!net && (!!ashore || atHome(x, z, 0))) };
+}
+/** Every kind of boat, hers or to buy: a tap opens one. */
+function paintGarage(): void {
+  document.getElementById('garage-note')!.textContent = `${purseNote()}. ${atBoats().here ? 'Those you are not using lie at your jetty.' : 'Look at any of them here; buy or change over at home or at a workshop.'}`;
   document.getElementById('garage-list')!.replaceChildren(...(Object.keys(HULLS) as HullKey[]).map((k) => {
-    const { name: label, about, price } = HULLS[k];
     const [mine, out] = [rig.owned.includes(k), rig.boat === k];
-    const card = document.createElement('div');
-    card.className = 'race-card';
-    const [name, note, go] = [document.createElement('b'), document.createElement('span'), document.createElement('button')];
-    name.textContent = label;
-    note.textContent = about;
-    go.type = 'button';
-    go.textContent = out ? 'In use' : mine ? 'Take out' : bnd(price);
-    if (!mine) go.setAttribute('aria-label', `Buy the ${label} for ${bnd(price)}`);
-    go.disabled = out || !here || (mine ? !!boatBlocked(k) : game.score < price);
-    go.addEventListener('click', () => {
-      if (!mine) {
-        if (!pay(price)) return;
-        rig.owned.push(k);
-        home.berth(rig);
-        say(`The ${label.toLowerCase()} is yours: she is at your jetty`, 5);
-      } else if (yard) {
-        takeOut(rig, k);
-        dressUp();
-        showLook();
-      } else {
-        castOff(k);
-        return openPhone(null);
-      }
-      saveCareer();
-      paintGarage();
-    });
-    card.append(name, note, go);
+    const look = lookFor(k);
+    const card = el('button', { type: 'button', className: 'ghost good', onclick: () => {
+      viewed = k;
+      openPhone('hull');
+    } }, studio.picture({ key: JSON.stringify(look), look }), el('b', {}, HULLS[k].name), el('small', {}, HULLS[k].about), el('small', { className: 'tag' }, out ? '✓ In use' : mine ? 'Yours' : bnd(HULLS[k].price)));
+    card.setAttribute('aria-pressed', String(out));
     return card;
   }));
+}
+/** One boat, turning, with what there is to know and do about her. */
+let viewed: HullKey = 'plank';
+function paintHull(): void {
+  const k = viewed;
+  const { name: label, about, price, seats, paddled, roofed } = HULLS[k];
+  const [mine, out, { here, yard }] = [rig.owned.includes(k), rig.boat === k, atBoats()];
+  phoneTitle.textContent = label;
+  studio.turn(document.getElementById('hull-view') as HTMLCanvasElement, lookFor(k));
+  const kept = out ? rig : parkedOf(rig, k);
+  document.getElementById('hull-about')!.textContent = about;
+  document.getElementById('hull-facts')!.replaceChildren(...[
+    `👥 ${seats || 'No'} passengers`,
+    paddled ? '🛶 Paddles, no fuel' : `⚙️ ${ENGINES[kept.engine].name}`,
+    roofed || (!paddled && kept.roof !== 'none') ? '⛱️ Roofed' : '🌧️ Open to the rain',
+    ...(mine ? [`🔧 Hull ${Math.round(kept.hull)}%`, ...(paddled ? [] : [`⛽ Tank ${Math.round((kept.fuel / TANK) * 100)}%`])] : []),
+  ].map((t) => el('span', {}, t)));
+  const [short, why] = [price - game.score, out ? '' : !here ? 'Buy boats or change over at home or at a workshop' : mine ? boatBlocked(k) : ''];
+  document.getElementById('hull-note')!.textContent = why || (mine ? '' : short > 0 ? `${purseNote()}, ${bnd(short)} short` : `${purseNote()}, ${bnd(-short)} after`);
+  const go = document.getElementById('hull-go') as HTMLButtonElement;
+  go.textContent = out ? 'In use' : mine ? 'Take her out' : `Buy for ${bnd(price)}`;
+  go.disabled = out || !!why || (!mine && short > 0);
+  go.onclick = () => {
+    if (!mine) {
+      if (!pay(price)) return;
+      rig.owned.push(k);
+      home.berth(rig);
+      say(`The ${label.toLowerCase()} is yours: she is at your jetty`, 5);
+    } else if (yard) {
+      takeOut(rig, k);
+      dressUp();
+      showLook();
+    } else {
+      castOff(k);
+      return openPhone(null);
+    }
+    saveCareer();
+    paintHull();
+  };
 }
 document.getElementById('garage-home')!.addEventListener('click', goHome);
 
@@ -2874,7 +3094,6 @@ function setEyes(on: boolean): void {
   document.getElementById('view-btn')!.setAttribute('aria-pressed', String(on));
 }
 function toggleEyes(): void {
-  if (orbitWas) return; // at the workshop one looks at her
   firstPerson = !firstPerson;
   say(firstPerson ? 'Through your own eyes. Drag to look round' : 'From behind');
 }
@@ -2955,7 +3174,12 @@ function stepAshore(a: Ashore, dt: number, throttle: number, steer: number): voi
 const [eyeAt, level, look] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Quaternion()];
 const UP = new THREE.Vector3(0, 1, 0);
 function aimCamera(heading: number): void {
-  setEyes(!orbitWas && (firstPerson || (!!ashore && indoors(ashore.w.u, ashore.w.v))));
+  setEyes(orbitWas ? fromHelm : firstPerson || (!!ashore && indoors(ashore.w.u, ashore.w.v)));
+  if (orbitWas && comeRound !== null && !eyes) {
+    const off = Math.atan2(Math.sin(comeRound - orbit.yaw), Math.cos(comeRound - orbit.yaw));
+    orbit.yaw += off * 0.14;
+    if (Math.abs(off) < 0.01) comeRound = null;
+  }
   walker.root.visible = !!ashore && !eyes;
   const facing = ashore ? ashore.yaw + HOME.yaw : heading;
   if (ashore) camHeading = facing;
@@ -3002,7 +3226,7 @@ function frame() {
   }
 
   if (phonePage === 'boat' && serviceAt(boat.pos[0], boat.pos[2], 0)?.kind !== 'workshop') openPhone(null); // she has left
-  if (taxi.options.wear !== wearOf(rig.hull)) {
+  if (taxi.options.wear !== wearOf(fitted().hull)) {
     dressUp();
     showLook();
   }
@@ -3019,7 +3243,7 @@ function frame() {
   boatGroup.position.set(boat.pos[0], boat.pos[1], boat.pos[2]);
   boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
   boatGroup.updateMatrixWorld();
-  setHull(boatGroup.matrixWorld, HULLS[rig.boat].shape, neonGlow, bigLamp() ? 1 : 0.6);
+  setHull(boatGroup.matrixWorld, HULLS[fitted().boat].shape, neonGlow, bigLamp() ? 1 : 0.6);
   spotlight.intensity = (bigLamp() ? 420 : 170) * (1 - day);
   setBeam(1 - day);
   updateOcean(sea, boat.pos[0], boat.pos[2], [wake, ...[...remoteBoats.values(), ...rivals].map((r) => r.wake), ...trafficWakes()]);
@@ -3053,6 +3277,7 @@ function frame() {
   drawRain(t, camera.position, wetness, day);
   splash.draw(t, day, renderer.domElement.height);
 
+  studio.step(dt);
   render();
 }
 
