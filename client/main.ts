@@ -771,7 +771,12 @@ const vestButton = () => {
   return n ? [{ label: `🦺 Hand out ${n} life vest${n > 1 ? 's' : ''}`, act: () => handOutVests(rig, game.aboard) }] : [];
 };
 
+/** Seconds she has lain on her side or upside down, and how many before help is offered. */
+let capsized = 0;
+const CAPSIZED_FOR = 3;
+
 function currentPanel(): Panel | null {
+  if (capsized > CAPSIZED_FOR && !rescue) return { title: 'Capsized!', note: 'Your boat has turned over', buttons: [{ label: '🔄 Turn her upright', act: levelBoat }] };
   if (raceNews) return { title: 'Race finished', note: raceNews, buttons: [{ label: 'Close', act: () => { raceNews = ''; } }] };
   if (rig.fuel <= 0 && !rescue && !traffic.tow) {
     return { title: 'Out of fuel', note: 'They tow you to the nearest station', buttons: [{ label: '🛟 Call river assistance', price: 'free', act: () => callForHelp('fuel') }] };
@@ -1590,6 +1595,12 @@ function place(p: SpawnPose) {
   predictor.reset(Infinity); // what the server says until it has moved the boat is old news
   net?.sendSpawn(p, (at) => predictor.reset(at));
 }
+/** Level the boat in place, keeping its x/z and its heading, for when it is flipped or rolled. */
+function levelBoat() {
+  const { q, pos } = boat;
+  place({ x: pos[0], z: pos[2], yaw: Math.atan2(2 * (q[3] * q[1] + q[0] * q[2]), 1 - 2 * (q[1] * q[1] + q[0] * q[0])) });
+  capsized = 0;
+}
 place(savedPose() ?? CENTER);
 addEventListener('beforeunload', () => { savePose(); saveCareer(); });
 setInterval(() => { savePose(); saveCareer(); }, 3000);
@@ -2091,12 +2102,8 @@ resetPosBtn?.addEventListener('click', () => {
   openPhone(null);
 });
 
-// Reset rotation: level the boat in place, keeping its x/z and its heading, for
-// when a collision leaves it flipped or rolled.
-const resetRotBtn = document.getElementById('settings-reset-rot');
-resetRotBtn?.addEventListener('click', () => {
-  const yaw = Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] * boat.q[1] + boat.q[0] * boat.q[0]));
-  place({ x: boat.pos[0], z: boat.pos[2], yaw });
+document.getElementById('settings-reset-rot')?.addEventListener('click', () => {
+  levelBoat();
   openPhone(null);
 });
 
@@ -2365,6 +2372,7 @@ function tick(input: BoatInput) {
   // Tied up while she is worked on.
   if (phonePage === 'boat' && !input.throttle) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
   containBoat(boat);
+  capsized = 1 - 2 * (boat.q[0] ** 2 + boat.q[2] ** 2) < 0.2 ? capsized + STEP : 0;
   emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
   for (const d of debris) {
     stepBody(d.spec, d.body, STEP, sea, debrisWater);
