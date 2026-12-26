@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { halfBeam } from '../shared/boat';
-import { HULLS, type HullKey, type Look, type PropKey, type StickerKey } from '../shared/rig';
-import { Solid, baked, place, type V } from './solid';
+import { HULLS, type EngineKey, type HullKey, type Look, type PropKey, type RoofKey, type StickerKey } from '../shared/rig';
+import { buildPerson } from './people';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { PAINT, Solid, baked, place, type V } from './solid';
 
 // The water taxi, built from parts. A real Kampong Ayer boat is a long narrow plank hull
 // with varnished gunwales and painted side bands. Slatted benches run down both sides, so
@@ -18,7 +20,7 @@ import { Solid, baked, place, type V } from './solid';
 // To add an option, add a function to PARTS. To add a slot, add a key: `buildBoat`, `fit`
 // and the Storybook controls all iterate the table. Parts are drawn for the standard hull, 8 m
 // by 1.5 m, and stretched to the size of the one chosen (HULLS in shared/rig.ts), which the
-// physics, client/ocean.ts and the seats (`aboard`) go by too.
+// physics, client/ocean.ts and the seats (`seatsOf`) go by too. A racing crew is not stretched.
 //
 // Boat space: bow +z, up +y, y = 0 at the resting waterline, metres.
 
@@ -76,7 +78,8 @@ const grain = (color: string, i: number, row: number): THREE.Color => {
 
 type Part = (p: BoatPaint, o: BoatOptions) => THREE.Object3D;
 
-function hull(p: BoatPaint): THREE.Object3D {
+/** `planked`, or moulded in one smooth piece. */
+function hull(p: BoatPaint, planked = true): THREE.Object3D {
   const s = new Solid();
   const skin = (a: V, b: V, c: V, d: V, color: THREE.ColorRepresentation) => s.quad(d, c, b, a, color);
   const seam = new THREE.Color(p.strake).multiplyScalar(0.45);
@@ -85,7 +88,7 @@ function hull(p: BoatPaint): THREE.Object3D {
     const [ia, ic] = [section(i / T, 0.045), section((i + 1) / T, 0.045)];
     // Side strakes, top to bottom: two varnished planks with the seam between, pinstripe, livery band.
     const cuts = [0, 0.235, 0.25, 0.42, 0.5, 1];
-    const colors = [grain(p.strake, i, 0), seam, grain(p.strake, i, 1), p.stripe, p.band];
+    const colors = planked ? [grain(p.strake, i, 0), seam, grain(p.strake, i, 1), p.stripe, p.band] : [p.strake, p.strake, p.strake, p.stripe, p.band];
     for (let k = 0; k < colors.length; k++) {
       const [a0, a1, c0, c1] = [mix(a.gun, a.chine, cuts[k]), mix(a.gun, a.chine, cuts[k + 1]), mix(c.gun, c.chine, cuts[k]), mix(c.gun, c.chine, cuts[k + 1])];
       skin(a1, c1, c0, a0, colors[k]);
@@ -164,6 +167,75 @@ function racerHull(p: BoatPaint): THREE.Object3D {
   return g;
 }
 
+/** A white steel rail on stanchions round the gunwale, from station t0 to t1 on both sides. */
+function rail(s: Solid, t0: number, t1: number, h: number): void {
+  const n = 12;
+  const at = (side: number, i: number, y: number): V => {
+    const l = lines(t0 + ((t1 - t0) * i) / n);
+    return [side * Math.max(0.02, l.b - 0.05), l.top + y, l.z];
+  };
+  for (const side of [-1, 1]) {
+    for (const y of [h, h * 0.5]) s.tube(Array.from({ length: n + 1 }, (_, i) => at(side, i, y)), Array(n + 1).fill(y === h ? 0.016 : 0.01), '#e8eaea', 6);
+    for (let i = 0; i <= n; i += 3) s.rod(at(side, i, 0), at(side, i, h), 0.014, 0.014, '#e8eaea', 6);
+  }
+}
+
+/** The speedboat: moulded fibreglass, a raked screen across the bow and a pulpit rail. */
+function speedHull(p: BoatPaint): THREE.Object3D {
+  const g = hull(p, false);
+  const s = new Solid();
+  const n = 8;
+  const base = lines(0.78);
+  // The screen curves round from side to side.
+  const at = (i: number, k: number): V => {
+    const u = (i / n) * 2 - 1;
+    return [u * base.b * (0.94 - 0.05 * k), base.top + 0.01 + k * 0.32 * (1 - 0.25 * u * u), base.z - 0.34 * u * u - 0.2 * k];
+  };
+  for (let i = 0; i < n; i++) {
+    s.quad(at(i, 0), at(i + 1, 0), at(i + 1, 1), at(i, 1), '#7fa6b4', true);
+    s.bar(at(i, 1), at(i + 1, 1), 0.026, 0.026, '#d9dde0');
+    s.bar(at(i, 0), at(i + 1, 0), 0.03, 0.04, '#d9dde0');
+  }
+  rail(s, 0.84, 0.985, 0.2);
+  // Rubber fender strip along the sheer.
+  for (const side of [-1, 1]) s.tube(Array.from({ length: 13 }, (_, i): V => { const l = lines(i / 12); return [side * (l.b + 0.02), l.top - 0.03, l.z]; }), Array(13).fill(0.032), '#2a2d31', 7);
+  g.add(s.mesh());
+  return g;
+}
+
+/** The river cruiser: moulded, railed from end to end but for the gap at the bow where guests step off. */
+function touristHull(p: BoatPaint): THREE.Object3D {
+  const g = hull(p, false);
+  const s = new Solid();
+  rail(s, 0.08, 0.72, 0.3);
+  // A boarding step on the foredeck with a non-slip tread.
+  const l = lines(0.86);
+  s.pad([0, l.top + 0.03, l.z], [l.b * 1.3, 0.05, 0.5], 0.02, '#dfe3e2');
+  s.box([0, l.top + 0.058, l.z], [l.b * 1.15, 0.006, 0.42], '#33383d');
+  g.add(s.mesh());
+  return g;
+}
+
+/** The racing perahu: low and very long, painted lozenges down her sides, a horn at each end. */
+function regattaHull(p: BoatPaint): THREE.Object3D {
+  const g = hull(p, false);
+  const s = new Solid();
+  const horn = (z: number, y: number, way: number, h: number) => {
+    const path = Array.from({ length: 9 }, (_, i): V => { const k = i / 8; return [0, y - 0.12 + (h + 0.12) * k ** 1.15, z + way * (0.3 * k - 0.36 * k ** 3)]; });
+    s.tube(path, path.map((_, i): [number, number] => [0.055 - 0.004 * i, 0.12 - 0.011 * i]), p.strake, 10);
+    for (const i of [2, 4, 6]) s.tube([path[i], mix(path[i], path[i + 1], 0.4)], [[0.062 - 0.004 * i, 0.128 - 0.011 * i], [0.06 - 0.004 * i, 0.124 - 0.011 * i]], i === 4 ? p.stripe : p.band, 10);
+    s.ball(path[8], 0.055, '#c23b2c', [1, 1.2, 0.8], 10);
+  };
+  horn(3.97, lines(1).top, 1, 0.95);
+  horn(-3.97, lines(0).top, -1, 0.7);
+  for (let i = 2; i < T - 2; i += 2) for (const f of [(q: V) => q, mirror]) {
+    const at = (j: number, k: number): V => { const q = section(j / T); const v = mix(q.gun, q.chine, k); return f([v[0] + 0.007, v[1], v[2]]); };
+    s.quad(at(i, 0.27), at(i + 1, 0.16), at(i + 2, 0.27), at(i + 1, 0.39), i % 4 ? '#c23b2c' : p.band, true);
+  }
+  g.add(s.mesh());
+  return g;
+}
+
 /** A plank floor over the bilge. */
 function deck(p: BoatPaint): THREE.Object3D {
   const s = new Solid();
@@ -200,9 +272,14 @@ function foredeck(p: BoatPaint, o: BoatOptions): THREE.Object3D {
   }
   const l = lines(t0);
   s.box([0, l.top - 0.03, l.z], [l.b * 2, 0.17, 0.04], p.stripe);
-  s.rod([0, lines(0.93).top, lines(0.93).z], [0, lines(0.93).top + 0.16, lines(0.93).z], 0.03, 0.035, '#c9ccd0');
+  // The headlamp on its post: what a boat steers by at night.
+  const [x, h, z] = LAMP;
+  s.rod([x, lines(0.93).top, z], [x, h - 0.06, z], 0.03, 0.026, '#c9ccd0');
+  s.tube([[x, h, z - 0.1], [x, h, z - 0.04], [x, h, z + 0.05]], [0.045, 0.072, 0.082], '#23262b', 14);
+  s.rod([x, h, z + 0.05], [x, h, z + 0.095], 0.088, 0.088, '#c9ccd0', 16);
+  s.rod([x, h, z + 0.09], [x, h, z + 0.1], 0.072, 0.072, '#f5efd9', 16);
   const g = new THREE.Group();
-  g.add(s.mesh());
+  g.add(s.mesh(), beam(LAMP, 1.5, 9, 0.075));
   if (o.name) {
     const sign = lettering(o.name, l.b * 1.8, 0.14);
     sign.position.set(0, l.top - 0.03, l.z - 0.022);
@@ -233,8 +310,12 @@ export function lettering(text: string, w: number, h: number, color = '#1c1a17')
  * so nobody's knees meet. And the boatman, at the starboard quarter, facing the bow. */
 export const SEAT_Y = 0.12;
 export const SEATS: V[] = [[0.45, SEAT_Y, 1.15], [-0.46, SEAT_Y, 0.5], [0.47, SEAT_Y, -0.2], [-0.47, SEAT_Y, -0.9], [0.46, SEAT_Y, -1.55], [-0.42, SEAT_Y, 1.8]];
+/** Six a side on the cruiser. */
+const CRUISE: V[] = Array.from({ length: 12 }, (_, i) => [i % 2 ? -0.47 : 0.47, SEAT_Y, 1.75 - i * 0.3]);
 /** A place on the standard boat, on this one. */
 export const aboard = ([x, y, z]: V, hull: HullKey): V => [x * HULLS[hull].shape.beam, y, z * HULLS[hull].shape.length];
+/** Every place a passenger can sit on her, bow first. */
+export const seatsOf = (hull: HullKey): V[] => (hull === 'tourist' ? CRUISE : SEATS).slice(0, HULLS[hull].seats).map((s) => aboard(s, hull));
 export const facing = ([x]: V): number => (x > 0 ? -Math.PI / 2 : Math.PI / 2);
 export const HELM: V = [-0.26, SEAT_Y, -3.28];
 /** The benches run from the platform to the bow; the platform from PLATFORM[0] to the benches. */
@@ -279,38 +360,122 @@ function benches(p: BoatPaint): Solid {
     s.box([0, SEAT_Y, z], [room(z) * 2, 0.03, step - 0.012], tone(i));
   }
   for (const z of PLATFORM) s.box([0, (SEAT_Y + FLOOR) / 2 - 0.01, z], [room(z) * 1.9, SEAT_Y - FLOOR - 0.02, 0.03], p.wood);
-  // The boatman's seat, and the bolster he leans on.
+  helmSeat(s, p);
+  return s;
+}
+
+/** The boatman's seat, and the bolster he leans on. */
+function helmSeat(s: Solid, p: BoatPaint): void {
   s.box([HELM[0], SEAT_Y - 0.02, HELM[2]], [0.56, 0.04, 0.42], p.seat);
   s.box([HELM[0], (SEAT_Y + FLOOR) / 2 - 0.03, HELM[2]], [0.46, SEAT_Y - FLOOR - 0.04, 0.3], p.wood);
   s.rod([HELM[0] - 0.24, SEAT_Y + 0.15, HELM[2] - 0.25], [HELM[0] + 0.2, SEAT_Y + 0.15, HELM[2] - 0.25], 0.12, 0.12, '#a8431f', 12);
   for (const x of [-0.15, 0.11]) s.rod([HELM[0] + x, SEAT_Y + 0.15, HELM[2] - 0.25], [HELM[0] + x + 0.02, SEAT_Y + 0.15, HELM[2] - 0.25], 0.124, 0.124, '#7c2f14', 12);
-  return s;
+}
+
+/** Where a racing crew sits on the standard boat: two to a thwart, seven thwarts. */
+const CREW: V[] = Array.from({ length: 14 }, (_, i) => {
+  const z = 2.3 - Math.floor(i / 2) * 0.72;
+  return [(i % 2 ? -1 : 1) * Math.min(0.36, room(z) - 0.2), SEAT_Y, z];
+});
+function thwarts(p: BoatPaint): THREE.Object3D {
+  const s = new Solid();
+  for (let i = 0; i < CREW.length; i += 2) {
+    const z = CREW[i][2];
+    s.box([0, SEAT_Y - 0.02, z], [room(z) * 2, 0.04, 0.17], grain(p.seat, i, 3));
+    s.box([0, (SEAT_Y + FLOOR) / 2 - 0.02, z], [0.05, SEAT_Y - FLOOR - 0.04, 0.05], p.wood);
+  }
+  helmSeat(s, p);
+  return s.mesh();
+}
+
+/** The paddlers of a racing boat, at their real size, and the child who dances on her bow to spur them on. Two draws for all fourteen but for the arms,
+ * which swing with the paddles: `stroke(t, power)`. */
+function crewOf(hull: HullKey, paint: BoatPaint): { root: THREE.Group; stroke: (t: number, power: number) => void } {
+  const root = new THREE.Group();
+  const seats = CREW.map((c) => aboard(c, hull));
+  const bodies = [0, 1].map((k) => {
+    const geo = baked(buildPerson('paddler', paint.band === '#1a1a1a' ? '#c23b2c' : paint.band, { sit: true, seed: k, arms: false }).root);
+    const m = new THREE.InstancedMesh(geo, PAINT, seats.length / 2);
+    seats.filter((_, i) => i % 4 === k || i % 4 === 3 - k).forEach(([x, y, z], i) => m.setMatrixAt(i, place([x, y - 0.06, z])));
+    root.add(m);
+    return m;
+  });
+  const skin = '#ad7450';
+  const arms = [1, -1].map((side) => {
+    // Shoulders at the origin; the outer hand low on the shaft, the inner one on its grip.
+    const s = new Solid();
+    const [low, high]: V[] = [[side * 0.2, -0.2, 0.42], [side * 0.05, 0.12, 0.36]];
+    s.tube([[side * 0.19, 0, 0], [side * 0.25, -0.17, 0.2], low], [0.05, 0.04, 0.028], skin, 8);
+    s.tube([[side * -0.19, 0, 0], [side * -0.14, -0.04, 0.25], high], [0.05, 0.04, 0.028], skin, 8);
+    for (const h of [low, high]) s.ball(h, 0.042, skin, [1, 0.8, 1.1], 8);
+    const tip: V = mix(high, low, 3.3);
+    s.rod(mix(high, low, -0.12), tip, 0.015, 0.017, '#8a5a34', 7);
+    s.tube([mix(high, low, 2.7), mix(high, low, 3.1), tip, mix(high, low, 4)], [[0.02, 0.012], [0.065, 0.013], [0.085, 0.012], [0.06, 0.008]], paint.strake, 10);
+    const m = new THREE.InstancedMesh(s.geometry(), PAINT, seats.length / 2);
+    m.frustumCulled = false; // the paddles leave their first bounds
+    root.add(m);
+    return { m, side, at: seats.filter(([x]) => x * side > 0) };
+  });
+  for (const m of bodies) m.frustumCulled = false;
+  const dancer = buildPerson('dancer', '#1d1c22', { seed: 1 });
+  dancer.root.position.set(...aboard([0, lines(0.85).top, lines(0.85).z], hull));
+  root.add(dancer.root);
+  const turn = new THREE.Matrix4();
+  const stroke = (t: number, power: number) => {
+    const k = t * Math.PI * 2;
+    const reach = 0.12 + 0.42 * power;
+    for (const { m, side, at } of arms) {
+      // Forward through the air, then back through the water.
+      turn.makeRotationFromEuler(new THREE.Euler(Math.cos(k) * -reach + 0.1, 0, side * (0.16 + 0.26 * Math.max(0, -Math.sin(k)) * Math.min(1, power * 3))));
+      at.forEach(([x, y, z], i) => m.setMatrixAt(i, place([x, y + 0.44, z + 0.03]).multiply(turn)));
+      m.instanceMatrix.needsUpdate = true;
+    }
+    dancer.dance(t * 1.5, Math.min(1, power * 2));
+  };
+  stroke(0, 0);
+  return { root, stroke };
 }
 
 /** Side profile of an outboard's cowl, [aft, up] in metres for a 60: raked forward, tapering aft. */
 const COWL: [number, number][] = [[0.13, 0.27], [0.15, 0.5], [0.07, 0.6], [-0.36, 0.645], [-0.46, 0.57], [-0.41, 0.27]];
 
+/** How far forward of its swivel the tiller has to reach to come to the boatman's hand. */
+const tillerOf = (o: BoatOptions): number => 0.72 * HULLS[o.hull].shape.length + 0.04;
+
 /** An outboard, `k` times the size of a 60, with its horsepower on the cowl. The group's origin is its swivel, so steering is `rotation.y`. */
-function outboard(p: BoatPaint, k: number, hp: string): THREE.Object3D {
+function outboard(p: BoatPaint, k: number, hp: string, reach: number): THREE.Object3D {
   const s = new Solid();
   const steel = '#53575c';
-  s.box([0, -0.04, 0.06], [0.24 * k, 0.34, 0.1], steel); // clamp
-  s.rod([0, -0.62, -0.16], [0, 0.12, -0.16], 0.1 * k, 0.12 * k, steel, 8); // leg
-  s.box([0, -0.7, -0.2], [0.05, 0.42, 0.26 * k], steel); // skeg
-  s.box([0, -0.5, -0.24], [0.22 * k, 0.02, 0.34 * k], steel); // cavitation plate
-  s.rod([0, -0.74, -0.42 * k], [0, -0.74, -0.02], 0.06, 0.045, steel, 8);
-  for (let i = 0; i < 3; i++) s.add(new THREE.BoxGeometry(0.07, 0.17, 0.02), '#b08a3e', place([0, 0, 0], [0, 0, (i * Math.PI * 2) / 3]).premultiply(place([0, -0.74, -0.44 * k])).multiply(place([0, 0.1, 0], [0, 0.5, 0])));
-  // The pan, and the cowl on it: a bevelled wedge with the flash down each side.
-  s.box([0, 0.19, -0.16], [0.3 * k, 0.17, 0.44 * k], '#2a2c30');
-  const wedge = new THREE.ExtrudeGeometry(new THREE.Shape(COWL.map(([z, y]) => new THREE.Vector2(z * k, 0.27 + (y - 0.27) * k))), { depth: 0.24 * k, bevelThickness: 0.07 * k, bevelSize: 0.03 * k, bevelOffset: -0.03 * k, bevelSegments: 2 });
+  for (const x of [-0.08, 0.08]) s.pad([x * k, -0.02, 0.05], [0.05 * k, 0.32, 0.12], 0.015, steel); // clamp
+  s.rod([-0.12 * k, 0.1, 0.02], [0.12 * k, 0.1, 0.02], 0.025, 0.025, '#2a2c30', 10); // tilt tube
+  s.tube([[0, 0.14, -0.17], [0, -0.2, -0.17], [0, -0.5, -0.19], [0, -0.72, -0.2]], [[0.085 * k, 0.14 * k], [0.06 * k, 0.12 * k], [0.04 * k, 0.12 * k], [0.03 * k, 0.12 * k]], steel, 14); // leg
+  s.pad([0, -0.5, -0.27], [0.2 * k, 0.018, 0.42 * k], 0.008, steel); // cavitation plate
+  s.tube([[0, -0.74, 0.02], [0, -0.74, -0.1], [0, -0.74, -0.3 * k], [0, -0.74, -0.4 * k]], [0.018, 0.05, 0.058, 0.045], steel, 14); // gear case
+  s.quad([0, -0.76, -0.06], [0, -0.76, -0.3], [0, -0.96, -0.3], [0, -0.92, -0.2], steel, true); // skeg
+  s.ball([0, -0.74, -0.46 * k], 0.036, '#8f7034', [1, 1, 1.6], 10);
+  for (let i = 0; i < 3; i++) s.add(new THREE.SphereGeometry(1, 10, 6), '#b08a3e', place([0, 0, 0], [0, 0, (i * Math.PI * 2) / 3]).premultiply(place([0, -0.74, -0.44 * k])).multiply(place([0, 0.105, 0], [0, 0.6, 0], [0.055, 0.085, 0.008])), true);
+  // The pan, and the cowl on it: a rounded wedge with the flash down each side.
+  s.pad([0, 0.19, -0.16], [0.3 * k, 0.17, 0.46 * k], 0.05, '#2a2c30');
+  const pts = COWL.map(([z, y]) => new THREE.Vector2(z * k, 0.27 + (y - 0.27) * k));
+  const outline = new THREE.Shape();
+  pts.forEach((v, i) => {
+    const [before, after] = [pts[(i + pts.length - 1) % pts.length], pts[(i + 1) % pts.length]];
+    const [a, b] = [v.clone().lerp(before, 0.38), v.clone().lerp(after, 0.38)];
+    if (i) outline.lineTo(a.x, a.y);
+    else outline.moveTo(a.x, a.y);
+    outline.quadraticCurveTo(v.x, v.y, b.x, b.y);
+  });
+  outline.closePath();
+  const wedge = new THREE.ExtrudeGeometry(outline, { depth: 0.24 * k, curveSegments: 5, bevelThickness: 0.07 * k, bevelSize: 0.05 * k, bevelOffset: -0.05 * k, bevelSegments: 5 });
   s.add(wedge, p.cowl, place([0.12 * k, 0, 0], [0, -Math.PI / 2, 0]));
   const up = (y: number) => 0.27 + (y - 0.27) * k;
   for (const x of [-0.193 * k, 0.193 * k]) {
-    s.quad([x, up(0.35), 0.1 * k], [x, up(0.43), 0.11 * k], [x, up(0.46), -0.36 * k], [x, up(0.34), -0.34 * k], p.flash, true);
+    s.quad([x, up(0.35), 0.07 * k], [x, up(0.43), 0.08 * k], [x, up(0.46), -0.34 * k], [x, up(0.36), -0.32 * k], p.flash, true);
   }
-  s.box([0, up(0.63), -0.14 * k], [0.12 * k, 0.03, 0.2 * k], '#1b1d20'); // the grip on top
-  s.bar([0, 0.2, 0.05], [0.04, 0.26, 0.62], 0.045, 0.045, '#2a2c30'); // tiller
-  s.rod([0.04, 0.26, 0.6], [0.05, 0.27, 0.76], 0.035, 0.035, '#111', 8);
+  s.pad([0, up(0.63), -0.14 * k], [0.1 * k, 0.035, 0.2 * k], 0.014, '#1b1d20'); // the grip on top
+  const tip = (z: number): V => [0.05 * ((z - 0.05) / 0.7), 0.2 + 0.07 * Math.min(1, (z - 0.05) / 0.55), z];
+  s.tube([tip(0.05), tip(0.3), tip(reach - 0.14)], [0.026, 0.022, 0.018], '#2a2c30', 8); // tiller
+  s.tube([tip(reach - 0.16), tip(reach)], [0.026, 0.026], '#111', 10);
   const g = new THREE.Group();
   g.add(s.mesh());
   if (hp) {
@@ -324,15 +489,27 @@ function outboard(p: BoatPaint, k: number, hp: string): THREE.Object3D {
   return g;
 }
 
+/** A steering oar, for a boat with no engine. */
+function oar(p: BoatPaint, o: BoatOptions): THREE.Object3D {
+  const s = new Solid();
+  const reach = tillerOf(o);
+  s.tube([[0.03, 0.3, reach], [0, 0.16, 0], [0, -0.35, -1.1]], [0.02, 0.022, 0.02], '#8a5a34', 8);
+  s.tube([[0, -0.28, -0.95], [0, -0.42, -1.25], [0, -0.62, -1.7]], [[0.02, 0.02], [0.014, 0.12], [0.01, 0.1]], p.strake, 10);
+  s.rod([-0.05, 0.08, 0.02], [0.05, 0.08, 0.02], 0.03, 0.03, '#cdb88c', 8);
+  const g = new THREE.Group();
+  g.add(s.mesh());
+  return g;
+}
+
 /** The old way: a small air-cooled motor on a long shaft. */
-function longtail(p: BoatPaint): THREE.Object3D {
+function longtail(p: BoatPaint, o: BoatOptions): THREE.Object3D {
   const s = new Solid();
   s.box([0, 0.16, 0.02], [0.3, 0.26, 0.36], p.cowl);
   s.box([0, 0.31, 0.02], [0.24, 0.06, 0.28], p.flash);
   s.rod([0.1, 0.3, 0.1], [0.1, 0.52, 0.1], 0.03, 0.04, '#777');
   s.rod([0, 0.1, -0.1], [0, -0.62, -1.5], 0.03, 0.025, '#8b9094');
   s.add(new THREE.BoxGeometry(0.26, 0.05, 0.02), '#b08a3e', place([0, -0.63, -1.52], [0.4, 0, 0.6]));
-  s.bar([0, 0.2, 0.18], [0, 0.4, 0.95], 0.035, 0.035, '#333');
+  s.bar([0, 0.2, 0.18], [0, 0.34, tillerOf(o) + 0.1], 0.035, 0.035, '#333');
   const g = new THREE.Group();
   g.add(s.mesh());
   return g;
@@ -353,10 +530,11 @@ const badge = (p: BoatPaint, cowl: string, flash: string): BoatPaint => (p.cowl 
 
 /** Every slot and what can go in it. `none` leaves the slot empty. */
 export const PARTS = {
-  hull: { plank: hull, temuai: temuaiHull, racer: racerHull } satisfies Record<HullKey, Part>,
+  hull: { plank: (p) => hull(p), temuai: temuaiHull, speed: speedHull, racer: racerHull, tourist: touristHull, regatta: regattaHull } satisfies Record<HullKey, Part>,
   deck: { boards: deck },
   bow: { foredeck },
   seats: {
+    thwarts,
     benches: (p) => benches(p).mesh(),
     cushions: (p) => {
       const s = benches(p);
@@ -388,11 +566,12 @@ export const PARTS = {
     },
   },
   engine: {
-    outboard60: (p) => outboard(p, 1, '60'),
-    outboard25: (p) => outboard(p, 0.78, ''),
-    outboard90: (p) => outboard(badge(p, '#20242a', '#e2b22c'), 1.16, '90'),
-    outboard150: (p) => outboard(badge(p, '#e9ecee', '#c4242b'), 1.36, '150'),
+    outboard60: (p, o) => outboard(p, 1, '60', tillerOf(o)),
+    outboard25: (p, o) => outboard(p, 0.78, '', tillerOf(o)),
+    outboard90: (p, o) => outboard(badge(p, '#20242a', '#e2b22c'), 1.16, '90', tillerOf(o)),
+    outboard150: (p, o) => outboard(badge(p, '#e9ecee', '#c4242b'), 1.36, '150', tillerOf(o)),
     longtail,
+    oar,
   },
   extras: {
     none: () => new THREE.Group(),
@@ -715,14 +894,32 @@ function battered(x: CanvasRenderingContext2D, wear: number): void {
 
 /** Anything that gives its own light: bulbs, tubes, lenses. */
 const LIT = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+/** A cone of light in the air, and past uv 1 the lens it comes from. */
 const BEAM = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   uniforms: { uOn: { value: 0 } },
   vertexShader: 'varying float vK; void main() { vK = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'uniform float uOn; varying float vK; void main() { gl_FragColor = vec4(vec3(1.0, 0.93, 0.75) * uOn * 0.16 * vK * vK, 1.0); }',
+  fragmentShader: 'uniform float uOn; varying float vK; void main() { gl_FragColor = vec4(vec3(1.0, 0.93, 0.75) * uOn * (vK > 1.5 ? 1.0 : 0.16 * vK * vK), 1.0); }',
 });
-/** How bright every spotlight's beam shows in the air: 0 by day, 1 at night. */
-export const setBeam = (k: number): void => { BEAM.uniforms.uOn.value = k; };
+/** How bright every lamp's beam shows in the air: 0 by day, 1 at night. */
+export const setBeam = (k: number): void => {
+  BEAM.uniforms.uOn.value = k;
+  BEAM.visible = k > 0;
+};
+/** The headlamp every boat has at her bow, on the standard hull. */
+export const LAMP: V = [0, lines(0.93).top + 0.24, lines(0.93).z];
+/** The light from a lamp at `at` pointing ahead: `r` wide at `len` metres, its lens `lens`. */
+export function beam(at: V, r: number, len: number, lens: number): THREE.Mesh {
+  const cone = new THREE.ConeGeometry(r, len, 20, 1, true).translate(0, -len / 2, 0).rotateX(-Math.PI / 2 + 0.11);
+  const glass = new THREE.CircleGeometry(lens, 16).translate(0, 0, 0.012);
+  const uv = glass.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 2);
+  const m = new THREE.Mesh(mergeGeometries([cone, glass])!, BEAM);
+  m.position.set(at[0], at[1], at[2] + 0.1);
+  m.layers.set(1); // not in the water's mirror
+  m.renderOrder = 3;
+  return m;
+}
 /** The spotlight's lamp, boat space. */
 export const SPOT: V = [0, 1.22, 3.3];
 
@@ -815,8 +1012,8 @@ const PROPS: Record<PropKey, Prop> = {
 function trimmings(o: BoatOptions): THREE.Group {
   const g = new THREE.Group();
   const [s, lit] = [new Solid(), new Solid()];
-  const { beam, length } = HULLS[o.hull].shape;
-  const stretch = new THREE.Matrix4().makeScale(beam, 1, length);
+  const { beam: wide, length } = HULLS[o.hull].shape;
+  const stretch = new THREE.Matrix4().makeScale(wide, 1, length);
   for (const k of o.props) {
     const [a, b] = [new Solid(), new Solid()];
     PROPS[k](a, b, o);
@@ -824,7 +1021,7 @@ function trimmings(o: BoatOptions): THREE.Group {
     const box = new THREE.Box3();
     for (const { geo } of made) box.union(new THREE.Box3().setFromBufferAttribute(geo.attributes.position as THREE.BufferAttribute));
     const { x, z } = box.getCenter(new THREE.Vector3());
-    const m = k === 'fairy' ? stretch : new THREE.Matrix4().makeTranslation(x * (beam - 1), 0, z * (length - 1));
+    const m = k === 'fairy' ? stretch : new THREE.Matrix4().makeTranslation(x * (wide - 1), 0, z * (length - 1));
     for (const { geo, to } of made) to.take(geo.applyMatrix4(m));
   }
   if (o.neon) for (const side of [-1, 1]) {
@@ -835,20 +1032,14 @@ function trimmings(o: BoatOptions): THREE.Group {
         const [x, y, z] = mix(q.gun, q.chine, 0.155);
         return [side * (x + 0.022), y, z];
       });
-      lit.bar([a[0] * beam, a[1], a[2] * length], [b[0] * beam, b[1], b[2] * length], 0.026, 0.03, o.neon);
+      lit.bar([a[0] * wide, a[1], a[2] * length], [b[0] * wide, b[1], b[2] * length], 0.026, 0.03, o.neon);
     }
   }
   if (!s.empty) g.add(s.mesh());
   if (!lit.empty) g.add(lit.mesh(LIT));
-  if (o.props.includes('spot')) {
-    const ray = new THREE.Mesh(new THREE.ConeGeometry(2.1, 11, 20, 1, true).translate(0, -5.5, 0).rotateX(-Math.PI / 2 + 0.11), BEAM);
-    ray.position.set(SPOT[0], SPOT[1], SPOT[2] * length + 0.1);
-    ray.layers.set(1); // not in the water's mirror
-    ray.renderOrder = 3;
-    g.add(ray);
-  }
+  if (o.props.includes('spot')) g.add(beam([SPOT[0], SPOT[1], SPOT[2] * length], 2.6, 14, 0.112));
   const sides = new THREE.Group();
-  sides.scale.set(beam, 1, length);
+  sides.scale.set(wide, 1, length);
   g.add(sides);
   const art = o.sticker && STICKER_ART[o.sticker];
   if (art) sides.add(decal(0.52, 0.985, 0.17, 0.92, false, (x) => art(x, o.ink)));
@@ -872,6 +1063,10 @@ export interface Boat {
   options: BoatOptions;
   /** The engine slot; set `rotation.y` to steer. */
   engine: THREE.Object3D;
+  /** Her paddlers, if she is rowed. Hide them when she is tied up. */
+  crew: THREE.Group;
+  /** Paddle: strokes made so far, and how hard, 0 to 1. */
+  stroke(strokes: number, power: number): void;
   /** Swap one slot's part. */
   fit<S extends Slot>(slot: S, part: Fit[S]): void;
   /** Change what is on her: sticker, words, neon, props. */
@@ -883,7 +1078,14 @@ export interface Boat {
 }
 
 /** A boat as someone has her: for buildBoat, or `wear` on one already built. */
-export const optionsOf = ({ boat, engine, roof, style: { paint, ...trim }, wear }: Look) => ({ hull: boat, engine, canopy: roof, paint, ...trim, wear });
+export const optionsOf = ({ boat, engine, roof, style: { paint, ...trim }, wear }: Look): Partial<Omit<BoatOptions, 'paint'>> & { paint: Partial<BoatPaint> } => ({ ...fitOf(boat, engine, roof), paint, ...trim, wear });
+/** What goes in the slots of this hull: a rowed boat has thwarts and an oar, a cruiser her own canopy. */
+export const fitOf = (hull: HullKey, engine: EngineKey, roof: RoofKey): Pick<Fit, 'hull' | 'engine' | 'canopy' | 'seats' | 'extras'> => {
+  const { paddled, roofed } = HULLS[hull];
+  return paddled
+    ? { hull, engine: 'oar', canopy: 'none', seats: 'thwarts', extras: 'none' }
+    : { hull, engine, canopy: roofed && roof === 'none' ? 'awning' : roof, seats: hull === 'tourist' ? 'cushions' : 'benches', extras: 'working' };
+};
 
 /** Build a boat. Anything not given comes from BASE_BOAT. */
 export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: Partial<BoatPaint> } = {}): Boat {
@@ -899,6 +1101,8 @@ export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: 
   const scars = new THREE.Group();
   scars.name = 'wear';
   shell.add(scars);
+  const crew = new THREE.Group();
+  root.add(crew);
   const empty = (g: THREE.Group) => {
     for (const c of [...g.children]) {
       c.removeFromParent();
@@ -931,29 +1135,32 @@ export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: 
     if (!make) throw new Error(`no ${slot} part called "${options[slot]}"`);
     g.add(make(options.paint, options));
     if (slot !== 'hull') return;
-    const { beam, length } = HULLS[options.hull].shape;
-    shell.scale.set(beam, 1, length);
+    const { shape: { beam: wide, length }, paddled } = HULLS[options.hull];
+    shell.scale.set(wide, 1, length);
     slots.engine.position.set(ENGINE_AT[0], ENGINE_AT[1], STERN * length + ENGINE_AT[2]);
+    empty(crew);
+    boat.stroke = () => {};
+    if (!paddled) return;
+    const made = crewOf(options.hull, options.paint);
+    crew.add(made.root);
+    boat.stroke = made.stroke;
   };
   for (const slot of Object.keys(PARTS) as Slot[]) {
     slots[slot] = new THREE.Group();
     slots[slot].name = slot;
     (slot === 'engine' ? root : shell).add(slots[slot]);
   }
-  for (const slot of Object.keys(PARTS) as Slot[]) fill(slot);
-  adorn();
-  scar();
-  shell.add(waterMask());
-  // Boats move but the shadow map is only redrawn now and then, so they do not cast.
-  root.traverse((o) => { o.castShadow = false; });
   const boat: Boat = {
     root,
     options,
     engine: slots.engine,
+    crew,
+    stroke() {},
     fit(slot, part) {
       options[slot] = part as never;
       fill(slot);
       if (slot === 'canopy' || slot === 'hull') adorn(); // the lights hang from it
+      if (slot === 'hull') fill('engine'); // her tiller reaches the helm
     },
     dress(trim) {
       const { name, wear } = options;
@@ -969,15 +1176,21 @@ export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: 
       adorn();
     },
     wear(look) {
-      const { paint, hull: h, engine, canopy, ...trim } = optionsOf(look);
+      const { paint, ...rest } = optionsOf(look);
+      const slotted = fitOf(look.boat, look.engine, look.roof);
+      const trim = Object.fromEntries(Object.entries(rest).filter(([k]) => !(k in slotted)));
       const want = { ...BASE_BOAT.paint, ...paint };
-      if (options.hull !== h) boat.fit('hull', h);
-      if (options.engine !== engine) boat.fit('engine', engine);
-      if (options.canopy !== canopy) boat.fit('canopy', canopy);
+      for (const [slot, part] of Object.entries(slotted) as [Slot, never][]) if (options[slot] !== part) boat.fit(slot, part);
       if (Object.entries(want).some(([k, v]) => options.paint[k as keyof BoatPaint] !== v)) boat.repaint(want);
       boat.dress(trim);
     },
   };
+  for (const slot of Object.keys(PARTS) as Slot[]) fill(slot);
+  adorn();
+  scar();
+  shell.add(waterMask());
+  // Boats move but the shadow map is only redrawn now and then, so they do not cast.
+  root.traverse((o) => { o.castShadow = false; });
   return boat;
 }
 

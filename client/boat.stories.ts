@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Meta, StoryObj } from '@storybook/html';
-import { BASE_BOAT, HELM, LIVERIES, PARTS, SEATS, aboard, buildBoat, facing, type Fit, type Slot } from './boatModel';
+import { BASE_BOAT, HELM, LIVERIES, PARTS, aboard, buildBoat, facing, seatsOf, type Fit, type Slot } from './boatModel';
 import { buildPerson } from './people';
 import { PROPS, STICKERS, type PropKey, type StickerKey } from '../shared/rig';
 import { attachOrbit, buildOceanScene, orbitCamera } from './ocean';
@@ -38,12 +38,11 @@ export const Yard: StoryObj<Args> = {
     if (crew) {
       const seat = (p: THREE.Object3D, at: [number, number, number], yaw = 0) => {
         boat.root.add(p);
-        p.position.set(...aboard(at, rest.hull));
+        p.position.set(...at);
         p.rotation.y = yaw;
       };
-      seat(buildPerson('boatman', '#e8e4da', { sit: true }).root, HELM);
-      seat(buildPerson('woman', '#8e4a86', { sit: true, seed: 1 }).root, SEATS[0], facing(SEATS[0]));
-      seat(buildPerson('man', '#2f7f6d', { sit: true, seed: 2 }).root, SEATS[3], facing(SEATS[3]));
+      seat(buildPerson('boatman', '#e8e4da', { sit: true }).root, aboard(HELM, rest.hull));
+      seatsOf(rest.hull).forEach((at, i) => { if (i % 3 !== 2) seat(buildPerson(i % 2 ? 'man' : 'woman', i % 2 ? '#2f7f6d' : '#8e4a86', { sit: true, seed: i }).root, at, facing(at)); });
     }
     build.scene.add(boat.root);
     const orbit = attachOrbit(host, { yaw: 2.4, pitch: 0.35, distance: 9 }, { minDistance: 3 });

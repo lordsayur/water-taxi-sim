@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { CITY_DOCKS, worldCollision, worldDocks, worldLayouts } from '../shared/city';
 import { collidePillars, collideWalls, createBoat, stepBoat } from '../shared/boat';
 import { approach, dockedAt, holdStair } from '../shared/docks';
-import { createGame, stepGame } from '../shared/game';
+import { NIGHT, createGame, isNight, quoteFor, stepGame } from '../shared/game';
+import { HULLS } from '../shared/rig';
 import { CANAL, QUAY, containBoat } from '../shared/islands';
 import { createWake, waterAt } from '../shared/waves';
 
@@ -28,6 +29,51 @@ test('a boat lands at every city jetty and stays', () => {
     }
     assert.equal(held, i, `${d.name}: ${JSON.stringify(approach(boat, d))}`);
   }
+});
+
+test('at Yayasan any boat lands anywhere along the river steps, and nowhere past their ends', () => {
+  const d = CITY_DOCKS[0];
+  const i = docks.findIndex((x) => x.name === d.name);
+  for (const [side, hull, lands] of [[-14, 'plank', true], [9, 'tourist', true], [15, 'regatta', true], [d.half! + 3.5, 'plank', false]] as const) {
+    const { shape } = HULLS[hull];
+    const boat = createBoat([d.pos[0] + 5.5 + 4 * shape.length, 0, d.pos[2] - side], -Math.PI / 2, shape);
+    boat.vel = [-1.3, 0, 0];
+    const wake = createWake();
+    for (let k = 0; k < 25 * 120; k++) {
+      stepBoat(boat, 1 / 120, k / 120, { throttle: 0, steer: 0 }, (x, z, t) => waterAt(x, z, t, wake, 1));
+      collideWalls(boat, walls);
+      containBoat(boat);
+      holdStair(boat, docks, 0, 1 / 120);
+    }
+    assert.equal(dockedAt(boat, docks) === i, lands, `${hull} ${side} m along: ${JSON.stringify(approach(boat, d))}`);
+    if (lands) assert.ok(Math.abs(boat.pos[2] - d.pos[2] + side) < 2.5, `${hull} was dragged along the steps`);
+  }
+});
+
+test('at night fewer people travel, and each pays more', () => {
+  assert.deepEqual([0, 5, 6, 12, 18.9, 19, 23].map(isNight), [true, true, false, false, false, true, true]);
+  const layouts = worldLayouts();
+  const trade = (night: boolean) => {
+    const g = createGame(docks, layouts, 0);
+    g.night = night;
+    let came = 0;
+    const seen = new Set<number>();
+    let fare = 0;
+    for (let now = 0; now < 1200; now += 0.25) {
+      stepGame(g, null, docks, layouts, now, 0.25);
+      for (const c of g.waiting) if (!seen.has(c.id) && c.tour === undefined) {
+        seen.add(c.id);
+        came++;
+        fare += quoteFor(c, docks) / quoteFor({ ...c, night: false }, docks);
+      }
+    }
+    return { came, pay: fare / came };
+  };
+  // Those already on their way when the game begins are few beside twenty minutes of trade.
+  const [day, night] = [trade(false), trade(true)];
+  assert.ok(night.came < day.came * 0.7, `${night.came} by night, ${day.came} by day`);
+  assert.equal(day.pay, 1);
+  assert.ok(night.pay > (1 + NIGHT.pay) / 2 && night.pay <= NIGHT.pay + 0.02, `paying ${night.pay}`);
 });
 
 test('the river wall stops a boat, and the canal lets one up to its end', () => {

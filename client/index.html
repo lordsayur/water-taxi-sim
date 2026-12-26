@@ -37,7 +37,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Water Taxi" />
-    <link rel="stylesheet" href="./style.css?v=13" />
+    <link rel="stylesheet" href="./style.css?v=15" />
   </head>
   <body>
     <canvas id="app"></canvas>
@@ -60,6 +60,7 @@
     <canvas id="minimap" width="160" height="160" title="Tap or press M for the map"></canvas>
     <div id="toots">
       <button id="tune-btn" type="button" aria-label="Next tune" title="Next tune (N)" hidden>🎵</button>
+      <button id="view-btn" type="button" aria-label="First-person view" aria-pressed="false" title="First-person view (V)">👁️</button>
       <button id="horn-btn" type="button" aria-label="Horn" title="Horn (H)">📣</button>
     </div>
     <div id="turn" role="status" hidden>🔄 Turn your phone sideways for the best view</div>
@@ -77,6 +78,7 @@
       <label for="name-input">Your name</label>
       <input id="name-input" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
       <button id="name-go" type="button">Set sail</button>
+      <button id="name-restore" type="button">📥 Bring my progress over</button>
       <details class="howto">
         <summary>How to play</summary>
         <ul>
@@ -87,8 +89,12 @@
           <li>Drive gently. A hard knock or a sharp turn can throw someone in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
           <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
-          <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a spotlight and more. Win races and finish tours for special stickers.</li>
+          <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
+          <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
+          <li>After dark, by the real clock (7 pm to 5:30 am), fewer people travel but fares are 1.8 times as much: 🌙 marks them.</li>
+          <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>
           <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
+          <li>Your progress is kept on this device only. <b>Backup</b> on the phone shows how to install the game, and copies your progress to carry to another phone.</li>
           <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>
           <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute and a half.</li>
           <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>
@@ -106,11 +112,13 @@
         <div data-page="home">
           <div><div class="phone-time game-clock"></div><div id="phone-date"></div></div>
           <div class="apps">
+            <button type="button" data-app="garage"><i style="background: #2f7d6b">🛶</i>My boats</button>
             <button type="button" data-app="race"><i style="background: #e0662a">🏁</i>Races</button>
             <button type="button" data-app="ranks"><i style="background: #8a4fb0">🏆</i>Taxis</button>
             <button type="button" data-app="time"><i style="background: #3a5fb0">🌗</i>Time</button>
             <button type="button" data-app="help"><i style="background: #b5862a">❔</i>Help</button>
             <button type="button" data-app="friends"><i style="background: #1f8fa8">👥</i>Friends</button>
+            <button type="button" data-app="keep"><i style="background: #4a7a2c">💾</i>Backup</button>
             <button type="button" data-app="rescue"><i style="background: #c8372d">🛟</i>Rescue</button>
           </div>
           <div class="apps dock">
@@ -132,8 +140,14 @@
               <button type="button" class="ghost" data-go="fuel">⛽ Fuel</button>
               <button type="button" class="ghost" data-go="workshop">🔧 Workshop</button>
             </div>
+            <button type="button" class="ghost" data-go="home">🏠 Go home</button>
             <div class="hint">Yellow: your passengers' stop. Green: someone is waiting. Orange dots: other taxis.</div>
           </div>
+        </div>
+        <div data-page="garage" hidden>
+          <div id="garage-note" class="hint" role="status"></div>
+          <button id="garage-home" type="button" class="ghost">🏠 Guide me home</button>
+          <div id="garage-list"></div>
         </div>
         <div data-page="race" hidden>
           <div id="race-note" class="hint"></div>
@@ -168,13 +182,24 @@
           <button id="settings-graphics" type="button" class="ghost">Graphics: auto</button>
           <button id="settings-maprot" type="button" class="ghost">Minimap: north up</button>
           <button id="settings-landscape" type="button" class="ghost" hidden>Turn sideways: on</button>
-          <button id="settings-install" type="button" hidden>📲 Put the game on your home screen</button>
           <button id="settings-online" type="button" class="ghost" hidden>Multiplayer: off</button>
           <div class="pair">
             <button id="settings-reset-pos" type="button" class="ghost">Reset position</button>
             <button id="settings-reset-rot" type="button" class="ghost">Level the boat</button>
           </div>
           <div id="settings-offline" class="hint" role="status"></div>
+        </div>
+        <div data-page="keep" hidden>
+          <div id="keep-note" class="hint" role="status"></div>
+          <button id="keep-install" type="button" hidden>📲 Install the game</button>
+          <div id="keep-how"><b>📲 Install the game</b><ol id="keep-steps"></ol></div>
+          <button id="keep-copy" type="button" class="ghost">📋 Copy my progress</button>
+          <label for="keep-code">Bring progress from another phone or browser</label>
+          <div class="pair">
+            <input id="keep-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste it here" />
+            <button id="keep-load" type="button">Load</button>
+          </div>
+          <div id="keep-said" class="hint" role="status"></div>
         </div>
         <div data-page="friends" hidden>
           <div id="friends-note" class="hint" role="status"></div>
@@ -218,8 +243,12 @@
           <li>Drive gently. A hard knock or a sharp turn can throw someone in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
           <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
-          <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a spotlight and more. Win races and finish tours for special stickers.</li>
+          <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
+          <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
+          <li>After dark, by the real clock (7 pm to 5:30 am), fewer people travel but fares are 1.8 times as much: 🌙 marks them.</li>
+          <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>
           <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
+          <li>Your progress is kept on this device only. <b>Backup</b> on the phone shows how to install the game, and copies your progress to carry to another phone.</li>
           <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>
           <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute and a half.</li>
           <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>

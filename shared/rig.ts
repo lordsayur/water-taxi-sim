@@ -34,17 +34,28 @@ export interface HullKind {
   price: number;
   seats: number;
   shape: HullShape;
+  /** Comes with her own canopy, so she is never an open boat. */
+  roofed?: boolean;
+  /** Driven by a crew with paddles, at this share of the standard engine's push: no engine, fuel or roof. */
+  paddled?: number;
+  /** Her colours when new, where they are not the standard boat's. */
+  paint?: Partial<Record<PaintKey, string>>;
 }
-/** Keys are hull parts of client/boatModel.ts. */
-export const HULLS = {
+export type HullKey = 'plank' | 'temuai' | 'speed' | 'racer' | 'tourist' | 'regatta';
+/** Keys are hull parts of client/boatModel.ts.
+ * ponytail: no published measurements of a Brunei racing perahu were found, only crews of 10 to 30;
+ * 14 m by 1.3 m for a crew of 14 is judged by eye. */
+export const HULLS: Record<HullKey, HullKind> = {
   plank: { name: 'Village perahu', about: '4 seats, 8 m', price: 0, seats: 4, shape: PLANK },
-  temuai: { name: 'Long temuai', about: '6 seats, 10 m, steady but slow to turn', price: 60000, seats: 6, shape: shapeHull(1.25, 1.08, 1250, 88) },
-  racer: { name: 'Slim racer', about: '2 seats, light and fast', price: 80000, seats: 2, shape: shapeHull(1.06, 0.92, 740, 70) },
-} satisfies Record<string, HullKind>;
-export type HullKey = keyof typeof HULLS;
+  temuai: { name: 'Long temuai', about: '6 seats, 10 m, steady but slow to turn', price: 60000, seats: 6, shape: shapeHull(1.25, 1.08, 1250, 88), paint: { strake: '#2c8c8a', band: '#c65a2e', stripe: '#f0e6cf', inside: '#caa56a', seat: '#d9a35c' } },
+  speed: { name: 'Fibreglass speedboat', about: '5 seats, 7.5 m, quick and handy', price: 70000, seats: 5, shape: shapeHull(0.94, 1.12, 840, 78), paint: { strake: '#f2f1ec', band: '#e9a21c', stripe: '#c8302a', wood: '#e6e4dc', inside: '#dfe3e2', seat: '#c9cfd0' } },
+  racer: { name: 'Slim racer', about: '2 seats, light and fast', price: 80000, seats: 2, shape: shapeHull(1.06, 0.92, 740, 70), paint: { strake: '#a8382b', band: '#23303f', stripe: '#f0e6cf', inside: '#6f9aa8', seat: '#c98a4b' } },
+  tourist: { name: 'River cruise boat', about: '12 seats and a canopy, 12 m, too wide for the lanes', price: 180000, seats: 12, roofed: true, shape: shapeHull(1.5, 1.5, 2300, 92), paint: { strake: '#20407a', band: '#16294d', stripe: '#f2efe4', wood: '#e8e4d8', inside: '#cfd8dc', seat: '#c98a4b', canopy: '#2b5fa3' } },
+  regatta: { name: 'Regatta perahu', about: 'crew of 14 with paddles, 14 m: no passengers, no fuel', price: 120000, seats: 0, paddled: 0.5, shape: shapeHull(1.75, 0.9, 1500, 90), paint: { strake: '#f0c22e', band: '#1a1a1a', stripe: '#f4f1e6', wood: '#8a4f28', inside: '#8a5a34', seat: '#b98350' } },
+};
 
 export const VEST_PRICE = 1000;
-export const MAX_VESTS = 6;
+export const MAX_VESTS = 12;
 /** Litres in a full tank, litres a second flat out, and sen per litre. */
 export const TANK = 40;
 const BURN = 0.085;
@@ -57,7 +68,7 @@ export const LOST_FINE = 3000;
 
 /** What can stand on her; keys are PROPS of client/boatModel.ts. */
 export const PROPS = {
-  spot: { name: '🔦 Spotlight', price: 4500 },
+  spot: { name: '🔦 Big spotlight', price: 4500 },
   fairy: { name: '✨ Fairy lights', price: 3000 },
   speaker: { name: '🔊 Speaker', price: 5000 },
   umbrella: { name: '⛱️ Boatman\'s umbrella', price: 1500 },
@@ -136,8 +147,19 @@ function readStyle(raw: unknown, rig: Pick<Rig, 'owned' | 'wins' | 'tours'> | nu
   };
 }
 
+/** What stays with a boat while she lies at home and another one is out. */
+export interface Parked {
+  engine: EngineKey;
+  roof: RoofKey;
+  style: Style;
+  fuel: number;
+  hull: number;
+}
+
 export interface Rig {
   boat: HullKey;
+  /** The other boats, as they were left. One bought but never sailed is not in here. */
+  parked: Partial<Record<HullKey, Parked>>;
   engine: EngineKey;
   roof: RoofKey;
   style: Style;
@@ -152,7 +174,7 @@ export interface Rig {
   tours: number;
 }
 
-export const newRig = (): Rig => ({ boat: 'plank', engine: 'outboard60', roof: 'none', style: newStyle(), vests: 2, owned: ['plank', 'outboard60', 'none'], fuel: TANK, hull: 100, wins: 0, tours: 0 });
+export const newRig = (): Rig => ({ boat: 'plank', parked: {}, engine: 'outboard60', roof: 'none', style: newStyle(), vests: 2, owned: ['plank', 'outboard60', 'none'], fuel: TANK, hull: 100, wins: 0, tours: 0 });
 
 /** A rig read back from storage, with anything missing or odd replaced. */
 export function readRig(raw: unknown): Rig {
@@ -161,19 +183,45 @@ export function readRig(raw: unknown): Rig {
   const count = (v: unknown) => (typeof v === 'number' && v > 0 && Number.isFinite(v) ? Math.floor(v) : 0);
   const [wins, tours] = [count(r.wins), count(r.tours)];
   const owned = [...new Set(['plank', 'outboard60', 'none', ...(Array.isArray(r.owned) ? r.owned.filter((k) => typeof k === 'string') : [])])];
+  const kept = (b: Partial<Parked>): Parked => ({
+    engine: b.engine && Object.hasOwn(ENGINES, b.engine) ? b.engine : 'outboard60',
+    roof: b.roof && Object.hasOwn(ROOFS, b.roof) ? b.roof : 'none',
+    style: readStyle(b.style, { owned, wins, tours }),
+    fuel: num(b.fuel, TANK),
+    hull: num(b.hull, 100),
+  });
+  const boat = Object.hasOwn(HULLS, r.boat) && owned.includes(r.boat) ? r.boat : 'plank';
+  const parked = (r.parked && typeof r.parked === 'object' ? r.parked : {}) as Record<string, unknown>;
   return {
-    boat: Object.hasOwn(HULLS, r.boat) && owned.includes(r.boat) ? r.boat : 'plank',
-    engine: Object.hasOwn(ENGINES, r.engine) ? r.engine : 'outboard60',
-    roof: Object.hasOwn(ROOFS, r.roof) ? r.roof : 'none',
+    boat,
+    parked: Object.fromEntries((Object.keys(HULLS) as HullKey[]).flatMap((k) => {
+      const b = Object.hasOwn(parked, k) ? parked[k] : null;
+      return k !== boat && owned.includes(k) && b && typeof b === 'object' ? [[k, kept(b)]] : [];
+    })),
     vests: Math.floor(num(r.vests, MAX_VESTS)),
-    style: readStyle(r.style, { owned, wins, tours }),
+    ...kept(r),
     owned,
-    fuel: num(r.fuel, TANK),
-    hull: num(r.hull, 100),
     wins,
     tours,
   };
 }
+
+/** A boat of hers that is not out: as she was left, or as she comes when new. */
+export const parkedOf = (rig: Rig, key: HullKey): Parked =>
+  rig.parked[key] ?? { engine: rig.engine, roof: 'none', style: { ...newStyle(), paint: { ...HULLS[key].paint } }, fuel: TANK, hull: 100 };
+/** Sail another of her boats; the one she was in is left as she is. */
+export function takeOut(rig: Rig, key: HullKey): void {
+  if (key === rig.boat || !rig.owned.includes(key)) return;
+  const { engine, roof, style, fuel, hull } = rig;
+  const next = parkedOf(rig, key);
+  rig.parked[rig.boat] = { engine, roof, style, fuel, hull };
+  delete rig.parked[key];
+  Object.assign(rig, next, { boat: key });
+}
+/** The push of whatever drives her, as a share of the standard engine's. */
+export const powerOf = ({ boat, engine }: Pick<Rig, 'boat' | 'engine'>): number => HULLS[boat].paddled ?? ENGINES[engine].power;
+/** Whether passengers stay dry in her. */
+export const hasRoof = ({ boat, roof }: Pick<Rig, 'boat' | 'roof'>): boolean => !!HULLS[boat].roofed || (roof !== 'none' && !HULLS[boat].paddled);
 
 /** How a boat looks to everyone else, and what she is as far as the water cares. */
 export interface Look {
@@ -207,6 +255,7 @@ export const soundness = (hull: number): number => 0.4 + 0.6 * Math.min(1, hull 
 
 /** Burn fuel for `dt` seconds at this throttle. */
 export function burn(rig: Rig, throttle: number, dt: number): void {
+  if (HULLS[rig.boat].paddled) return;
   rig.fuel = Math.max(0, rig.fuel - BURN * ENGINES[rig.engine].thirst * Math.abs(throttle) * dt);
 }
 

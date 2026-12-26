@@ -47,13 +47,13 @@ export function skyAt(hour: number): Sky {
     sun,
     light,
     lightColor: isDay ? mix(warm, rgb(SCENE.sun.color), step(0.02, 0.5, h)) : new THREE.Color(0.55, 0.68, 1),
-    lightLevel: isDay ? SCENE.sun.intensity * step(-0.02, 0.35, h) : 0.75 * step(0, 0.25, -h),
+    lightLevel: isDay ? SCENE.sun.intensity * step(-0.02, 0.35, h) : 1.15 * step(0, 0.25, -h),
     sunTint: mix(new THREE.Color(1, 0.55, 0.25), new THREE.Color(1, 0.9, 0.75), step(0.05, 0.5, h)).multiplyScalar(step(-0.12, 0.02, h)),
     haze: mix(mix(new THREE.Color(0.022, 0.034, 0.062), HAZE, day), new THREE.Color(0.8, 0.45, 0.28), 0.62 * low),
     zenith: mix(mix(new THREE.Color(0.006, 0.011, 0.034), new THREE.Color(0.1, 0.27, 0.62), day), new THREE.Color(0.2, 0.17, 0.36), 0.45 * low),
     hemiSky: mix(new THREE.Color(0.32, 0.42, 0.75), rgb(SCENE.hemisphere.sky), day),
     hemiGround: mix(new THREE.Color(0.1, 0.1, 0.14), rgb(SCENE.hemisphere.ground), day),
-    hemiLevel: SCENE.hemisphere.intensity * (0.42 + 0.58 * day),
+    hemiLevel: SCENE.hemisphere.intensity * (0.52 + 0.48 * day),
     day,
   };
 }

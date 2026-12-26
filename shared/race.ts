@@ -251,7 +251,7 @@ export function stepRace(race: Race, dt: number, sea: number, water: (i: number)
   });
   for (let i = 0; i < race.racers.length; i++) for (let j = i + 1; j < race.racers.length; j++) {
     const [a, b] = [race.racers[i].boat, race.racers[j].boat];
-    if (Math.hypot(a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]) < 10) collideBoat(a, b);
+    if (Math.hypot(a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]) < 12) collideBoat(a, b);
   }
   if (!go) return [];
   return race.racers.filter((r) => {

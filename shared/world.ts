@@ -7,7 +7,7 @@ import { containBoat } from './islands';
 import { worldCollision, worldDocks, worldLayouts } from './city';
 import { villageRegions } from './villageManifest';
 import { createWake, emitWake, waterAt, type Wake } from './waves';
-import { ENGINES, HULLS, type Look } from './rig';
+import { HULLS, powerOf, type Look } from './rig';
 
 /** A boat pose a client asks the server to place its boat at. */
 export interface SpawnPose {
@@ -25,7 +25,7 @@ export interface SpawnPose {
 
 /** Two boats cannot touch beyond this centre distance (hull length + margin),
  * the broad-phase cutoff for boat-vs-boat collision. */
-export const BOAT_CONTACT = 10;
+export const BOAT_CONTACT = 15;
 
 /** Radians between successive spots on a sunflower spiral: an even spread. */
 const GOLDEN_ANGLE = 2.399963;
@@ -205,7 +205,7 @@ export class World {
     for (const p of this.players.values()) {
       const input = inputs.get(p.id) ?? { throttle: 0, steer: 0 };
       const water = (x: number, z: number, time: number) => waterAt(x, z, time, p.wake, 1);
-      stepBoat(p.boat, dt, this.t, p.look ? { ...input, power: ENGINES[p.look.engine].power } : input, water);
+      stepBoat(p.boat, dt, this.t, p.look ? { ...input, power: powerOf(p.look) } : input, water);
       collidePillars(p.boat, this.geometry.pillars);
       collideWalls(p.boat, this.geometry.walls);
       holdStair(p.boat, this.geometry.docks, input.throttle, dt);

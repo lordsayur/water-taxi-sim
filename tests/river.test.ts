@@ -70,7 +70,8 @@ test('taxis pick up, deliver and earn, sailing like boats', () => {
       const [dv, dy] = [Math.hypot(v.body.vel[0] - was[i][0], v.body.vel[2] - was[i][1]), Math.abs(Math.atan2(Math.sin(v.yaw - was[i][2]), Math.cos(v.yaw - was[i][2]))) / dt];
       worst = Math.max(worst, dv);
       if (dv > 2.5) bangs++;
-      spin = Math.max(spin, dy);
+      // A knock from another boat spins one too: that is not the boatman's doing.
+      if (!smallBoats(t).some((o) => o !== v && Math.hypot(o.at[0] - v.at[0], o.at[1] - v.at[1]) < 10)) spin = Math.max(spin, dy);
       was[i] = [v.body.vel[0], v.body.vel[2], v.yaw];
     });
   }
@@ -85,7 +86,30 @@ test('nothing moored is in the way of anything', () => {
   const t = createTraffic(docks, grid, world);
   for (const f of t.fishers) assert.ok(clear(...f.at) > 6, `fisher at ${f.at}: ${clear(...f.at).toFixed(1)}`);
   for (const c of COURSES) assert.ok(clear(c.start.x, c.start.z) > 14, c.name);
-  assert.equal(smallBoats(t).length, 11);
+  assert.equal(smallBoats(t).length, 12);
+});
+
+test('the regatta crew rests, practises down the city front and comes back', () => {
+  const g = createGame(docks, layouts, 0);
+  const t = createTraffic(docks, grid, world);
+  const { regatta: r } = t;
+  const [home, dt] = [[...r.v.at], 1 / 60];
+  const me = createBoat([400, 0, -350]);
+  let [south, fast, close, up, lap] = [-Infinity, 0, Infinity, 1, 0];
+  for (let now = 0; now < 480; now += dt) {
+    stepTraffic(t, g, docks, layouts, me, now, dt, now, water);
+    if (r.out && !lap) lap = -now;
+    if (!r.out && lap < 0) {
+      lap += now;
+      break;
+    }
+    [south, fast] = [Math.max(south, r.v.at[1]), Math.max(fast, r.v.speed)];
+    [close, up] = [Math.min(close, clear(...r.v.at)), Math.min(up, rotate(r.v.body.q, [0, 1, 0])[1])];
+  }
+  console.log(`regatta run ${lap.toFixed(0)} s, ${(fast * 3.6).toFixed(0)} km/h, nearest anything ${close.toFixed(1)} m, up ${up.toFixed(2)}`);
+  assert.ok(lap > 60 && lap < 240, `run took ${lap.toFixed(0)} s, now at ${r.v.at.map(Math.round)}`);
+  assert.ok(south > 200 && fast > 4.5 && close > 9 && up > 0.8);
+  assert.ok(Math.hypot(r.v.at[0] - home[0], r.v.at[1] - home[1]) < 8, 'home again');
 });
 
 test('out of fuel: the launch comes and tows to a station, from anywhere', () => {
@@ -197,7 +221,9 @@ test('fuel, repairs and storage never strand or cheat the boatman', () => {
 test('bigger engines are faster and still stable in a hard turn', () => {
   for (const hull of Object.keys(HULLS) as HullKey[]) {
   let last = 0;
-  for (const [key, e] of Object.entries(ENGINES).sort((a, b) => a[1].power - b[1].power)) {
+  const { paddled } = HULLS[hull];
+  // A racing crew is all the engine she has.
+  for (const [key, e] of paddled ? [['paddles', { power: paddled }] as const] : Object.entries(ENGINES).sort((a, b) => a[1].power - b[1].power)) {
     const boat = createBoat([0, 0, 0], 0, HULLS[hull].shape);
     const wake = createWake();
     const run = (from: number, sec: number, steer: number) => {

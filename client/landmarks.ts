@@ -3,7 +3,9 @@ import { addCity, cityPalms, floodlit } from './city';
 import { YAYASAN } from '../shared/city';
 import { ISLANDS, QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
 import { buildJongBatu } from './jongBatu';
+import { HOME_TREES, ISLET, ISLET_PROFILE, isletY, YARD, toWorld } from '../shared/home';
 import { Solid, type V } from './solid';
+import { leafy } from './weather';
 
 // Everything around the villages: the river's banks and their forested hills, the mangrove
 // islets, the Omar Ali Saifuddien mosque on the city shore, and the RIPAS bridge. Built
@@ -21,6 +23,14 @@ const GREENS = ['#2f5227', '#3b6430', '#476f33', '#2a4a2a', '#55793a'];
 
 // --- trees -------------------------------------------------------------------
 
+/** One round lump of a crown, smooth-shaded however few its faces. */
+function lump(r: number, detail: number): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(r, detail);
+  const [p, n] = [g.attributes.position, g.attributes.normal];
+  for (let i = 0; i < p.count; i++) n.setXYZ(i, p.getX(i) / r, p.getY(i) / r, p.getZ(i) / r);
+  return g;
+}
+
 /** A mangrove: a lumpy crown on arching prop roots. Unit-ish, about 5 m tall. */
 function mangroveGeometry(far = false): THREE.BufferGeometry {
   const s = new Solid();
@@ -28,17 +38,18 @@ function mangroveGeometry(far = false): THREE.BufferGeometry {
   for (let k = 0; k < 7; k++) {
     const a = k * 2.4;
     const d = k ? 1.25 : 0;
-    const g = new THREE.IcosahedronGeometry(1.1 + r() * 0.6, far ? 0 : 1);
+    const g = lump(1.1 + r() * 0.6, far ? k % 2 : 2);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const n = 0.86 + 0.28 * Math.abs(Math.sin(p.getX(i) * 7.1 + p.getY(i) * 5.3 + p.getZ(i) * 6.7 + k));
       p.setXYZ(i, p.getX(i) * n, p.getY(i) * n * 0.78, p.getZ(i) * n);
     }
-    s.add(g, GREENS[k % GREENS.length], new THREE.Matrix4().makeTranslation(Math.cos(a) * d, 3.2 + r() * 1.3, Math.sin(a) * d));
+    s.add(g, GREENS[k % GREENS.length], new THREE.Matrix4().makeTranslation(Math.cos(a) * d, 3.2 + r() * 1.3, Math.sin(a) * d), true);
   }
   for (let k = 0; k < 7 && !far; k++) {
     const a = k * 0.9;
-    s.rod([Math.cos(a) * 1.3, -0.6, Math.sin(a) * 1.3], [Math.cos(a) * 0.25, 1.7, Math.sin(a) * 0.25], 0.05, 0.08, '#4d3f30', 5);
+    const out = (d: number, y: number): V => [Math.cos(a) * d, y, Math.sin(a) * d];
+    s.tube([out(1.4, -0.7), out(1.25, 0.1), out(0.85, 0.95), out(0.2, 1.75)], [0.045, 0.05, 0.06, 0.09], '#4d3f30', 5, 0);
   }
   s.rod([0, 1.4, 0], [0, 3, 0], 0.16, 0.12, '#4d3f30', 6);
   return s.geometry();
@@ -49,13 +60,13 @@ function canopyGeometry(far = false): THREE.BufferGeometry {
   const s = new Solid();
   for (let k = 0; k < 4; k++) {
     const r = 1.5 + (k % 3) * 0.35;
-    const g = far ? new THREE.DodecahedronGeometry(r * 1.06) : new THREE.IcosahedronGeometry(r, 1);
+    const g = lump(r, far ? k % 2 : 2);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const n = 0.8 + 0.34 * Math.abs(Math.sin(p.getX(i) * 6.1 + p.getY(i) * 4.3 + p.getZ(i) * 5.7 + k));
       p.setXYZ(i, p.getX(i) * n, p.getY(i) * n * 0.85, p.getZ(i) * n);
     }
-    s.add(g, GREENS[(k * 2 + 1) % 5], new THREE.Matrix4().makeTranslation(Math.cos(k * 2.1) * 1.7, 0.5 + (k % 2) * 0.8, Math.sin(k * 2.1) * 1.7));
+    s.add(g, GREENS[(k * 2 + 1) % 5], new THREE.Matrix4().makeTranslation(Math.cos(k * 2.1) * 1.7, 0.5 + (k % 2) * 0.8, Math.sin(k * 2.1) * 1.7), true);
   }
   return s.geometry();
 }
@@ -64,13 +75,27 @@ function canopyGeometry(far = false): THREE.BufferGeometry {
 function palmGeometry(far = false): THREE.BufferGeometry {
   const s = new Solid();
   const at = (k: number): V => [0.9 * (k / 5) ** 2, 1.7 * k, 0];
-  for (let k = 0; k < 5; k++) s.rod(at(k), at(k + 1), 0.17 - k * 0.015, 0.155 - k * 0.015, '#7a6852', far ? 3 : 6);
+  s.tube([0, 1, 2, 3, 4, 5].map(at), [0.24, 0.17, 0.155, 0.14, 0.125, 0.12], '#7a6852', far ? 4 : 9, 0);
+  if (!far) for (let k = 0.3; k < 5; k += 0.32) s.tube([at(k), at(k + 0.05)], [0.185 - k * 0.012, 0.18 - k * 0.012], '#5f5040', 9, 0); // old leaf scars
   const [tx, ty] = at(5);
   for (let k = 0; k < 11; k++) {
     const a = k * 2.4;
     const up = k % 2 ? 0.75 : 0.15;
     const p = (d: number): THREE.Vector3 => new THREE.Vector3(tx + Math.cos(a) * d * 3.1, ty + up * d * 1.9 - d * d * 2.2, Math.sin(a) * d * 3.1);
     const side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+    if (!far) {
+      // A rib with drooping leaflets down both sides.
+      const n = 15;
+      s.tube([0, 0.33, 0.66, 1].map((d) => p(d).toArray() as V), [0.035, 0.028, 0.018, 0.008], '#7d8a3e', 4, 0);
+      for (let j = 0; j < n; j++) for (const m of [-1, 1]) {
+        const d = 0.1 + (0.88 * j) / n;
+        const [q, q1] = [p(d), p(d + 0.045)];
+        const long = 0.75 * Math.sin(Math.PI * (0.14 + 0.8 * d)) + 0.12;
+        const tip = p(d + 0.1).addScaledVector(side, long * m).add(new THREE.Vector3(0, -0.42 * long, 0));
+        s.quad(q.toArray() as V, q1.toArray() as V, tip.toArray() as V, tip.toArray() as V, GREENS[(k + j) % 5], true);
+      }
+      continue;
+    }
     for (let j = 0; j < 3; j++) {
       const [q0, q1] = [p(j / 3), p((j + 1) / 3)];
       const [w0, w1] = [[0.12, 0.42, 0.36][j], [0.42, 0.36, 0.03][j]];
@@ -86,13 +111,13 @@ function palmGeometry(far = false): THREE.BufferGeometry {
 
 interface Trees { mangrove: Tree[]; palm: Tree[]; canopy: Tree[] }
 interface Tree { x: number; y: number; z: number; s: number; r: number }
-const LEAFY = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+const [LEAFY, RAGGED] = [leafy(false), leafy(true)];
 
 /** From this far off a batch of trees is drawn with coarser crowns. */
-const FAR_TREES = 160;
+const FAR_TREES = 90;
 
 /** Instanced trees, in square batches so the ones behind the camera are culled. */
-function plant(scene: THREE.Scene, make: (far?: boolean) => THREE.BufferGeometry, trees: Tree[], cast: boolean): void {
+function plant(scene: THREE.Scene, make: (far?: boolean) => THREE.BufferGeometry, trees: Tree[], cast: boolean, near: THREE.Material = RAGGED): void {
   const [geo, farGeo] = [make(), make(true)];
   const batches = new Map<string, Tree[]>();
   for (const t of trees) {
@@ -101,7 +126,7 @@ function plant(scene: THREE.Scene, make: (far?: boolean) => THREE.BufferGeometry
   }
   const [m, q, tint] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Color()];
   for (const list of batches.values()) {
-    const im = new THREE.InstancedMesh(geo, LEAFY, list.length);
+    const im = new THREE.InstancedMesh(geo, near, list.length);
     list.forEach((t, i) => {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.r);
       im.setMatrixAt(i, m.compose(new THREE.Vector3(t.x, t.y, t.z), q, new THREE.Vector3(t.s, t.s * (0.85 + 0.3 * ((t.r * 7) % 1)), t.s)));
@@ -172,9 +197,10 @@ function land(scene: THREE.Scene, trees: Trees): void {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
-  const flat = g.toNonIndexed();
-  flat.computeVertexNormals();
-  scene.add(new THREE.Mesh(flat, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide })));
+  g.computeVertexNormals();
+  const ground = leafy(false);
+  ground.side = THREE.DoubleSide;
+  scene.add(new THREE.Mesh(g, ground));
 
   // Rainforest: a mangrove hem at the waterline, bigger crowns up the slopes, palms between.
   const HEM = 620;
@@ -196,8 +222,20 @@ function land(scene: THREE.Scene, trees: Trees): void {
 function islets(scene: THREE.Scene, trees: Trees): void {
   const s = new Solid();
   const rnd = rand(8);
-  for (const { x, z, r } of ISLANDS) {
-    s.lathe([x, 0, z], [[r * 1.04, -3], [r * 1.0, -0.1], [r * 0.86, 0.45], [r * 0.5, 0.8], [0.01, 0.95]], '#5f5139', 22, false);
+  for (const isle of ISLANDS) {
+    const { x, z, r } = isle;
+    const up = [...ISLET_PROFILE].reverse().map(([k, y]): [number, number] => [Math.max(0.01, r * k), y]);
+    s.lathe([x, 0, z], [[r * 1.04, -3], ...up], '#6b5c40', 40);
+    if (isle === ISLET) {
+      // The player's own: a lawn, and trees where one walks round them (shared/home.ts).
+      s.lathe([x, 0.015, z], up.slice(2), '#4f7a34', 40);
+      for (const t of HOME_TREES) {
+        const [tx, tz] = toWorld(t.u, t.v);
+        const tree = { x: tx, z: tz, s: t.s, r: t.r, y: isletY(Math.hypot(t.u, t.v - YARD.v) / YARD.r) - (t.kind === 'palm' ? 0.1 : 0.3) };
+        trees[t.kind].push(tree);
+      }
+      continue;
+    }
     const n = Math.round(r * 1.5);
     for (let k = 0; k < n; k++) {
       const a = k * 2.399963;
@@ -331,7 +369,7 @@ export function addLandmarks(scene: THREE.Scene): void {
   islets(scene, trees);
   plant(scene, mangroveGeometry, trees.mangrove, true);
   plant(scene, canopyGeometry, trees.canopy, false);
-  plant(scene, palmGeometry, trees.palm, true);
+  plant(scene, palmGeometry, trees.palm, true, LEAFY);
   mosque(scene);
   addCity(scene);
   scene.add(buildRipas(), buildJongBatu());

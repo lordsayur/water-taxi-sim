@@ -23,6 +23,10 @@ export const SPAWN_MIN = 5;
 export const SPAWN_MAX = 14;
 /** Most customers that will queue at one Tambing. */
 export const MAX_WAITING = 3;
+/** After dark: fewer people about, one at a stair at most, and they pay more to get home. */
+export const NIGHT = { from: 19, to: 5.5, wait: 2.5, queue: 1, pay: 1.8 };
+/** Whether an hour of the real clock, 0 to 24, is night. */
+export const isNight = (hour: number): boolean => hour >= NIGHT.from || hour < NIGHT.to;
 
 /** Where a customer is in its village-to-village journey. */
 export type CustomerPhase =
@@ -57,6 +61,8 @@ export interface Customer {
   seat: number;
   /** Shirt hue in [0, 1), randomised at spawn. */
   shirt: number;
+  /** Set out after dark, so pays the night fare. */
+  night?: boolean;
   /** A visitor; they board on the city side only. */
   tourist?: boolean;
   /** Index into TOURS: sights to see and back to the same jetty, instead of a trip. */
@@ -104,6 +110,8 @@ export interface GameState {
   /** It is raining, and whether this boat has a roof: nobody boards an open boat in the rain. */
   rain: boolean;
   roof: boolean;
+  /** It is night by the real clock, whatever hour the river is showing. */
+  night: boolean;
   /** Passengers this boat can take. */
   seats: number;
   nextId: number;
@@ -129,11 +137,12 @@ const tripMetres = (c: Customer, docks: Dock[]): number => {
   return way.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - way[i][0], p[2] - way[i][2]), 0);
 };
 
-/** The agreed fare in sen: B$1 plus B$0.50 per 100 m between the two Tambings, or for a tour
+/** The agreed fare in sen (NIGHT.pay times as much after dark): B$1 plus B$0.50 per 100 m between the two Tambings, or for a tour
  * B$30 plus B$8 per 100 m round the sights. */
 export function quoteFor(c: Customer, docks: Dock[]): number {
-  if (c.tour !== undefined) return round10(3000 + 8 * tripMetres(c, docks));
-  return round10(100 + 5 * tripMetres(c, docks));
+  const k = c.night ? NIGHT.pay : 1;
+  if (c.tour !== undefined) return round10(k * (3000 + 8 * tripMetres(c, docks)));
+  return round10(k * (100 + 5 * tripMetres(c, docks)));
 }
 
 /** What the trip pays: the quote, plus up to 50% tip for a quick ride (full tip
@@ -227,6 +236,7 @@ function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockL
     tourist,
     tour,
     stop: 0,
+    ...(g.night ? { night: true } : {}),
   };
   g.moving.push(c);
   return c;
@@ -234,7 +244,7 @@ function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockL
 
 /** Schedule the next arrival at each dock, staggered so they do not sync up. */
 function scheduleSpawn(g: GameState, dock: number, now: number): void {
-  g.spawnAt[dock] = now + SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN);
+  g.spawnAt[dock] = now + (SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN)) * (g.night ? NIGHT.wait : 1);
 }
 
 export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameState {
@@ -248,6 +258,7 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
     overboard: [],
     rain: false,
     roof: false,
+    night: false,
     seats: MAX_ABOARD,
     nextId: 1,
     docked: null,
@@ -380,7 +391,7 @@ export function stepGame(
     if (now < g.spawnAt[i]) continue;
     // Count those still walking in too, or they arrive to a full queue and vanish.
     const queued = g.waiting.filter((c) => c.from === i).length + g.moving.filter((c) => c.phase === 'arriving' && c.from === i).length;
-    if (queued >= MAX_WAITING) {
+    if (queued >= (g.night ? NIGHT.queue : MAX_WAITING)) {
       scheduleSpawn(g, i, now); // full; check again later
       continue;
     }

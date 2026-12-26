@@ -4,24 +4,22 @@ import type { Vessel } from '../shared/traffic';
 import { SHIP } from '../shared/traffic';
 import { DECK_Y } from '../shared/prefabs';
 import { WORLD_CENTER } from '../shared/islands';
-import { HELM, LIVERIES, SEATS, boatGeometry, buildBoat, facing, lettering, waterMask, type BoatPaint, type Fit } from './boatModel';
+import { HULLS } from '../shared/rig';
+import { HELM, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
 import { buildPerson } from './people';
-import { PAINT, Solid, baked, type V } from './solid';
+import { PAINT, Solid, baked, place, type V } from './solid';
 import { lightAtNight } from './weather';
 
 // What shares the river with the player: the other boats, the cruise ship, the hoops to steer
 // through, and the pontoons where a boat is fuelled, mended and fitted out.
 
-const glow = (color: string, night: number, day = 0.15) =>
-  lightAtNight(new THREE.MeshStandardMaterial({ color, roughness: 0.4, emissive: color, emissiveIntensity: day }), color, night);
-const LAMP = glow('#ffe2a0', 2.4);
-const lampGeo = new THREE.SphereGeometry(0.09, 8, 6);
-
-export type CraftKind = 'taxi' | 'fisher' | 'police' | 'launch' | 'racer';
+export type CraftKind = 'taxi' | 'fisher' | 'police' | 'launch' | 'racer' | 'regatta';
 export interface Craft {
   root: THREE.Group;
   /** Turns the blue or orange light, if she has one. */
   beacon: THREE.Mesh | null;
+  /** Paddles, for a rowed boat (see Boat.stroke). */
+  stroke?: Boat['stroke'];
 }
 
 const WHITE: Partial<BoatPaint> = { strake: '#f2f4f5', stripe: '#f2f4f5', inside: '#cfd6da', seat: '#9aa5ad' };
@@ -31,11 +29,19 @@ const LOOKS: Record<CraftKind, { fit: Partial<Fit>; paint?: Partial<BoatPaint>; 
   police: { fit: { canopy: 'temuai', engine: 'outboard150' }, paint: { ...WHITE, band: '#1c3f94', canopy: '#1c3f94', wood: '#dfe4e8' }, beacon: '#2f6bff' },
   launch: { fit: { canopy: 'temuai', engine: 'outboard90' }, paint: { ...WHITE, band: '#f07a1c', canopy: '#f07a1c', wood: '#dfe4e8' }, beacon: '#ff9a1f' },
   racer: { fit: { engine: 'outboard90', extras: 'none' } },
+  regatta: { fit: fitOf('regatta', 'outboard60', 'none'), paint: { ...HULLS.regatta.paint, strake: '#b3261e', band: '#f0c22e' } },
 };
 
 /** A crewed boat, all but its lamp in one mesh. */
 export function buildCraft(kind: CraftKind, i: number): Craft {
   const { fit, paint, beacon } = LOOKS[kind];
+  if (kind === 'regatta') { // her crew moves, so she is not one mesh
+    const { root, stroke } = buildBoat({ ...fit, paint, name: '' });
+    const mask = waterMask();
+    mask.scale.set(HULLS.regatta.shape.beam, 1, HULLS.regatta.shape.length);
+    root.add(mask);
+    return { root, beacon: null, stroke };
+  }
   const whole = new THREE.Group();
   whole.add(new THREE.Mesh(boatGeometry(paint ?? LIVERIES[(i + 1) % LIVERIES.length], fit), PAINT));
   const helm = buildPerson('boatman', ['#e8e4da', '#3b6ea5', '#b5483a'][i % 3], { sit: true, seed: i }).root;
@@ -57,9 +63,7 @@ export function buildCraft(kind: CraftKind, i: number): Craft {
   const hull = new THREE.Mesh(baked(whole), PAINT);
   hull.receiveShadow = true;
   whole.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
-  const lamp = new THREE.Mesh(lampGeo, LAMP);
-  lamp.position.set(0, 1.05, 3.4);
-  root.add(hull, waterMask(), lamp);
+  root.add(hull, waterMask(), beam(LAMP, 1.5, 9, 0.075));
   let light: THREE.Mesh | null = null;
   if (beacon) {
     light = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.16), new THREE.MeshBasicMaterial({ color: beacon }));
@@ -193,9 +197,8 @@ export function buildShip(name: string): THREE.Group {
       s.box([e * 1.7, floor + 0.68, c + k * 0.22], [0.46, 0.5, 0.06], NAVY);
       for (const f of [-0.18, 0.18]) s.bar([e * 1.7 + f, floor, c], [e * 1.7 + f, floor + 0.4, c], 0.04, 0.3, STEEL);
       if (seat++ % 3 === 2) continue;
-      s.ball([e * 1.7, floor + 0.78, c], 0.2, shirts[seat % shirts.length], [1, 1.5, 0.8], 8);
-      s.ball([e * 1.7, floor + 1.22, c], 0.13, '#b98a66', [1, 1.15, 1], 8);
-      s.ball([e * 1.7, floor + 1.27, c + k * 0.03], 0.135, seat % 2 ? '#1d1815' : '#e9dcbd', [1, 1, 1], 8);
+      const guest = buildPerson((['tourist', 'man', 'woman'] as const)[seat % 3], shirts[seat % shirts.length], { sit: true, seed: seat }).root;
+      s.take(baked(guest).applyMatrix4(place([e * 1.7, floor + 0.45, c], [0, k < 0 ? 0 : Math.PI, 0])));
     }
   }
   // On the roof: mast, radar, horn. On the bow: windlass, jackstaff. Astern: the ensign staff.

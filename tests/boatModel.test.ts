@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { BASE_BOAT, HELM, LIVERIES, PARTS, SEATS, STICKER_ART, aboard, buildBoat, facing, lines, type Slot } from '../client/boatModel';
+import { BASE_BOAT, HELM, LIVERIES, PARTS, SEATS, STICKER_ART, aboard, buildBoat, facing, lines, seatsOf, type Slot } from '../client/boatModel';
 import { HULL_RADIUS } from '../shared/boat';
 import { HULLS, PROPS, STICKERS, lookOf, newRig, newStyle, readRig, type HullKey, type PropKey } from '../shared/rig';
 
@@ -22,14 +22,16 @@ test('the drawn hull matches the physics hull: 8 m long, no wider than the colli
 test('every part of every slot builds, and swapping one leaves the others alone', () => {
   const boat = buildBoat();
   for (const slot of slots) {
-    const others = slots.filter((s) => s !== slot).map((s) => meshes(boat.root.getObjectByName(s)!)[0]?.uuid);
+    // A longer hull comes with a longer tiller, so the engine is made again with it.
+    const rest = slots.filter((s) => s !== slot && !(slot === 'hull' && s === 'engine'));
+    const others = rest.map((s) => meshes(boat.root.getObjectByName(s)!)[0]?.uuid);
     for (const part of Object.keys(PARTS[slot])) {
       boat.fit(slot, part as never);
       const n = meshes(boat.root.getObjectByName(slot)!).length;
       assert.equal(n > 0, part !== 'none', `${slot}/${part} has ${n} meshes`);
       for (const m of meshes(boat.root)) for (const v of m.geometry.attributes.position.array) assert.ok(Number.isFinite(v), `${slot}/${part} has a NaN vertex`);
     }
-    assert.deepEqual(slots.filter((s) => s !== slot).map((s) => meshes(boat.root.getObjectByName(s)!)[0]?.uuid), others);
+    assert.deepEqual(rest.map((s) => meshes(boat.root.getObjectByName(s)!)[0]?.uuid), others);
   }
   assert.throws(() => boat.fit('engine', 'jet' as never), /no engine part/);
 });
@@ -63,10 +65,10 @@ test('everyone sits inside the hull', () => {
 });
 
 test('passengers face each other from side benches, and nobody sits in anyone else', () => {
-  for (const [i, a] of SEATS.entries()) {
+  for (const seats of [SEATS, seatsOf('tourist')]) for (const [i, a] of seats.entries()) {
     assert.ok(Math.abs(a[0]) > 0.35, 'on a bench, not in the aisle');
     assert.ok(Math.sin(facing(a)) * a[0] < 0, 'facing inboard');
-    for (const b of SEATS.slice(i + 1)) assert.ok(Math.abs(a[2] - b[2]) > 0.6, 'knees clear');
+    for (const b of seats.slice(i + 1)) assert.ok(Math.abs(a[2] - b[2]) > 0.6 || (seats !== SEATS && Math.abs(a[0] - b[0]) > 1.3), 'knees clear');
   }
 });
 
@@ -105,9 +107,10 @@ test('each hull is as big as its physics says, seats everyone, and comes with it
     const box = new THREE.Box3().setFromObject(boat.root.getObjectByName('BoatHull')!.children[0]);
     assert.ok(Math.abs(box.max.z - box.min.z - 8 * shape.length) < 0.35, `${key} is ${box.max.z - box.min.z} m`);
     assert.ok(Math.abs(boat.engine.position.z + 4 * shape.length) < 0.1, key);
-    assert.ok(SEATS.length >= seats);
-    for (const at of [...SEATS.slice(0, seats), HELM]) {
-      const [x, , z] = aboard(at, key);
+    assert.equal(seatsOf(key).length, seats);
+    assert.equal(boat.crew.children.length > 0, !!HULLS[key].paddled, `${key}: a crew only where there are paddles`);
+    boat.stroke(0.3, 1);
+    for (const [x, , z] of [...seatsOf(key), aboard(HELM, key)]) {
       assert.ok(Math.abs(x) + 0.12 < lines((z / shape.length + 4) / 8).b * shape.beam, `${key}: seat at ${x}, ${z}`);
     }
   }

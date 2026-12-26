@@ -144,6 +144,9 @@ export const BOAT = {
   rudderTop: 6,
 };
 
+/** Half the standard hull's beam, metres, as posts and walls feel it. */
+export const HULL_RADIUS = 0.75;
+
 /** A boat's size and weight. Every hull has the lines of the standard one, stretched. */
 export interface HullShape {
   /** Times the standard 8 m and 1.5 m. */
@@ -155,6 +158,8 @@ export interface HullShape {
   /** The hull as a capsule, stern to bow, for posts and walls. */
   stern: V3;
   bow: V3;
+  /** That capsule's radius, metres. */
+  radius: number;
 }
 
 /** `mass` in kg; `drag` is what holds her back going ahead, per wet point. */
@@ -165,6 +170,7 @@ export function shapeHull(length: number, beam: number, mass: number, drag: numb
     points.push([x, -0.25, z * length], [-x, -0.25, z * length]);
   }
   const m = mass / BOAT.mass;
+  const radius = HULL_RADIUS * Math.max(1, beam / 1.1); // the small boats all pass where the standard one does
   const side = [0, 0.25, 0.5, 0.65, 0.78, 0.9, 1].map((t): [number, number] => [halfBeam(t) * beam + 0.05, (-4 + 8 * t) * length]);
   return {
     length,
@@ -181,8 +187,9 @@ export function shapeHull(length: number, beam: number, mass: number, drag: numb
     },
     outline: [...side, ...side.map(([x, z]): [number, number] => [-x, z]).reverse()],
     // The bow end stops short of the stem, which rides up over what it meets.
-    stern: [0, 0, -4 * length],
-    bow: [0, 0, 4 * length - 0.4],
+    stern: [0, 0, -4 * length + radius - HULL_RADIUS],
+    bow: [0, 0, 4 * length - 0.4 - radius + HULL_RADIUS],
+    radius,
   };
 }
 
@@ -228,7 +235,6 @@ export function horizontalSpeed(boat: Body): number {
   return Math.hypot(boat.vel[0], boat.vel[2]);
 }
 
-export const HULL_RADIUS = 0.75;
 export function pushAside(boat: Body, body: Body, radius: number): boolean {
   const { ax, az, bx, bz } = hullEnds(boat);
   const a: V3 = [ax, 0, az];
@@ -245,7 +251,7 @@ export function pushAside(boat: Body, body: Body, radius: number): boolean {
   let nx = c[0] - closest[0];
   let nz = c[2] - closest[2];
   let d = Math.hypot(nx, nz);
-  const min = HULL_RADIUS + radius;
+  const min = (boat.hull ?? PLANK).radius + radius;
   if (d >= min) return false;
   if (d < 1e-6) {
     nx = 1;
@@ -510,7 +516,7 @@ function pushHull(boat: Body, hx: number, hz: number, px: number, pz: number, mi
 /** The village has thousands of stilts and every boat asks 120 times a second, so each list is
  * sorted once into squares: a square lists every pillar that a hull with its middle in it can touch. */
 const SQUARE = 8;
-const LONGEST = 7; // metres from the middle of the longest hull to its end, and some
+const LONGEST = 9; // metres from the middle of the longest hull to its end, and some
 const squares = new WeakMap<Pillar[], Map<number, Pillar[]>>();
 const squareAt = (i: number, j: number) => i * 65536 + j;
 function nearby(pillars: Pillar[], x: number, z: number): Pillar[] {
@@ -541,7 +547,8 @@ function nearby(pillars: Pillar[], x: number, z: number): Pillar[] {
 export function collidePillars(boat: Body, pillars: Pillar[]): number {
   let hits = 0;
   // Nothing further than this from the boat's centre can touch the hull.
-  const reach = -(boat.hull ?? PLANK).stern[2] + HULL_RADIUS;
+  const { stern, radius } = boat.hull ?? PLANK;
+  const reach = -stern[2] + radius;
   for (const p of nearby(pillars, boat.pos[0], boat.pos[2])) {
     const dx = p.x - boat.pos[0];
     const dz = p.z - boat.pos[2];
@@ -555,7 +562,7 @@ export function collidePillars(boat: Body, pillars: Pillar[]): number {
     u = Math.max(0, Math.min(1, u));
     const hx = ax + abx * u;
     const hz = az + abz * u;
-    if (pushHull(boat, hx, hz, p.x, p.z, HULL_RADIUS + p.r)) hits++;
+    if (pushHull(boat, hx, hz, p.x, p.z, radius + p.r)) hits++;
   }
   return hits;
 }
@@ -604,14 +611,15 @@ const SOFT_TOUCH = 1.5;
  */
 export function collideWalls(boat: Body, walls: Wall[]): number {
   let hits = 0;
-  const reach = -(boat.hull ?? PLANK).stern[2] + HULL_RADIUS;
+  const { stern, radius } = boat.hull ?? PLANK;
+  const reach = -stern[2] + radius;
   for (const w of walls) {
     const [dx, dz] = [(w.x1 + w.x2) / 2 - boat.pos[0], (w.z1 + w.z2) / 2 - boat.pos[2]];
     if (Math.hypot(dx, dz) > reach + w.r + Math.hypot(w.x2 - w.x1, w.z2 - w.z1) / 2) continue;
     // Recompute the hull each wall since a hit moves the boat under us.
     const { ax, az, bx, bz } = hullEnds(boat);
     const { hx, hz, wx, wz } = closestBetweenSegments(ax, az, bx, bz, w.x1, w.z1, w.x2, w.z2);
-    if (pushHull(boat, hx, hz, wx, wz, HULL_RADIUS + w.r, SOFT_TOUCH)) hits++;
+    if (pushHull(boat, hx, hz, wx, wz, radius + w.r, SOFT_TOUCH)) hits++;
   }
   return hits;
 }

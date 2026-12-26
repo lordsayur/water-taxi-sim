@@ -4,9 +4,10 @@ import { TRANSFER_TIME, quoteFor, startDeparting, transferProgress, type Custome
 import { alongside, nearestService, serviceAt, type Service } from './harbour';
 import { containBoat } from './islands';
 import { costAt, findPath, type Water } from './race';
+import { HULLS } from './rig';
 
 // The other boats on the river: taxis that compete for the same customers, men fishing, the
-// river police, the assistance launch that tows a boat in, and a small cruise ship. The small
+// river police, a regatta crew at practice, the assistance launch that tows a boat in, and a small cruise ship. The small
 // ones are the same boat as the player's (shared/boat.ts), each with a boatman at the throttle
 // and tiller who follows a route found over the water: they carry way, heel, feel the waves and
 // a knock, and the rope to a towed boat really pulls. Only the ship runs on rails. Offline only,
@@ -88,7 +89,8 @@ function helm(v: Vessel, dt: number, top: number, grid: Float32Array, load = 0):
   }
   if (!arrived(v)) {
     let ahead = v.seg;
-    while (dist(on(ahead), v.at) < 4 + Math.max(0, way) * 1.2 && ahead < v.seg + 14 && (v.loop || ahead < n - 1)) ahead++;
+    const look = (4 + Math.max(0, way) * 1.2) * (body.hull ?? PLANK).length; // a long boat answers slowly
+    while (dist(on(ahead), v.at) < look && ahead < v.seg + 14 && (v.loop || ahead < n - 1)) ahead++;
     const aim = on(ahead);
     err = wrap(Math.atan2(aim[0] - v.at[0], aim[1] - v.at[1]) + (v.back ? Math.PI : 0) - v.yaw);
     want = top * Math.max(v.back ? 0.6 : 0.3, 1 - 0.85 * Math.min(1, Math.abs(err) / 1.2)) / (1 + 0.1 * (costAt(grid, v.at) - 1));
@@ -118,7 +120,7 @@ function sail(v: Vessel, input: BoatInput, dt: number, sea: number, water: Water
   collidePillars(body, pillars);
   collideWalls(body, walls);
   containBoat(body);
-  if (rotate(body.q, [0, 1, 0])[1] < 0.15) Object.assign(body, createBoat(body.pos, v.yaw)); // over she went: right her
+  if (rotate(body.q, [0, 1, 0])[1] < 0.15) Object.assign(body, createBoat(body.pos, v.yaw, body.hull)); // over she went: right her
   read(v);
 }
 
@@ -135,7 +137,7 @@ function anchored(v: Vessel, dt: number): void {
   const [home] = v.path;
   const { body } = v;
   const [dx, dz] = [home[0] - body.pos[0], home[1] - body.pos[2]];
-  const k = Math.min(0.12, 0.5 / (Math.hypot(dx, dz) || 1));
+  const k = Math.min(0.12, 0.5 / (Math.hypot(dx, dz) || 1)) * (body.hull ?? PLANK).length ** 3; // the waves shove a long side harder
   body.vel = [body.vel[0] + (dx * k - body.vel[0] * 0.3) * dt, body.vel[1], body.vel[2] + (dz * k - body.vel[2] * 0.3) * dt];
   body.omega = [body.omega[0], body.omega[1] + (0.15 * wrap(v.steer - v.yaw) - 0.4 * body.omega[1]) * dt, body.omega[2]];
 }
@@ -199,6 +201,11 @@ const off = (d: Dock, t: number): Point => [d.pos[0] + Math.sin(d.yaw) * t, d.po
 const FISHERS: [number, number, number][] = [[-150, -72, 0.6], [36, -134, 2.4], [-90, 124, -1.2], [231, 112, 1.9], [74, -212, 0.2], [-186, 174, -2.6]];
 const BEAT: Point[] = [[-255, -20], [-252, 150], [-150, 230], [40, 328], [250, 322], [252, 110], [165, -45], [0, 5], [-110, -95]];
 const CRUISE: Point[] = [[-215, -185], [-140, -165], [-60, -255], [20, -300], [120, -312], [190, -290], [200, -350], [100, -385], [-20, -365], [-120, -300], [-190, -240]];
+/** The regatta crew's run: from where they rest, down the city front past Yayasan, round and back. */
+const PRACTICE: Point[] = [[-185, -165], [-232, -115], [-248, -40], [-250, 40], [-248, 120], [-240, 180], [-215, 232], [-188, 222], [-196, 192], [-238, 150], [-246, 80], [-246, 0], [-240, -80], [-205, -125]];
+const REST_YAW = -0.95;
+/** Metres a second they paddle at, their push (they train: more than HULLS.regatta.paddled), and seconds they rest between runs. */
+const PADDLE = { speed: 6.5, power: 0.8, first: 45, rest: 180 };
 /** The cruise ship, metres. */
 export const SHIP = { length: 32, beam: 7.6 };
 
@@ -233,6 +240,8 @@ export interface Traffic {
   taxis: Taxi[];
   fishers: Vessel[];
   police: Vessel[];
+  /** The racing perahu with a child dancing on her bow: resting, and now and then `out` at practice. */
+  regatta: { v: Vessel; out: boolean; until: number };
   ship: Vessel;
   tow: Tow | null;
   /** The water, for finding ways. */
@@ -252,6 +261,9 @@ export function createTraffic(docks: Dock[], grid: Float32Array, world: Water): 
     v.seg = k + 1;
     return v;
   };
+  const regatta = vessel('Regatta crew', PRACTICE[0], REST_YAW, [PRACTICE[0]], false, PADDLE.power);
+  regatta.body = createBoat([PRACTICE[0][0], 0, PRACTICE[0][1]], REST_YAW, HULLS.regatta.shape);
+  regatta.steer = REST_YAW;
   return {
     taxis: TAXI_NAMES.map((name, i): Taxi => {
       const d = docks[[1, 5, 12][i] % docks.length];
@@ -259,6 +271,7 @@ export function createTraffic(docks: Dock[], grid: Float32Array, world: Water): 
     }),
     fishers: FISHERS.map(([x, z, yaw]) => ({ ...vessel('', [x, z], yaw, [[x, z]]), steer: yaw })),
     police: [patrol(0), patrol(0.5)],
+    regatta: { v: regatta, out: false, until: PADDLE.first },
     ship: vessel('Seri Brunei', CRUISE[0], 1.2, loopThrough(CRUISE), true),
     tow: null,
     grid,
@@ -267,7 +280,7 @@ export function createTraffic(docks: Dock[], grid: Float32Array, world: Water): 
 }
 
 /** Every small boat that can be bumped. */
-export const smallBoats = (t: Traffic): Vessel[] => [...t.taxis.map((x) => x.v), ...t.fishers, ...t.police, ...(t.tow ? [t.tow.v] : [])];
+export const smallBoats = (t: Traffic): Vessel[] => [...t.taxis.map((x) => x.v), ...t.fishers, ...t.police, t.regatta.v, ...(t.tow ? [t.tow.v] : [])];
 
 /** The ship's side, for collideWalls. */
 export function shipWall({ ship }: Traffic): Wall {
@@ -285,6 +298,7 @@ export function stepTraffic(t: Traffic, g: GameState, docks: Dock[], layouts: Do
   const world = { pillars: t.world.pillars, walls: [...t.world.walls, shipWall(t)] };
   const ship = { pos: t.ship.body.pos, reach: SHIP.length * 0.75 };
   const me = { pos: player.pos, reach: 13 };
+  const crew = { pos: t.regatta.v.body.pos, reach: 16 };
   /** How long to step this one for now: 0 is not yet. */
   const due = (v: Vessel): number => {
     v.owed += step;
@@ -302,7 +316,7 @@ export function stepTraffic(t: Traffic, g: GameState, docks: Dock[], layouts: Do
     // ponytail: hopelessly wedged and out of sight, it is lifted back onto its way; upgrade path is planning round what it hit.
     if (v.stuck > 40 && !arrived(v) && dist(v.at, [player.pos[0], player.pos[2]]) > 120) {
       const [x, z] = v.path[v.seg];
-      Object.assign(v.body, createBoat([x, 0, z], v.yaw));
+      Object.assign(v.body, createBoat([x, 0, z], v.yaw, v.body.hull));
       v.stuck = 0;
       read(v);
     }
@@ -315,8 +329,9 @@ export function stepTraffic(t: Traffic, g: GameState, docks: Dock[], layouts: Do
   }
   for (const p of t.police) {
     const dt = due(p);
-    if (dt) move(p, dt, 5.5, [me, ship]);
+    if (dt) move(p, dt, 5.5, [me, ship, crew]);
   }
+  practise(t, now, due(t.regatta.v), (v, dt) => move(v, dt, PADDLE.speed, [{ ...me, reach: 18 }, ship, ...[...t.taxis.map((x) => x.v), ...t.police].map((o) => ({ pos: o.body.pos, reach: 18 }))]), (v, dt) => sail(v, { throttle: 0, steer: 0 }, dt, sea, water, world));
   t.taxis.forEach((x, i) => {
     const dt = due(x.v);
     if (!dt) return;
@@ -326,13 +341,32 @@ export function stepTraffic(t: Traffic, g: GameState, docks: Dock[], layouts: Do
       sail(x.v, { throttle: 0, steer: 0 }, dt, sea, water, world);
     } else {
       // The first gives way to nobody, the second to the first, and so on: no standoffs.
-      move(x.v, dt, x.v.back ? 3 : TAXI_SPEED, [me, ship, ...t.taxis.slice(0, i).map((o) => ({ pos: o.v.body.pos, reach: 13 }))]);
+      move(x.v, dt, x.v.back ? 3 : TAXI_SPEED, [me, ship, crew, ...t.taxis.slice(0, i).map((o) => ({ pos: o.v.body.pos, reach: 13 }))]);
     }
     ply(t, x, g, docks, layouts, player, now);
   });
   const all = smallBoats(t);
   for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
-    if (dist(all[i].at, all[j].at) < 10) collideBoat(all[i].body, all[j].body);
+    if (dist(all[i].at, all[j].at) < 13) collideBoat(all[i].body, all[j].body);
+  }
+}
+
+/** The regatta crew: rest at anchor, then a run down the city front and back. */
+function practise({ regatta: r }: Traffic, now: number, dt: number, paddle: (v: Vessel, dt: number) => void, lie: (v: Vessel, dt: number) => void): void {
+  if (!dt) return;
+  const { v } = r;
+  if (r.out) {
+    paddle(v, dt);
+    if (!arrived(v)) return;
+    Object.assign(r, { out: false, until: now + PADDLE.rest * (1 + Math.random()) });
+    Object.assign(v, { path: [PRACTICE[0]], throttle: 0, steer: REST_YAW });
+  } else if (now >= r.until) {
+    r.out = true;
+    v.steer = 0;
+    follow(v, [...loopThrough(PRACTICE), PRACTICE[0]], { near: 14 });
+  } else {
+    anchored(v, dt);
+    lie(v, dt);
   }
 }
 

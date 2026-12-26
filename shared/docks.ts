@@ -1,4 +1,4 @@
-import { HULL_RADIUS, PLANK, horizontalSpeed, rotate, type Body, type V3 } from './boat';
+import { PLANK, horizontalSpeed, rotate, type Body, type V3 } from './boat';
 
 export interface Dock {
   name: string;
@@ -13,6 +13,9 @@ export interface Dock {
   berth: [number, number];
   /** On the city side: most trips run between here and the water villages. */
   land?: boolean;
+  /** A broad flight of steps along the bank instead of a Tambing's stair: its half-width, metres.
+   * A boat may land anywhere along it. */
+  half?: number;
 }
 
 export const DOCK_MAX_SPEED = 1.5;
@@ -70,9 +73,11 @@ export function approach(boat: Body, dock: Dock): Approach {
   const across = Math.abs(dx * oz - dz * ox);
   // The nose of the stair's collision wall (villageCollision) is round, centred here.
   const nose = STAIR_FOOT - BOW_OVER;
-  const gap = Math.hypot(out - (nose - STAIR_HALF), across) - STAIR_HALF - HULL_RADIUS;
+  const half = dock.half ?? STAIR_HALF;
+  const { radius } = boat.hull ?? PLANK;
+  const gap = Math.hypot(out - (nose - STAIR_HALF), Math.max(0, across - half + STAIR_HALF)) - STAIR_HALF - radius;
   const facing = -(bow[0] * ox + bow[2] * oz) / (Math.hypot(bow[0], bow[2]) || 1);
-  return { gap, inFront: out > nose && across <= STAIR_HALF, off: Math.acos(Math.max(-1, Math.min(1, facing))) };
+  return { gap, inFront: out > nose && across <= half, off: Math.acos(Math.max(-1, Math.min(1, facing))) };
 }
 
 /** The dock whose stair the bow is touching, pointing at it and slow; null if none.
@@ -86,6 +91,15 @@ export function dockedAt(boat: Body, docks: Dock[] = DOCKS, held: number | null 
   return i < 0 ? null : i;
 }
 
+/** Where along a stair the bow is, metres from its middle; always 0 on a Tambing's. */
+export function alongStair(boat: Body, dock: Dock): number {
+  const room = (dock.half ?? STAIR_HALF) - STAIR_HALF;
+  if (room <= 0) return 0;
+  const bow = rotate(boat.q, (boat.hull ?? PLANK).bow);
+  const side = (boat.pos[0] + bow[0] - dock.pos[0]) * Math.cos(dock.yaw) - (boat.pos[2] + bow[2] - dock.pos[2]) * Math.sin(dock.yaw);
+  return Math.max(-room, Math.min(room, side));
+}
+
 /** With the bow on a stair and the throttle shut, the boatman holds on: waves and current no
  * longer carry her off. Any throttle lets go. Part of the simulation, so the server and the
  * client's prediction both run it. */
@@ -96,11 +110,13 @@ export function holdStair(boat: Body, docks: Dock[], throttle: number, dt: numbe
   if (i < 0 || approach(boat, docks[i]).gap > GRIP) return;
   const keep = Math.exp(-3 * dt);
   // Pull the bow towards the middle of the steps, gently: GRIP caps how hard.
-  const bow = rotate(boat.q, (boat.hull ?? PLANK).bow);
+  const { bow: end, radius } = boat.hull ?? PLANK;
+  const bow = rotate(boat.q, end);
   const { pos, yaw } = docks[i];
-  const reach = STAIR_FOOT - BOW_OVER + HULL_RADIUS;
-  const dx = pos[0] + Math.sin(yaw) * reach - boat.pos[0] - bow[0];
-  const dz = pos[2] + Math.cos(yaw) * reach - boat.pos[2] - bow[2];
+  const reach = STAIR_FOOT - BOW_OVER + radius;
+  const side = alongStair(boat, docks[i]);
+  const dx = pos[0] + Math.sin(yaw) * reach + Math.cos(yaw) * side - boat.pos[0] - bow[0];
+  const dz = pos[2] + Math.cos(yaw) * reach - Math.sin(yaw) * side - boat.pos[2] - bow[2];
   const pull = 3 * dt * Math.min(1, GRIP / (Math.hypot(dx, dz) || 1));
   boat.vel = [boat.vel[0] * keep + dx * pull, boat.vel[1], boat.vel[2] * keep + dz * pull];
 }

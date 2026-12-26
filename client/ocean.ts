@@ -49,7 +49,7 @@ export interface SceneBuild {
   /** How hard it is raining, 0 to 1: clouds over, dims and thickens the air. */
   setRain: (k: number) => void;
   /** Where the player's hull is this frame: the water keeps out of it, and takes the colour of
-   * her neon (black for none) and her spotlight (0 or 1) after dark. */
+   * her neon (black for none) and her headlamp (`spot`, 0 to 1) after dark. */
   setHull: (world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number) => void;
 }
 
@@ -201,7 +201,6 @@ uniform vec4 uWave[4];
 uniform vec3 uCamera;
 uniform sampler2D uReflection;
 uniform float uReflect;
-uniform vec3 uBoat;
 uniform sampler2D uFoam;
 uniform vec2 uFoamAt;
 uniform mat4 uHull;
@@ -266,11 +265,8 @@ void main() {
   vec3 deep = vec3(0.040, 0.036, 0.017);
   vec3 crest = vec3(0.150, 0.126, 0.058);
   vec3 body = mix(deep, crest, clamp(vHeight / 0.55 + 0.42, 0.0, 1.0));
-  float level = mix(0.10, 1.0, uDay);
+  float level = mix(0.15, 1.0, uDay);
   body *= (0.62 + 0.55 * max(dot(n, uSun), 0.0)) * level;
-  // The boat's own lamp on the water around her.
-  vec2 lamp = vWorld.xz - uBoat.xy;
-  body += vec3(0.34, 0.24, 0.11) * uBoat.z * exp(-dot(lamp, lamp) / 70.0) * (0.6 + 0.8 * n.x + 0.4 * n.z);
   body *= 1.0 - 0.4 * exp(-hull * 2.5); // the shade under her side
   // Her neon, down in the water round her, and the spotlight's pool ahead of the bow.
   body += uGlow * exp(-hull * 1.25) * (0.55 + 0.9 * abs(n.x) + 0.5 * n.z) * mix(1.0, 0.12, uDay);
@@ -400,7 +396,6 @@ export function buildOceanScene(
   const foam = makeFoam(renderer, phone ? 512 : 1024);
   const waterUniforms: Record<string, THREE.IUniform> = {
     ...daylight,
-    uBoat: { value: new THREE.Vector3() },
     uFoam: { value: foam.texture },
     uFoamAt: { value: foam.centre },
     uHull: { value: new THREE.Matrix4() },
@@ -453,9 +448,6 @@ export function buildOceanScene(
     SCENE.hemisphere.intensity,
   );
   scene.add(hemi);
-  // A lamp on the bow. Always in the scene (dark by day), so night brings no shader rebuild.
-  const lamp = new THREE.PointLight(0xffc980, 0, 45, 1.6);
-  scene.add(lamp);
   const sunLight = new THREE.DirectionalLight(new THREE.Color(...SCENE.sun.color), SCENE.sun.intensity);
   const light = SUN.clone(); // the way to whatever lights the scene
   sunLight.position.copy(light).multiplyScalar(160);
@@ -580,8 +572,6 @@ export function buildOceanScene(
     water.position.x = Math.round(focusX / SNAP) * SNAP;
     water.position.z = Math.round(focusZ / SNAP) * SNAP;
     skyDome.position.copy(camera.position);
-    lamp.position.set(focusX, 2.6, focusZ);
-    waterUniforms.uBoat.value.set(focusX, focusZ, 1 - daylight.uDay.value);
     if (Math.hypot(focusX - shadowAt.x, focusZ - shadowAt.y) > 8) {
       shadowAt.set(focusX, focusZ);
       sunLight.target.position.set(focusX, 0, focusZ);
@@ -622,7 +612,6 @@ export function buildOceanScene(
     hemi.color.copy(s.hemiSky);
     hemi.groundColor.copy(s.hemiGround);
     hemi.intensity = s.hemiLevel;
-    lamp.intensity = 60 * (1 - s.day);
     setNight(1 - s.day);
     shadowAt.set(Infinity, Infinity); // the shadows have moved: redraw them on the next update
   }
@@ -751,13 +740,14 @@ export function attachFly(
 /**
  * Drag to orbit, wheel or pinch to zoom, double-click to reset. The same
  * interaction the game uses, so a story's camera behaves like the game's.
- * Returns the live state (mutated in place) and a dispose function.
+ * Returns the live state (mutated in place), where a reset goes and the limits (both may be
+ * changed, for another way of looking) and a dispose function.
  */
 export function attachOrbit(
   el: HTMLElement,
   initial: OrbitState,
   limits: OrbitLimits = {},
-): { state: OrbitState; reset: () => void; dispose: () => void } {
+): { state: OrbitState; home: OrbitState; limits: Required<OrbitLimits>; reset: () => void; dispose: () => void } {
   const l = { ...ORBIT_DEFAULTS, ...limits };
   const state: OrbitState = { ...initial };
   const home: OrbitState = { ...initial };
@@ -825,6 +815,8 @@ export function attachOrbit(
 
   return {
     state,
+    home,
+    limits: l,
     reset,
     dispose() {
       el.removeEventListener('pointerdown', onDown);

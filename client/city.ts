@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CITY_DOCKS, SHOPS, SHOP_X, STAIR, TAMU, YAYASAN, jettyPiles } from '../shared/city';
+import { CITY_DOCKS, RIVER_STEPS, SHOPS, SHOP_X, STAIR, TAMU, YAYASAN, jettyPiles } from '../shared/city';
 import { CANAL, QUAY } from '../shared/islands';
 import { DECK_Y } from '../shared/prefabs';
 import { lettering } from './boatModel';
@@ -94,8 +94,8 @@ function railings(k: Kit): void {
   };
   const [y, w] = [CITY_DOCKS[0].pos[2], CITY_DOCKS[1].pos[2]];
   line(CANAL.z1 + 2, w - 3.4);
-  line(w + 3.4, y - 15);
-  line(y + 15, QUAY.z1 - 2);
+  line(w + 3.4, y - RIVER_STEPS.half - 2);
+  line(y + RIVER_STEPS.half + 2, QUAY.z1 - 2);
   line(QUAY.z0 + 2, CANAL.z0 - 2);
   for (let x = -322; x > -436; x -= 19) {
     lampPost(k, x, CANAL.z0 - 1.6);
@@ -238,9 +238,48 @@ function yayasan(k: Kit): void {
   }
   sign(k.root, 'KOMPLEKS YAYASAN SULTAN HAJI HASSANAL BOLKIAH', [x0 + 0.6, Y + 5.9, z - gap - wing / 2], 15, 0.8, Math.PI / 2, '#f6e3a8');
   sign(k.root, 'YAYASAN', [x0 + 0.6, Y + 5.9, z + gap + wing / 2], 8, 1, Math.PI / 2, '#f6e3a8');
-  // The wide river steps either side of the jetty, with their white sloping kerbs.
-  for (let j = 0; j < 4; j++) k.solid.box([QUAY.x + 0.35 + j * 0.55, Y - 0.35 - j * 0.6, z], [0.6, 0.7, 28], '#8d877b');
-  for (const e of [-13, -7, 7, 13]) k.solid.bar([QUAY.x, Y + 0.3, z + e], [QUAY.x + 2.5, Y - 2.4, z + e], 0.7, 0.35, '#f1ecdf');
+  riverSteps(k);
+}
+
+/** The broad flight running straight into the river, after photographs: fine concrete treads with
+ * dark rubber nosings, weed below the tide, between two white walls that slope down with it. */
+function riverSteps(k: Kit): void {
+  const { z } = YAYASAN;
+  const { half, run } = RIVER_STEPS;
+  const n = 14; // down to the waterline; the flight goes on under it
+  const [go, rise] = [run / n, STAIR.hiY / n];
+  for (let j = 0; j < n + 9; j++) {
+    const [x, y] = [QUAY.x + go * j, STAIR.hiY - rise * j];
+    k.solid.box([x + go / 2, y - 0.9, z], [go, 1.8, half * 2], y > 0.75 ? (j % 2 ? '#b9b4a8' : '#b1ac9f') : y > 0.3 ? '#8d897a' : '#55543f');
+    k.solid.box([x + go - 0.05, y + 0.012, z], [0.1, 0.03, half * 2 - 0.3], '#26282b');
+  }
+  const slope = STAIR.hiY / run;
+  for (const s of [-1, 1]) {
+    const e = z + s * (half + 0.3);
+    const at = (x: number, y: number): V => [QUAY.x + x, y, e];
+    const end = run + 2.6;
+    // The wall, its top parallel to the treads, and a rounded coping.
+    for (const d of [-0.3, 0.3]) k.solid.quad([QUAY.x - 1, -3, e + d], [QUAY.x + end, -3, e + d], [QUAY.x + end, STAIR.hiY + 0.62 - end * slope, e + d], [QUAY.x - 1, Y + 0.62, e + d], '#efeade', true);
+    k.solid.tube([at(-1.4, Y + 0.66), at(0, Y + 0.66), at(end, STAIR.hiY + 0.66 - end * slope)], [[0.12, 0.4], [0.12, 0.4], [0.12, 0.4]], '#f8f5ec', 12, 0.3);
+    // A handrail, and a lamp at the head of each wall.
+    const rail = (x: number): V => at(x, STAIR.hiY + 1.45 - Math.max(0, x) * slope);
+    k.solid.tube([rail(-1), rail(0), rail(run - 0.2)], [0.045, 0.045, 0.045], '#dfe3e2', 8);
+    for (const x of [-1, 0, run / 2, run - 0.2]) { const [a, b, c] = rail(x); k.solid.rod([a, b - 0.85, c], [a, b, c], 0.035, 0.035, '#dfe3e2', 7); }
+    lampPost(k, QUAY.x - 2, z + s * (half + 0.3));
+    // Shade to wait in, either side of the way through.
+    const c = z + s * 10.5;
+    for (const [px, pz] of [[-3.2, -3.4], [-3.2, 3.4], [-7.4, -3.4], [-7.4, 3.4]]) k.solid.rod([QUAY.x + px, Y, c + pz], [QUAY.x + px, Y + 2.9, c + pz], 0.12, 0.12, '#f0ede4', 10);
+    k.solid.box([QUAY.x - 5.3, Y + 2.95, c], [5.2, 0.18, 7.8], '#f0ede4');
+    hip(k.solid, QUAY.x - 5.3, Y + 3.04, c, 6.4, 9, 1.7, '#3f6f8e');
+    for (const px of [-4.4, -6.2]) {
+      k.solid.pad([QUAY.x + px, Y + 0.45, c], [0.5, 0.09, 5.4], 0.03, '#8a6a45');
+      for (const pz of [-2.2, 0, 2.2]) k.solid.box([QUAY.x + px, Y + 0.2, c + pz], [0.4, 0.4, 0.12], '#cfc8b8');
+    }
+    k.lamp.box([QUAY.x - 5.3, Y + 2.82, c], [0.5, 0.1, 3], '#fff3d6');
+    sign(k.root, 'YAYASAN', [QUAY.x - 2.62, Y + 2.7, c], 3.6, 0.5, Math.PI / 2, '#21405c');
+  }
+  // Mooring posts along the top step.
+  for (let e = -14; e <= 14; e += 4) if (e % 8) k.solid.lathe([QUAY.x - 0.45, Y, z + e], [[0.13, 0], [0.1, 0.3], [0.17, 0.36], [0.15, 0.44], [0.01, 0.47]], '#2f3338', 12);
 }
 
 // --- the Waterfront ----------------------------------------------------------------------------
@@ -371,7 +410,6 @@ export function addCity(scene: THREE.Scene): void {
   const k: Kit = { solid: new Solid(), glass: new Solid(), lamp: new Solid(), root: new THREE.Group() };
   ground(k);
   railings(k);
-  jetty(k, 0, '#3f6f8e');
   jetty(k, 1, '#8c3b34');
   jetty(k, 2, '#2f7d6b');
   for (const p of jettyPiles()) k.solid.rod([p.x, -4, p.z], [p.x, Y - 0.3, p.z], p.r, p.r, '#a8a294', 8);

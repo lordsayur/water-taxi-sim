@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // A tiny modelling kit for the things built in code (boats, people, landmarks): pieces are
@@ -54,6 +55,47 @@ export class Solid {
 
   ball(at: V, r: number, color: THREE.ColorRepresentation, scale: V = [1, 1, 1], detail = 10): this {
     return this.add(new THREE.SphereGeometry(r, detail, Math.round(detail * 0.7)), color, place(at, [0, 0, 0], scale), true);
+  }
+
+  /** A box with soft edges, `r` metres round. */
+  pad(at: V, size: V, r: number, color: THREE.ColorRepresentation, rot: V = [0, 0, 0]): this {
+    return this.add(new RoundedBoxGeometry(...size, 2, Math.min(r, ...size.map((d) => d / 2 - 1e-4))), color, place(at, rot), true);
+  }
+
+  /** A smooth skin over rings strung along a path, round at both ends: limbs, trunks, a head.
+   * Each radius is one number, or [across, fore and aft] for an oval. `bulge` 0 cuts the ends flat. */
+  tube(path: V[], radii: (number | [number, number])[], color: THREE.ColorRepresentation, sides = 10, bulge = 1): this {
+    const p = path.map((v) => new THREE.Vector3(...v));
+    const rings: { at: THREE.Vector3; a: THREE.Vector3; b: THREE.Vector3 }[] = [];
+    const [x, z] = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)];
+    p.forEach((at, i) => {
+      const t = p[Math.min(i + 1, p.length - 1)].clone().sub(p[Math.max(i - 1, 0)]).normalize();
+      const side = Math.abs(t.x) > 0.95 ? z : x;
+      const a = side.clone().addScaledVector(t, -side.dot(t)).normalize();
+      const b = new THREE.Vector3().crossVectors(a, t);
+      const r = radii[i];
+      const [ra, rb] = typeof r === 'number' ? [r, r] : r;
+      const ring = (k: number, out: number) => rings.push({ at: at.clone().addScaledVector(t, out * bulge * Math.min(ra, rb)), a: a.clone().multiplyScalar(ra * k), b: b.clone().multiplyScalar(rb * k) });
+      if (i === 0) for (const e of [1.52, 0.8]) ring(Math.cos(e), -Math.sin(e));
+      ring(1, 0);
+      if (i === p.length - 1) for (const e of [0.8, 1.52]) ring(Math.cos(e), Math.sin(e));
+    });
+    const [pos, idx]: [number[], number[]] = [[], []];
+    rings.forEach(({ at, a, b }, i) => {
+      for (let k = 0; k < sides; k++) {
+        const w = (k / sides) * Math.PI * 2;
+        const v = at.clone().addScaledVector(a, Math.cos(w)).addScaledVector(b, Math.sin(w));
+        pos.push(v.x, v.y, v.z);
+        if (!i) continue;
+        const [q, n] = [(i - 1) * sides, (k + 1) % sides];
+        idx.push(q + k, q + sides + k, q + n, q + n, q + sides + k, q + sides + n);
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return this.add(g, color, undefined, true);
   }
 
   /** Two triangles; both sides show when `both`. */

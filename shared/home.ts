@@ -1,0 +1,180 @@
+import type { Wall } from './boat';
+import { DECK_Y } from './prefabs';
+import { ISLANDS } from './islands';
+import { HULLS, type HullKey } from './rig';
+
+// The player's home: a stilt house reached from its own islet, with a jetty where the boats lie.
+// This is the plan, and where one can walk; client/home.ts draws it from the same numbers. All of
+// it is in the home's own axes: u across, v out over the river from the islet's shore.
+// ponytail: one fixed house; when players build their own village, these tables become its saved plan.
+
+/** Out on the northern edge of the river, past the villages. */
+export const ISLET = ISLANDS[1];
+/** `v` runs along +x in the world, `u` along -z. */
+export const HOME = { x: ISLET.x + 18, z: ISLET.z, yaw: Math.PI / 2 };
+const [S, C] = [Math.sin(HOME.yaw), Math.cos(HOME.yaw)];
+export const toWorld = (u: number, v: number): [number, number] => [HOME.x + u * C + v * S, HOME.z - u * S + v * C];
+export const toHome = (x: number, z: number): [number, number] => [(x - HOME.x) * C - (z - HOME.z) * S, (x - HOME.x) * S + (z - HOME.z) * C];
+
+/** Height of an islet's ground at `k` of its radius: drawn by client/landmarks.ts, walked on here. */
+export const ISLET_PROFILE: [k: number, y: number][] = [[0, 0.95], [0.25, 0.92], [0.5, 0.8], [0.7, 0.64], [0.86, 0.45], [0.95, 0.18], [1, -0.1]];
+export function isletY(k: number): number {
+  const i = Math.max(1, ISLET_PROFILE.findIndex(([r]) => r >= k));
+  const [[a, y0], [b, y1]] = [ISLET_PROFILE[i - 1], ISLET_PROFILE[i]];
+  return y0 + ((y1 - y0) * (Math.min(1, k) - a)) / (b - a);
+}
+/** The islet's middle, in home axes, and its radius. */
+export const YARD = { v: -18, r: ISLET.r };
+
+/** A floor, rising or falling evenly from v0 to v1. */
+export interface Floor { u0: number; u1: number; v0: number; v1: number; y0: number; y1: number }
+const JETTY_Y = 1;
+export const FLOORS = {
+  gangway: { u0: -1.1, u1: 1.1, v0: -2.6, v1: 4, y0: 0.55, y1: DECK_Y },
+  deck: { u0: -7, u1: 7, v0: 4, v1: 16, y0: DECK_Y, y1: DECK_Y },
+  steps: { u0: -1.2, u1: 1.2, v0: 16, v1: 18.6, y0: DECK_Y, y1: JETTY_Y },
+  jetty: { u0: -1.2, u1: 1.2, v0: 18.6, v1: 36, y0: JETTY_Y, y1: JETTY_Y },
+  head: { u0: -2.8, u1: 2.8, v0: 36, v1: 39.5, y0: JETTY_Y, y1: JETTY_Y },
+} satisfies Record<string, Floor>;
+
+/** The house: walls between two corners, with doors to walk through and windows to look out of,
+ * each `at` metres from the first corner to its middle. */
+export interface HouseWall { a: [number, number]; b: [number, number]; doors?: [at: number, wide: number][]; windows?: [at: number, wide: number][]; inside?: boolean }
+export const HOUSE = { u: 5, v0: 6, v1: 12.6, eaves: 2.7, ridge: 5 };
+export const HOUSE_WALLS: HouseWall[] = [
+  { a: [-5, 12.6], b: [5, 12.6], doors: [[5, 1.4]], windows: [[2.2, 1.8], [8.1, 1.7]] },
+  { a: [-5, 6], b: [5, 6], doors: [[5, 1.3]], windows: [[2, 1.5], [8.1, 1.5]] },
+  { a: [-5, 6], b: [-5, 12.6], windows: [[1.8, 1.4], [4.7, 1.4]] },
+  { a: [5, 6], b: [5, 12.6], windows: [[3.3, 1.8]] },
+  { a: [1.7, 6], b: [1.7, 12.6], doors: [[3.3, 1.2]], inside: true },
+];
+
+/** What stands in the way indoors and on the deck: middle and size. Keys are what client/home.ts draws there. */
+export const FURNITURE = {
+  bed: { u: 3.95, v: 11, w: 1.7, d: 2.3 },
+  wardrobe: { u: 4.6, v: 6.7, w: 0.6, d: 1.1 },
+  kitchen: { u: -4.55, v: 7.6, w: 0.7, d: 2.6 },
+  table: { u: -2.2, v: 8.2, w: 1.5, d: 0.9 },
+  sofa: { u: -4.45, v: 11, w: 0.85, d: 2 },
+  shelf: { u: 1.35, v: 11.3, w: 0.45, d: 1.7 },
+  bench: { u: -5.6, v: 14.6, w: 0.6, d: 2 },
+  pots: { u: 6.3, v: 14.9, w: 0.8, d: 1.8 },
+} satisfies Record<string, { u: number; v: number; w: number; d: number }>;
+
+/** Trees of the islet, round a clearing with a path to the house. */
+export interface HomeTree { u: number; v: number; s: number; r: number; kind: 'palm' | 'mangrove' }
+export const HOME_TREES: HomeTree[] = Array.from({ length: 34 }, (_, k): HomeTree => {
+  const a = k * 2.399963;
+  const d = 10 + 8.4 * Math.sqrt((k + 0.5) / 34);
+  return { u: Math.cos(a) * d, v: YARD.v + Math.sin(a) * d, s: 0.75 + 0.5 * ((k * 0.618) % 1), r: a * 1.7, kind: d < 14.5 ? 'palm' : 'mangrove' };
+}).filter((t) => !(Math.abs(t.u) < 5 && t.v > YARD.v) && (t.kind === 'mangrove' || Math.floor(t.r) % 2 === 0));
+/** The fire in the middle of the clearing, the logs round it, and the kitchen garden. */
+export const FIRE = { u: 0, v: YARD.v - 1, r: 0.8 };
+export const LOGS = [0.7, 2.4, 4.3].map((a) => ({ u: FIRE.u + Math.cos(a) * 2.6, v: FIRE.v + Math.sin(a) * 2.6, turn: a }));
+export const GARDEN = { u: -5.4, v: YARD.v + 3.4, w: 3.6, d: 2.6 };
+
+// --- walking ------------------------------------------------------------------------------
+
+export interface Walker { u: number; v: number; y: number }
+/** Half a person's width, and the highest step they take without a ladder, metres. */
+const [WIDE, STEP_UP] = [0.27, 0.42];
+
+/** The ground under (u, v), or null over the water. */
+export function groundAt(u: number, v: number): number | null {
+  for (const f of Object.values(FLOORS)) {
+    if (u >= f.u0 && u <= f.u1 && v >= f.v0 && v <= f.v1) return f.y0 + ((f.y1 - f.y0) * (v - f.v0)) / (f.v1 - f.v0);
+  }
+  const k = Math.hypot(u, v - YARD.v) / YARD.r;
+  return k < 0.95 ? isletY(k) : null;
+}
+
+/** The solid parts of a wall: what is left between its doors. */
+export function solidParts({ a, b, doors = [] }: HouseWall): [number, number][] {
+  const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const cuts = doors.flatMap(([at, w]) => [at - w / 2, at + w / 2]).sort((p, q) => p - q);
+  const ends = [0, ...cuts, long];
+  return ends.flatMap((from, i): [number, number][] => (i % 2 || ends[i + 1] - from < 0.01 ? [] : [[from, ends[i + 1]]]));
+}
+
+const inBox = (u: number, v: number, o: { u: number; v: number; w: number; d: number }) => Math.abs(u - o.u) < o.w / 2 + WIDE && Math.abs(v - o.v) < o.d / 2 + WIDE;
+const inRound = (u: number, v: number, o: { u: number; v: number }, r: number) => Math.hypot(u - o.u, v - o.v) < r + WIDE;
+
+/** Whether something other than the ground stops a person standing at (u, v). */
+export function blocked(u: number, v: number): boolean {
+  if (Object.values(FURNITURE).some((o) => inBox(u, v, o)) || inBox(u, v, GARDEN)) return true;
+  if (inRound(u, v, FIRE, FIRE.r) || LOGS.some((l) => inRound(u, v, l, 0.55))) return true;
+  if (HOME_TREES.some((t) => inRound(u, v, t, (t.kind === 'palm' ? 0.2 : 0.9) * t.s))) return true;
+  return HOUSE_WALLS.some((w) => {
+    const long = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
+    const [du, dv] = [(w.b[0] - w.a[0]) / long, (w.b[1] - w.a[1]) / long];
+    const along = (u - w.a[0]) * du + (v - w.a[1]) * dv;
+    return solidParts(w).some(([from, to]) => {
+      const t = Math.max(from, Math.min(to, along));
+      return Math.hypot(u - w.a[0] - du * t, v - w.a[1] - dv * t) < WIDE + 0.08;
+    });
+  });
+}
+
+/** Take a step, sliding along whatever is in the way. Returns the metres covered. */
+export function walk(w: Walker, du: number, dv: number): number {
+  for (const [a, b] of [[du, dv], [du, 0], [0, dv]]) {
+    if (!a && !b) continue;
+    const y = groundAt(w.u + a, w.v + b);
+    if (y === null || Math.abs(y - w.y) > STEP_UP || blocked(w.u + a, w.v + b)) continue;
+    w.u += a;
+    w.v += b;
+    w.y = y;
+    return Math.hypot(a, b);
+  }
+  return 0;
+}
+
+/** Under the roof, porch included, where a camera behind one's back would be outside the wall. */
+export const indoors = (u: number, v: number): boolean => Math.abs(u) < HOUSE.u + 0.7 && v > HOUSE.v0 - 0.7 && v < 15.5;
+
+// --- the boats ----------------------------------------------------------------------------
+
+export interface Berth { x: number; z: number; yaw: number }
+/** Every kind of boat has a place of her own, three a side, bow to the jetty. */
+const SLOTS: HullKey[] = ['plank', 'speed', 'temuai', 'tourist', 'racer', 'regatta'];
+const slotOf = (key: HullKey) => {
+  const i = SLOTS.indexOf(key);
+  return { side: i % 2 ? 1 : -1, v: 21.6 + Math.floor(i / 2) * 5.4 };
+};
+export function homeBerth(key: HullKey): Berth {
+  const { side, v } = slotOf(key);
+  const [x, z] = toWorld(side * (FLOORS.jetty.u1 + 0.6 + 4 * HULLS[key].shape.length), v);
+  const [bx, bz] = toWorld(0, v);
+  return { x, z, yaw: Math.atan2(bx - x, bz - z) };
+}
+/** Where one stands on the jetty to step into her. */
+export function boardingSpot(key: HullKey): Walker {
+  const { side, v } = slotOf(key);
+  return { u: side * 0.7, v, y: JETTY_Y };
+}
+
+/** Metres from the jetty at which, nearly stopped, one can moor. */
+const MOOR = 17;
+export function atHome(x: number, z: number, speed: number): boolean {
+  const [u, v] = toHome(x, z);
+  return speed < 1.5 && Math.abs(u) < MOOR && v > 15 && v < FLOORS.head.v1 + 11;
+}
+/** Off the end of the jetty: where the guide leads, and where a boat setting out is put. */
+export const HOME_GATE = ((): Berth => {
+  const [x, z] = toWorld(0, FLOORS.head.v1 + 13);
+  return { x, z, yaw: HOME.yaw };
+})();
+
+/** What a hull bumps: round the deck, and along the jetty. */
+export function homeWalls(): Wall[] {
+  const wall = (u1: number, v1: number, u2: number, v2: number, r: number): Wall => {
+    const [[x1, z1], [x2, z2]] = [toWorld(u1, v1), toWorld(u2, v2)];
+    return { x1, z1, x2, z2, r };
+  };
+  const { deck: d, jetty: j, head: h } = FLOORS;
+  return [
+    wall(d.u0, d.v0 - 3, d.u0, d.v1, 0.3), wall(d.u1, d.v0 - 3, d.u1, d.v1, 0.3), wall(d.u0, d.v1, d.u1, d.v1, 0.3),
+    wall(0, d.v1, 0, h.v1 - 1.2, j.u1),
+    wall(h.u0 + 0.8, h.v0 + 1.2, h.u1 - 0.8, h.v0 + 1.2, 1.2), wall(h.u0 + 0.8, h.v1 - 1.2, h.u1 - 0.8, h.v1 - 1.2, 1.2),
+  ];
+}

@@ -20,12 +20,15 @@ import {
   type Hit,
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
-import { DOCK_MAX_SPEED, approach, berthPoint, dockedAt, holdStair } from '../shared/docks';
-import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, choices, createGame, refusing, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
+import { DOCK_MAX_SPEED, alongStair, approach, berthPoint, dockedAt, holdStair } from '../shared/docks';
+import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, choices, createGame, isNight, refusing, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
-import { BASE_BOAT, HELM, LIVERIES, SEATS, SPOT, aboard, buildBoat, facing, lines, optionsOf, setBeam, type Boat } from './boatModel';
-import { setUpApp } from './app';
+import { BASE_BOAT, HELM, LAMP, LIVERIES, SPOT, aboard, buildBoat, facing, lines, optionsOf, seatsOf, setBeam, type Boat } from './boatModel';
+import { buildHome } from './home';
+import { HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, toWorld, walk, type Walker } from '../shared/home';
+import { installable, paintInstall, setUpApp } from './app';
+import { packSave, readSave } from './keep';
 import { TUNES, honk, makeRadio } from './radio';
 import { makeSplash } from './splash';
 import { buildPerson, vestMesh, type Look, type Person } from './people';
@@ -35,7 +38,7 @@ import { makeLabels, type Label } from './labels';
 import { makeBirds, makeRain } from './climate';
 import { JONG_BATU_LEGEND, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
-import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANK, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, inspect, knock, lookOf, mend, readRig, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type RoofKey, type StickerKey } from '../shared/rig';
+import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANK, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type RoofKey, type StickerKey } from '../shared/rig';
 import { callTow, createTraffic, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Vessel } from '../shared/traffic';
 import { addLandmarks } from './landmarks';
 import { skyAt } from './daylight';
@@ -102,6 +105,7 @@ async function loadVillage(): Promise<void> {
 }
 addLandmarks(scene);
 addServices(scene);
+const home = buildHome(scene);
 const setHoops = makeHoops(scene);
 const showStarts = makeStarts(scene, COURSES.map((c) => c.start));
 const setLabels = makeLabels(scene);
@@ -235,22 +239,30 @@ function walkNodes(customer: Customer, host: THREE.Object3D): THREE.Vector3[] {
 }
 
 // A point on a dock's stair at height y above the water.
-function onStair(dock: number, y: number): THREE.Vector3 {
+// `side` metres along it from the middle, on a broad flight.
+function onStair(dock: number, y: number, side = 0): THREE.Vector3 {
   const s = stairs[dock];
   if (!s) return new THREE.Vector3(docks[dock].pos[0], y, docks[dock].pos[2]);
   const k = y / s.hiY;
-  return new THREE.Vector3(s.lo[0] + (s.hi[0] - s.lo[0]) * k, y, s.lo[1] + (s.hi[1] - s.lo[1]) * k);
+  const { yaw } = docks[dock];
+  return new THREE.Vector3(s.lo[0] + (s.hi[0] - s.lo[0]) * k + Math.cos(yaw) * side, y, s.lo[1] + (s.hi[1] - s.lo[1]) * k - Math.sin(yaw) * side);
 }
 
 // From the Tambing deck down the steps, onto the foredeck and to the seat. The boat's end
 // follows the hull, so nobody walks on air while she heaves.
 const hullOf = (host: THREE.Object3D): HullKey => (host === boatGroup ? rig.boat : 'plank');
 const [stem, coaming] = [lines(0.97), lines(0.78)];
+/** A passenger's place on whichever boat. */
+const seatOf = (c: Customer, host: THREE.Object3D) => {
+  const seats = seatsOf(hullOf(host));
+  return seats[c.seat % seats.length];
+};
 function stairWalk(c: Customer, host: THREE.Object3D): THREE.Vector3[] {
-  const [sx, , sz] = SEATS[c.seat];
-  const over = ([[0, stem.top, stem.z], [0, coaming.top, coaming.z], [sx, -0.2, sz]] as const).map((p) =>
-    new THREE.Vector3(...aboard([...p], hullOf(host))).applyQuaternion(host.quaternion).add(host.position));
-  return [waitPoint(c.legDock), onStair(c.legDock, stem.top), ...over];
+  const [sx, , sz] = seatOf(c, host);
+  const hull = hullOf(host);
+  const over = [aboard([0, stem.top, stem.z], hull), aboard([0, coaming.top, coaming.z], hull), [sx, -0.2, sz] as const].map((p) =>
+    new THREE.Vector3(...p).applyQuaternion(host.quaternion).add(host.position));
+  return [waitPoint(c.legDock), onStair(c.legDock, stem.top, host === boatGroup ? alongStair(boat, docks[c.legDock]) : 0), ...over];
 }
 
 // Put a customer's character where it should be at `now`: a walk along its
@@ -422,8 +434,9 @@ function seatDown(rider: Rider, c: Customer, host: THREE.Object3D = boatGroup) {
   if (rider.root.parent !== host) host.add(rider.root);
   sitDown(rider, true);
   rider.vest.visible = !!c.vest;
-  rider.root.position.set(...aboard(SEATS[c.seat], hullOf(host)));
-  rider.root.rotation.y = facing(SEATS[c.seat]);
+  const seat = seatOf(c, host);
+  rider.root.position.set(...seat);
+  rider.root.rotation.y = facing(seat);
 }
 
 function syncPassengers() {
@@ -466,11 +479,14 @@ function syncPassengers() {
     }
   });
 
+  // Nobody can be made out from across the river.
+  for (const { root } of passengers.values()) root.visible = root.parent !== scene || Math.hypot(root.position.x - camera.position.x, root.position.z - camera.position.z) < 220;
+
   const sos = game.overboard.map((c): Beacon => ({ x: c.fell!.x, z: c.fell!.z, kind: 3 }));
   const starts = net || race ? [] : COURSES;
   showStarts(!!starts.length);
   const seen = sights();
-  setLabels(race ? [] : [
+  setLabels(race || ashore ? [] : [
     ...calls(),
     ...starts.filter((c) => Math.hypot(boat.pos[0] - c.start.x, boat.pos[2] - c.start.z) < 300).map((c): Label => ({ text: c.name, look: 'race', x: c.start.x, y: 7.5, z: c.start.z })),
     ...seen.map((q): Label => ({ text: `📷 ${q.name}`, look: 'sight', x: q.x, y: 5, z: q.z })),
@@ -681,10 +697,12 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     c.textAlign = 'left';
   };
   for (const v of SERVICES) icon(v.x, v.z, SERVICE_ICON[v.kind], '#a83a5e');
+  icon(HOME.x + 12, HOME.z, '🏠', '#2f7d6b');
   if (!net) {
     if (!race) for (const q of COURSES) icon(q.start.x, q.start.z, '🏁', '#e0662a');
     for (const x of traffic.taxis) dot(...x.v.at, big ? 5 : 2.5, '#ff8a5c');
     for (const v of traffic.police) dot(...v.at, big ? 5 : 2.5, '#4d86ff');
+    dot(...traffic.regatta.v.at, big ? 6 : 3, '#ffd23f');
     dot(...traffic.ship.at, big ? 8 : 4, '#ffffff');
     if (traffic.tow) dot(...traffic.tow.v.at, big ? 6 : 3, '#ffb347');
   }
@@ -774,8 +792,23 @@ const CAPSIZED_FOR = 3;
 /** Help is called and not yet done with her. */
 const helped = () => !!rescue || (!!traffic.tow && traffic.tow.phase !== 'done');
 
+/** When the player last said no to installing, and how long that holds. */
+const NUDGE_KEY = 'water-taxi:install-asked';
+const NUDGE_AGAIN = 7 * 24 * 3600e3;
+/** A few fares in there is something to lose: ask them to install the game, once a week at most. */
+const nudging = () => installable() && game.delivered >= 2 && Date.now() - (Number(localStorage.getItem(NUDGE_KEY)) || 0) > NUDGE_AGAIN;
+const nudged = () => localStorage.setItem(NUDGE_KEY, String(Date.now()));
+
 function currentPanel(): Panel | null {
+  if (!waved.has('elsewhere') && outOfDate()) {
+    return { title: 'Playing in another tab', note: 'This one is no longer saving, so that it does not undo the other', buttons: [{ label: 'Carry on here', act: () => location.reload() }, { label: 'Play without saving', act: () => void waved.add('elsewhere') }] };
+  }
   if (raceNews) return { title: 'Race finished', note: raceNews, buttons: [{ label: 'Close', act: () => { raceNews = ''; } }] };
+  if (ashore) {
+    const { w } = ashore;
+    const [near] = rig.owned.filter((k): k is HullKey => k in HULLS).map((k) => ({ k, d: Math.hypot(boardingSpot(k).u - w.u, boardingSpot(k).v - w.v) })).filter((q) => q.d < 2).sort((a, b) => a.d - b.d);
+    return near ? { title: HULLS[near.k].name, note: HULLS[near.k].about, buttons: [{ label: '🛶 Get in and set off', act: () => castOff(near.k) }, { label: '🏠 My boats', act: () => openPhone('garage') }] } : null;
+  }
   if (capsized > CAPSIZED_FOR) return null; // first things first: the phone, and Rescue on it
   if (rig.fuel <= 0 && !rescue && !traffic.tow) {
     return { title: 'Out of fuel', note: 'They tow you to the nearest station', buttons: [{ label: '🛟 Call river assistance', price: 'free', act: () => callForHelp('fuel') }] };
@@ -790,6 +823,10 @@ function currentPanel(): Panel | null {
   if (holed && !waved.has('holed') && game.docked === null && serviceAt(boat.pos[0], boat.pos[2], horizontalSpeed(boat))?.kind !== 'workshop') {
     return { title: '🔧 Your boat is damaged', note: slowed(), buttons: [{ label: '🛟 Tow to the workshop', price: 'free', act: () => callForHelp('workshop') }, { label: 'Not now', act: () => void waved.add('holed') }] };
   }
+  if (atHome(boat.pos[0], boat.pos[2], horizontalSpeed(boat))) {
+    const why = mooringBlocked();
+    return { title: '🏠 Home', note: why || 'Moor to walk round your house and island', buttons: [{ label: '🚶 Moor and step ashore', off: !!why, act: moor }, { label: '🛶 My boats', act: () => openPhone('garage') }] };
+  }
   const list = choices(game);
   if (list.length) {
     const free = seatsFree(game);
@@ -800,7 +837,7 @@ function currentPanel(): Panel | null {
       buttons: [
         ...list.map((c) => ({
           label: c.tour === undefined ? `${c.tourist ? '🧳 ' : ''}${docks[c.to].name}` : `📷 ${TOURS[c.tour].name}`,
-          price: bnd(quoteFor(c, docks)),
+          price: `${c.night ? '🌙 ' : ''}${bnd(quoteFor(c, docks))}`,
           off: !free || wet,
           act: () => void board(game, c.id, t),
         })),
@@ -825,6 +862,9 @@ function currentPanel(): Panel | null {
   const vests = vestButton();
   if (!vests.length) waved.delete('vests');
   if (vests.length && game.docked === null && !waved.has('vests')) return { title: 'Passengers without a vest', note: 'The river police fine for it', buttons: [...vests, { label: 'Not now', act: () => void waved.add('vests') }] };
+  if (speed < 3 && !game.aboard.length && nudging()) {
+    return { title: '📲 Keep your boats and money safe', note: 'They are kept only in this browser. Install the game so they are not cleared', buttons: [{ label: 'Show me how', act: () => { nudged(); openPhone('keep'); } }, { label: 'Not now', act: nudged }] };
+  }
   return null;
 }
 
@@ -921,8 +961,8 @@ function updateHud(prompt: string) {
   updatePanel();
   if (!hud.score) return;
   const away = (i: number) => {
-    const b = berthPoint(docks[i]);
-    return Math.hypot(boat.pos[0] - b[0], boat.pos[2] - b[2]);
+    const [b, side, { yaw }] = [berthPoint(docks[i]), alongStair(boat, docks[i]), docks[i]];
+    return Math.hypot(boat.pos[0] - b[0] - Math.cos(yaw) * side, boat.pos[2] - b[2] + Math.sin(yaw) * side);
   };
   const nearest = (ids: number[]) => ids.reduce((a, b) => (away(b) < away(a) ? b : a));
   const metres = (i: number) => `${Math.max(10, Math.round(away(i) / 10) * 10)}\u00a0m`;
@@ -944,6 +984,8 @@ function updateHud(prompt: string) {
   if (sos) {
     job = '🛟 Capsized! Open the phone and tap Rescue';
     prompt = '';
+  } else if (ashore) {
+    job = '🏠 At home';
   } else if (race && me && gate) {
     const place = standings(race).indexOf(me);
     job = race.t < 0 ? 'Get ready' : `${ORDINAL[place]} of ${race.racers.length} · gate ${Math.min(me.gate + 1, race.course.gates.length)}/${race.course.gates.length} · ${race.t.toFixed(0)}s`;
@@ -969,11 +1011,12 @@ function updateHud(prompt: string) {
   }
   // The player's own waypoint comes before the job.
   const [mine] = waypoints;
-  if (mine && !sos && !race && !swimmer && !rescue && !traffic.tow) {
+  if (mine && !ashore && !sos && !race && !swimmer && !rescue && !traffic.tow) {
     aim = { ...mine, look: 'mine' };
     job = `📍 ${mine.name} · ${far(mine.x, mine.z)}`;
   }
-  if (!prompt && !race && !sos) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
+  if (!prompt && !race && !sos && !ashore && !panel && Math.hypot(boat.pos[0] - HOME_GATE.x, boat.pos[2] - HOME_GATE.z) < 28 && boat.vel[0] * (HOME.x - boat.pos[0]) + boat.vel[2] * (HOME.z - boat.pos[2]) > 0) prompt = 'Come in slowly beside the jetty to moor';
+  if (!prompt && !race && !sos && !ashore) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
   if (sos) prompt = '';
   else if (!prompt && !rescue && !traffic.tow && rig.fuel < TANK * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
   else if (!prompt && !race && !rescue && !traffic.tow && rig.hull < HOLED) prompt = `🔧 Damaged hull. ${slowed()}. Free tow: phone > Rescue`;
@@ -1064,9 +1107,11 @@ function applyEvents(events: GameEvent[]) {
 // --- The boat's keep -----------------------------------------------------------
 // Fuel, hull and parts (shared/rig.ts), and the money, remembered on this device.
 const CAREER_KEY = 'water-taxi:career';
+/** The save as this page last read or wrote it: anything else in its place is another tab's. */
+let careerText = localStorage.getItem(CAREER_KEY);
 const career = (() => {
   try {
-    return (JSON.parse(localStorage.getItem(CAREER_KEY) ?? 'null') ?? {}) as { rig?: unknown; money?: unknown };
+    return (JSON.parse(careerText ?? 'null') ?? {}) as { rig?: unknown; money?: unknown };
   } catch {
     return {};
   }
@@ -1082,9 +1127,16 @@ function earned(what: 'wins' | 'tours') {
   if (won) setTimeout(() => say(`New sticker: ${STICKERS[won].name}! Put it on at a workshop`, 7), 3500);
 }
 game.score = typeof career.money === 'number' && Number.isFinite(career.money) ? Math.round(career.money) : FLOAT;
+/** The game has been played on in another tab since: saving from here would undo that. */
+function outOfDate(): boolean {
+  const kept = localStorage.getItem(CAREER_KEY);
+  return kept !== null && kept !== careerText;
+}
 function saveCareer() {
   try {
-    localStorage.setItem(CAREER_KEY, JSON.stringify({ rig, money: game.score }));
+    if (outOfDate()) return;
+    careerText = JSON.stringify({ rig, money: game.score });
+    localStorage.setItem(CAREER_KEY, careerText);
   } catch { /* best-effort */ }
 }
 /** The boat herself, from the rig: hull, engine, roof and everything about her looks. */
@@ -1092,8 +1144,10 @@ function dressUp() {
   taxi.wear(lookOf(rig));
   boat.hull = HULLS[rig.boat].shape;
   driver.position.set(...aboard(HELM, rig.boat));
-  spotlight.position.set(...aboard(SPOT, rig.boat));
-  game.roof = rig.roof !== 'none';
+  spotlight.position.set(...aboard(bigLamp() ? SPOT : LAMP, rig.boat));
+  spotlight.angle = bigLamp() ? 0.42 : 0.32;
+  home.berth(rig);
+  game.roof = hasRoof(rig);
   game.seats = HULLS[rig.boat].seats;
   neonGlow.set(rig.style.neon || '#000000').multiplyScalar(0.9);
   document.getElementById('tune-btn')!.hidden = !rig.style.props.includes('speaker');
@@ -1108,12 +1162,12 @@ function showLook() {
   net?.sendLook(look);
 }
 const neonGlow = new THREE.Color();
-// The spotlight on the bow, in the scene only once she has one: every light costs every pixel.
+// The lamp on the bow, which is all the light she has after dark; the big one costs money.
+const bigLamp = () => rig.style.props.includes('spot');
 const spotlight = new THREE.SpotLight(0xfff0cc, 0, 90, 0.32, 0.6, 1.2);
 spotlight.target.position.set(0, 0.4, 24);
 boatGroup.add(spotlight, spotlight.target);
 dressUp();
-spotlight.visible = rig.style.props.includes('spot');
 
 const SERVICE_ICON: Record<Service['kind'], string> = { fuel: '⛽', workshop: '🔧' };
 /** Places the player has marked on the map: the guide arrow takes them in order. */
@@ -1223,6 +1277,9 @@ function launch(kind: CraftKind, i: number, v: Vessel, named: boolean) {
 const taxiCrafts = traffic.taxis.map((x, i) => launch('taxi', i, x.v, true));
 traffic.fishers.forEach((v, i) => launch('fisher', i, v, false));
 traffic.police.forEach((v, i) => launch('police', i, v, false));
+const regattaCraft = launch('regatta', 0, traffic.regatta.v, true);
+/** Strokes her crew has made, how hard they pull, and whether they were out when last seen. */
+const paddling = { strokes: 0, power: 0, out: false };
 const launchCraft = buildCraft('launch', 0);
 const launchWake = createWake();
 const rope = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: '#e8dcb8' }));
@@ -1246,15 +1303,15 @@ const bump: Hit = { x: 0, z: 0, impact: 0 };
 /** Bumping into the others; the ship does not give way. */
 function meetTraffic() {
   collideWalls(boat, [shipWall(traffic)]);
-  const near = (b: Body) => Math.abs(b.pos[0] - boat.pos[0]) < 10 && Math.abs(b.pos[2] - boat.pos[2]) < 10;
+  const near = (b: Body) => Math.abs(b.pos[0] - boat.pos[0]) < 15 && Math.abs(b.pos[2] - boat.pos[2]) < 15;
   for (const v of smallBoats(traffic)) {
     if (!near(v.body) || !collideBoat(boat, v.body, bump)) continue;
     if (bump.impact > 1.2) splashAt(bump.x, bump.z, bump.impact, 0.8);
   }
-  if (!race) for (const w of waitingRacers) if (near(w.v.body)) {
-    const [pos, q] = [[...w.v.body.pos] as Body['pos'], w.v.body.q];
-    if (collideBoat(boat, w.v.body, bump) && bump.impact > 1.2) splashAt(bump.x, bump.z, bump.impact, 0.8);
-    Object.assign(w.v.body, { pos, q, vel: [0, 0, 0], omega: [0, 0, 0] }); // anchored
+  for (const body of [...(race ? [] : waitingRacers.map((w) => w.v.body)), ...home.moored().map((m) => m.body)]) if (near(body)) {
+    const [pos, q] = [[...body.pos] as Body['pos'], body.q];
+    if (collideBoat(boat, body, bump) && bump.impact > 1.2) splashAt(bump.x, bump.z, bump.impact, 0.8);
+    Object.assign(body, { pos, q, vel: [0, 0, 0], omega: [0, 0, 0] }); // anchored
   }
 }
 
@@ -1270,7 +1327,7 @@ function meetPolice() {
   say(`🚓 Polis Marin: ${fine / VEST_FINE} without a life vest. Fined ${bnd(fine)}`, 6);
 }
 
-function drawTraffic() {
+function drawTraffic(dt: number) {
   const show = !net;
   const at = (v: Pick<Vessel, 'body'>) => waterAt(v.body.pos[0], v.body.pos[2], sea, wake, 0);
   const seen = (v: Pick<Vessel, 'body'>, reach = SIGHT) => show && Math.hypot(v.body.pos[0] - camera.position.x, v.body.pos[2] - camera.position.z) < reach;
@@ -1285,6 +1342,14 @@ function drawTraffic() {
     if (craft.beacon) craft.beacon.visible = flash;
     if (craft.root.visible) ride(craft.root, v.body);
     if (trail && show) emitWake(trail, v.at[0], v.at[1], v.speed, sea);
+  }
+  const { regatta } = traffic;
+  paddling.power += ((regatta.out ? Math.min(1, Math.abs(regatta.v.throttle) * 1.3) : 0) - paddling.power) * (1 - Math.exp(-dt * 3));
+  paddling.strokes += dt * paddling.power;
+  if (regattaCraft.root.visible) regattaCraft.stroke!(paddling.strokes, paddling.power);
+  if (regatta.out !== paddling.out) {
+    paddling.out = regatta.out;
+    if (regatta.out && show && !race && !ashore) say('🛶 The regatta crew is out practising along the city front', 6);
   }
   for (const w of waitingRacers) {
     w.craft.root.visible = seen(w.v) && race?.course !== w.course;
@@ -1425,12 +1490,23 @@ function updateRemoteBoats() {
     remote.tag.visible = name !== '';
     remote.tag.position.set(p.pos[0], p.pos[1] + 2.2, p.pos[2]);
     setNameTag(remote.tag, name);
+    remote.boat.stroke(sea * 0.9, Math.min(1, Math.hypot(p.vel[0], p.vel[2]) / 4));
     emitWake(remote.wake, p.pos[0], p.pos[2], Math.hypot(p.vel[0], p.vel[2]), sea);
   }
 }
 
 // --- Racing ------------------------------------------------------------------
 // Against AI boatmen (shared/race.ts), offline: online the server owns every boat.
+/** On foot at home (see `moor`), or null aboard. */
+interface Ashore {
+  w: Walker;
+  /** Which way they face, in the home's axes. */
+  yaw: number;
+  /** Metres walked, for the stride, and the height drawn, which eases over steps. */
+  gone: number;
+  y: number;
+}
+let ashore: Ashore | null = null;
 const ORDINAL = ['1st', '2nd', '3rd', '4th'];
 let race: Race | null = null;
 let rivals: RemoteBoat[] = [];
@@ -1458,7 +1534,7 @@ function startRace(course: Course) {
   camHeading = course.start.yaw;
   Object.assign(orbit, { yaw: 0 });
   // They bring an engine to match yours.
-  race = createRace(course, boat, myName || 'You', traffic.grid, Math.max(1, ENGINES[rig.engine].power));
+  race = createRace(course, boat, myName || 'You', traffic.grid, Math.max(1, powerOf(rig)));
   raceNews = '';
   rivals = race.racers.slice(1).map((r, i) => {
     const b = makeRemoteBoat(i + 1);
@@ -1608,8 +1684,17 @@ function levelBoat() {
   capsized = 0;
 }
 place(savedPose() ?? CENTER);
-addEventListener('beforeunload', () => { savePose(); saveCareer(); });
-setInterval(() => { savePose(); saveCareer(); }, 3000);
+const saveAll = () => {
+  if (!outOfDate()) savePose();
+  saveCareer();
+};
+setInterval(saveAll, 3000);
+// Phones close a page without a word: the last sure moment is when it goes out of sight.
+addEventListener('pagehide', saveAll);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveAll();
+  else if (outOfDate() && !net) location.reload(); // back to an old tab: take up the newer game
+});
 
 // --- Player name -----------------------------------------------------------
 // The name is shown in the top-left HUD for this player and above every other
@@ -1674,7 +1759,9 @@ function applyName(raw: string): void {
   myName = value;
   localStorage.setItem(NAME_KEY, value);
   net?.sendName(value);
+  home.setName(value);
 }
+home.setName(myName);
 
 function closePrompt(): void {
   promptOpen = false;
@@ -1696,16 +1783,20 @@ if (myName) {
   nameInput?.focus();
 }
 nameGo?.addEventListener('click', submitPrompt);
+document.getElementById('name-restore')!.addEventListener('click', () => {
+  closePrompt();
+  openPhone('keep');
+});
 nameInput?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') submitPrompt();
 });
 
 // The phone: everything that is not driving lives in it, one page per app. null is put away.
-type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat';
+type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat' | 'garage' | 'keep';
 let phonePage: Page | null = null;
 const phone = document.getElementById('phone')!;
 const phoneTitle = document.getElementById('phone-title')!;
-const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop' };
+const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop', garage: 'My boats', keep: 'Keep my progress' };
 function openPhone(page: Page | null): void {
   if ((page === 'boat') !== (phonePage === 'boat')) visitYard(page === 'boat');
   phonePage = page;
@@ -1719,6 +1810,11 @@ function openPhone(page: Page | null): void {
   for (const p of phone.querySelectorAll<HTMLElement>('[data-page]')) p.hidden = p.dataset.page !== page;
   if (page === 'settings' && settingsName) settingsName.value = myName;
   if (page === 'boat') paintYard();
+  if (page === 'garage') paintGarage();
+  if (page === 'keep') {
+    keepSay('');
+    void paintInstall();
+  }
   if (page === 'race') paintRaces();
   if (page === 'friends') paintFriends();
   if (page === 'rescue') paintRescue();
@@ -1798,6 +1894,11 @@ function guideTo(name: string, x: number, z: number): void {
   setWaypoints([{ name, x, z }, ...waypoints.filter((w) => w.name !== name)].slice(0, MAX_WAYPOINTS));
   openPhone(null);
 }
+function goHome(): void {
+  if (!ashore) return guideTo('Home', HOME_GATE.x, HOME_GATE.z);
+  openPhone(null);
+  say('You are home');
+}
 /** Change the marked places, and the list of them under the map. */
 function setWaypoints(list: typeof waypoints): void {
   waypoints = list;
@@ -1831,6 +1932,7 @@ function markMap(e: MouseEvent): void {
   const known = near([
     ...docks.map((d) => ({ name: d.name, x: berthPoint(d)[0], z: berthPoint(d)[2] })),
     { name: 'Jong Batu', ...JONG_BATU_VIEW },
+    { name: 'Home', x: HOME_GATE.x, z: HOME_GATE.z },
     ...SERVICES.map((v) => ({ name: v.name, x: alongside(v)[0], z: alongside(v)[1] })),
     ...(net ? [] : COURSES.map((c) => ({ name: c.name, x: c.start.x, z: c.start.z }))),
   ]);
@@ -1838,6 +1940,7 @@ function markMap(e: MouseEvent): void {
 }
 for (const b of phone.querySelectorAll<HTMLElement>('[data-go]')) {
   b.addEventListener('click', () => {
+    if (b.dataset.go === 'home') return goHome();
     const s = nearestService(b.dataset.go as Service['kind'], boat.pos[0], boat.pos[2]);
     guideTo(s.name, ...alongside(s));
   });
@@ -1850,6 +1953,7 @@ let orbitWas: typeof orbit | null = null;
 let atNight = false;
 function visitYard(on: boolean): void {
   if (on) {
+    setEyes(false);
     orbitWas = { ...orbit };
     Object.assign(orbit, { yaw: 2.35, pitch: 0.3, distance: innerWidth < innerHeight ? 14 : 8.5 });
   } else {
@@ -1871,14 +1975,6 @@ function frameYard(): void {
   else camera.setViewOffset(w, h, w * 0.16, 0, w, h);
 }
 document.getElementById('yard')!.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }); // typing is not driving
-/** One light more or less is a new shader for everything: have them ready before switching. */
-async function lightSpot(on: boolean): Promise<void> {
-  spotlight.visible = on;
-  const ready = compile();
-  spotlight.visible = !on;
-  await ready;
-  spotlight.visible = rig.style.props.includes('spot');
-}
 const NEONS = { '': 'Off', '#22e6ff': 'Cyan', '#ff2fb3': 'Pink', '#7dff3a': 'Lime', '#8a4dff': 'Violet', '#ff5a1f': 'Orange', '#ffd23f': 'Gold' };
 function paintYard(): void {
   const { style, owned } = rig;
@@ -1957,11 +2053,13 @@ function paintYard(): void {
   page.replaceChildren(
     night,
     head('Boat', game.score < 0 ? `you owe ${bnd(-game.score)}` : `you have ${bnd(game.score)}`),
-    ...kinds(HULLS, rig.boat, (k) => { rig.boat = k; }, (k) => (seatsFree(game) < game.seats && HULLS[k].seats < game.seats ? 'drop your passengers off first' : '')),
-    head('Engine'),
-    el('div', { className: 'pair' }, ...kinds(engines, rig.engine, (k) => { rig.engine = k; })),
-    head('Roof', 'nobody boards an open boat in the rain'),
-    el('div', { className: 'pair three' }, ...kinds(ROOFS, rig.roof, (k) => { rig.roof = k; })),
+    ...kinds(HULLS, rig.boat, (k) => takeOut(rig, k), boatBlocked),
+    ...(HULLS[rig.boat].paddled ? [] : [
+      head('Engine'),
+      el('div', { className: 'pair' }, ...kinds(engines, rig.engine, (k) => { rig.engine = k; })),
+      head('Roof', HULLS[rig.boat].roofed ? 'she has a canopy of her own' : 'nobody boards an open boat in the rain'),
+      el('div', { className: 'pair three' }, ...kinds(ROOFS, rig.roof, (k) => { rig.roof = k; })),
+    ]),
     head('Life vests', `${rig.vests} of ${MAX_VESTS} in the locker`),
     el('button', { type: 'button', className: 'ghost', disabled: rig.vests >= MAX_VESTS || game.score < VEST_PRICE, onclick: () => {
       if (pay(VEST_PRICE)) rig.vests++;
@@ -1994,13 +2092,55 @@ function paintYard(): void {
       return pick(PROPS[k].name, on, () => {
         if (!own(k, PROPS[k].price)) return;
         style.props = on ? style.props.filter((o) => o !== k) : [...style.props, k];
-        if (k === 'spot') void lightSpot(!on);
         change();
       }, owned.includes(k) ? '' : bnd(PROPS[k].price), dear(k, PROPS[k].price));
     })),
   );
   page.parentElement!.scrollTop = scroll;
 }
+
+/** Why she cannot change to that boat now, or ''. */
+const boatBlocked = (k: HullKey) => (seatsFree(game) < game.seats && HULLS[k].seats < game.seats ? 'drop your passengers off first' : '');
+/** Every kind of boat: hers to take out, or to buy, at home or at a workshop. */
+function paintGarage(): void {
+  const [x, z] = [boat.pos[0], boat.pos[2]];
+  const yard = serviceAt(x, z, 0)?.kind === 'workshop';
+  const here = !net && (!!ashore || atHome(x, z, 0)) || yard;
+  document.getElementById('garage-note')!.textContent = `${game.score < 0 ? `You owe ${bnd(-game.score)}` : `You have ${bnd(game.score)}`}. ${here ? 'Those you are not using lie at your jetty.' : 'Buy boats or change over at home or at a workshop.'}`;
+  document.getElementById('garage-list')!.replaceChildren(...(Object.keys(HULLS) as HullKey[]).map((k) => {
+    const { name: label, about, price } = HULLS[k];
+    const [mine, out] = [rig.owned.includes(k), rig.boat === k];
+    const card = document.createElement('div');
+    card.className = 'race-card';
+    const [name, note, go] = [document.createElement('b'), document.createElement('span'), document.createElement('button')];
+    name.textContent = label;
+    note.textContent = about;
+    go.type = 'button';
+    go.textContent = out ? 'In use' : mine ? 'Take out' : bnd(price);
+    if (!mine) go.setAttribute('aria-label', `Buy the ${label} for ${bnd(price)}`);
+    go.disabled = out || !here || (mine ? !!boatBlocked(k) : game.score < price);
+    go.addEventListener('click', () => {
+      if (!mine) {
+        if (!pay(price)) return;
+        rig.owned.push(k);
+        home.berth(rig);
+        say(`The ${label.toLowerCase()} is yours: she is at your jetty`, 5);
+      } else if (yard) {
+        takeOut(rig, k);
+        dressUp();
+        showLook();
+      } else {
+        castOff(k);
+        return openPhone(null);
+      }
+      saveCareer();
+      paintGarage();
+    });
+    card.append(name, note, go);
+    return card;
+  }));
+}
+document.getElementById('garage-home')!.addEventListener('click', goHome);
 
 /** River assistance: free, to the workshop for a damaged boat and to fuel for an empty one. */
 function paintRescue(): void {
@@ -2059,6 +2199,9 @@ const hourNow = () => {
 };
 const hourSlider = document.getElementById('time-slider') as HTMLInputElement;
 function paintTime(): void {
+  // Night fares go by the real clock, whatever hour the river is showing.
+  const real = new Date();
+  game.night = isNight(real.getHours() + real.getMinutes() / 60);
   const h = hourNow();
   setHour(h);
   const text = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
@@ -2101,11 +2244,56 @@ settingsName?.addEventListener('keydown', (e) => {
   }
 });
 
+// Backup: progress out as a code, and in again on another phone, or in the installed app (client/keep.ts).
+const keepCode = document.getElementById('keep-code') as HTMLInputElement;
+const keepLoad = document.getElementById('keep-load')!;
+/** The code the player has been told would replace what is here. */
+let agreed = '';
+function keepSay(text: string): void {
+  document.getElementById('keep-said')!.textContent = text;
+  keepLoad.textContent = 'Load';
+  agreed = '';
+}
+keepCode.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }); // typing is not driving
+keepCode.addEventListener('input', () => keepSay(''));
+document.getElementById('keep-copy')!.addEventListener('click', async () => {
+  const code = packSave({ name: myName, money: game.score, rig, best: bestTimes });
+  try {
+    await navigator.clipboard.writeText(code);
+    keepSay('✓ Copied. Paste it in the other game, or keep it in a message to yourself.');
+  } catch {
+    keepCode.value = code;
+    keepCode.select();
+    keepSay('Could not copy by itself: copy the text in the box.');
+  }
+});
+keepLoad.addEventListener('click', () => {
+  const s = readSave(keepCode.value);
+  if (!s) return keepSay('That is not a whole progress code. Copy it again and paste all of it.');
+  const boats = (r: typeof rig) => r.owned.filter((k) => k in HULLS).length;
+  const sum = (money: number, r: typeof rig) => `${bnd(money)} and ${boats(r)} boat${boats(r) > 1 ? 's' : ''}`;
+  if (agreed !== keepCode.value) {
+    keepSay(`This replaces what is here (${sum(game.score, rig)}) with ${sum(s.money, s.rig)}. Tap again to do it.`);
+    keepLoad.textContent = 'Replace';
+    agreed = keepCode.value;
+    return;
+  }
+  try {
+    localStorage.setItem(BEST_KEY, JSON.stringify(s.best));
+    if (s.name) localStorage.setItem(NAME_KEY, s.name);
+    localStorage.setItem(CAREER_KEY, JSON.stringify({ rig: s.rig, money: s.money })); // not ours any more: this page stops saving
+    location.reload();
+  } catch {
+    keepSay('This browser would not save it. Is it in private mode, or out of space?');
+  }
+});
+
 // Reset position: back to the world centre, level and facing +z, and forget the
 // saved pose so a reload starts at the centre too.
 const resetPosBtn = document.getElementById('settings-reset-pos');
 resetPosBtn?.addEventListener('click', () => {
   try { localStorage.removeItem(POSE_KEY); } catch { /* best-effort */ }
+  if (ashore) castOff();
   place(CENTER);
   openPhone(null);
 });
@@ -2143,6 +2331,7 @@ const onlineBtn = document.getElementById('settings-online');
 let inRoom = false;
 /** Leave whatever we are on, and go on with `start` (null = offline). */
 function switchNet(start: (() => Net) | null): void {
+  if (start && ashore) castOff();
   savePose(); // the server places the boat from the saved pose, so it stays put
   net?.dispose();
   setConnected(false);
@@ -2316,7 +2505,7 @@ function updateAudio(throttle: number, speed: number): void {
   const load = Math.min(1, Math.abs(throttle));
   audio.osc.frequency.setTargetAtTime(38 + load * 22 + speed * 3, now, 0.1);
   audio.filter.frequency.setTargetAtTime(250 + speed * 60 + load * 200, now, 0.1);
-  audio.gain.gain.setTargetAtTime(0.05 + load * 0.07, now, 0.1);
+  audio.gain.gain.setTargetAtTime(ashore || HULLS[rig.boat].paddled ? 0 : 0.05 + load * 0.07, now, 0.1);
   audio.wash.gain.setTargetAtTime(Math.min(0.12, speed * 0.012) + wetness * 0.09, now, 0.2);
   audio.radio.play(rig.style.props.includes('speaker') ? TUNES[tune] ?? null : null);
 }
@@ -2355,6 +2544,7 @@ addEventListener('keydown', (e) => {
   else if (promptOpen || document.activeElement?.tagName === 'INPUT') return;
   else if (e.code === 'KeyH' && !e.repeat) horn();
   else if (e.code === 'KeyN' && !e.repeat) nextTune();
+  else if (e.code === 'KeyV' && !e.repeat) toggleEyes();
   else if (e.code === 'KeyM') toggleMap();
   else if (e.code === 'KeyP') openPhone(phonePage ? null : 'home');
 });
@@ -2414,6 +2604,11 @@ if (import.meta.env.DEV) {
     overboard,
     waypoints: () => waypoints,
     orbit,
+    moor,
+    castOff,
+    ashore: () => ashore,
+    toggleEyes,
+    renderInfo: () => ({ ...renderer.info.render }),
     /** Put the boat at (x, z) facing `yaw` radians, and frame it. */
     teleport(x: number, z: number, yaw = 0, view?: { yaw?: number; pitch?: number; distance?: number }) {
       place({ x, z, yaw });
@@ -2433,7 +2628,7 @@ const riverWater = (x: number, z: number, time: number) => (Math.abs(x - boat.po
 function helm(throttle: number, steer: number): BoatInput {
   const dead = rig.fuel <= 0 || capsized > 0 || traffic.tow?.phase === 'towing';
   // Online the server knows the engine from the look it was sent.
-  return { throttle: dead ? 0 : throttle * soundness(rig.hull), steer: traffic.tow?.phase === 'towing' ? 0 : steer, power: ENGINES[rig.engine].power };
+  return { throttle: dead ? 0 : throttle * soundness(rig.hull), steer: traffic.tow?.phase === 'towing' ? 0 : steer, power: powerOf(rig) };
 }
 
 /** One step of everything on the water. */
@@ -2445,7 +2640,12 @@ function tick(input: BoatInput) {
   collidePillars(boat, pillarColliders);
   collideWalls(boat, stairWalls);
   if (!net) meetTraffic();
-  if (!onRope) { // the launch answers for her
+  if (ashore) { // made fast at the jetty
+    const { x, z } = homeBerth(rig.boat);
+    boat.pos = [x, boat.pos[1], z];
+    boat.vel = [0, boat.vel[1], 0];
+    boat.omega = [boat.omega[0], 0, boat.omega[2]];
+  } else if (!onRope) { // the launch answers for her
     const hit = Math.hypot(boat.vel[0] - vx, boat.vel[2] - vz) / 1.3;
     if (hit > 1) {
       splashAt(...hullEdge(vx - boat.vel[0], vz - boat.vel[2]), hit);
@@ -2517,7 +2717,7 @@ function spray(b: Pick<Body, 'pos' | 'q' | 'vel' | 'hull'>, dt: number, share: n
     for (let i = some(85 * k * lean); i > 0; i--) {
       const z = 0.4 + Math.random() * 1.9;
       const fine = Math.random() < 0.45;
-      throwOne(side * 0.72, 0.05, z, side * (1 + 2.4 * k * Math.random()) * lean, (0.7 + 2.1 * Math.random()) * (0.4 + 0.6 * k) * lean, 0, fine ? 0.03 + Math.random() * 0.045 : 0.3 + Math.random() * 0.45 * k, 0.55 + Math.random() * 0.5);
+      throwOne(side * 0.72 * (b.hull?.beam ?? 1), 0.05, z, side * (1 + 2.4 * k * Math.random()) * lean, (0.7 + 2.1 * Math.random()) * (0.4 + 0.6 * k) * lean, 0, fine ? 0.03 + Math.random() * 0.045 : 0.3 + Math.random() * 0.45 * k, 0.55 + Math.random() * 0.5);
     }
   }
   for (let i = some(45 * k * (0.35 + 0.65 * power)); i > 0; i--) {
@@ -2542,6 +2742,114 @@ const hullSide = (x: number, z: number): [number, number] => {
   return [p.x, p.z];
 };
 
+let [rowing, strokes] = [0, 0];
+
+// --- Looking and walking --------------------------------------------------------
+// Through the boatman's own eyes, or from behind; and on foot at home (shared/home.ts).
+let [firstPerson, eyes] = [false, false];
+let chase = { ...orbit };
+const CHASE_FOV = camera.fov;
+/** Take the camera in behind the eyes, or back out to where it was. */
+function setEyes(on: boolean): void {
+  if (on === eyes) return;
+  eyes = on;
+  if (on) chase = { ...orbit };
+  Object.assign(orbit, on ? { yaw: 0, pitch: 0.08 } : chase);
+  Object.assign(orbitControl.home, on ? { yaw: 0, pitch: 0.08 } : { yaw: 0, pitch: 0.33 });
+  Object.assign(orbitControl.limits, on ? { minPitch: -1.2, maxPitch: 1.2 } : { minPitch: 0.05, maxPitch: 1.45 });
+  camera.fov = on ? 72 : CHASE_FOV;
+  camera.updateProjectionMatrix();
+  document.getElementById('view-btn')!.setAttribute('aria-pressed', String(on));
+}
+function toggleEyes(): void {
+  if (orbitWas) return; // at the workshop one looks at her
+  firstPerson = !firstPerson;
+  say(firstPerson ? 'Through your own eyes. Drag to look round' : 'From behind');
+}
+document.getElementById('view-btn')!.addEventListener('click', () => {
+  toggleEyes();
+  canvas.focus();
+});
+
+const walker = buildPerson('boatman', '#e8e4da');
+walker.root.visible = false;
+scene.add(walker.root);
+let distanceWas = orbit.distance;
+/** ponytail: offline only, since online the server owns the boat and would let her drift; upgrade
+ * path is a `moored` message that has the server hold her at the berth. */
+const mooringBlocked = () => (net ? 'Home is offline for now: leave multiplayer to go ashore' : game.aboard.length || game.moving.some((c) => c.phase === 'boarding') ? 'Drop your passengers off first' : '');
+function moor(): void {
+  if (mooringBlocked()) return;
+  place(homeBerth(rig.boat));
+  const w = { ...boardingSpot(rig.boat), u: 0 }; // in line with the front door
+  ashore = { w, yaw: Math.PI, gone: 0, y: w.y };
+  setWaypoints(waypoints.filter((q) => q.name !== 'Home'));
+  goAshore(true);
+  say(isTouch ? 'Left slider walks, right slider turns, drag to look' : 'W and S walk, A and D turn, drag to look', 6);
+}
+/** Set off from the jetty, in this boat or another of hers. */
+function castOff(key: HullKey = rig.boat): void {
+  takeOut(rig, key);
+  dressUp();
+  showLook();
+  saveCareer();
+  if (ashore) goAshore(false);
+  ashore = null;
+  place(HOME_GATE);
+  camHeading = HOME_GATE.yaw;
+  orbit.yaw = 0;
+}
+function goAshore(on: boolean): void {
+  setEyes(false);
+  if (on) distanceWas = orbit.distance;
+  Object.assign(orbit, { yaw: 0, distance: on ? 4.6 : distanceWas });
+  Object.assign(orbitControl.limits, on ? { minDistance: 2, maxDistance: 16 } : { minDistance: 5, maxDistance: 80 });
+  orbitControl.home.distance = on ? 4.6 : 15;
+  camHeading = Math.PI + HOME.yaw;
+  driver.visible = !on;
+  document.body.classList.toggle('ashore', on);
+}
+function stepAshore(a: Ashore, dt: number, throttle: number, steer: number): void {
+  a.yaw -= steer * dt * 2.1;
+  if (throttle > 0) {
+    // One walks the way one looks.
+    const k = Math.atan2(Math.sin(orbit.yaw), Math.cos(orbit.yaw)) * (1 - Math.exp(-dt * 3));
+    a.yaw += k;
+    orbit.yaw -= k;
+  }
+  const step = throttle * dt * 2.3;
+  const moved = walk(a.w, Math.sin(a.yaw) * step, Math.cos(a.yaw) * step);
+  a.gone += moved * Math.sign(step);
+  a.y += (a.w.y - a.y) * (1 - Math.exp(-dt * 14));
+  const [x, z] = toWorld(a.w.u, a.w.v);
+  walker.root.position.set(x, a.y, z);
+  walker.root.rotation.y = a.yaw + HOME.yaw;
+  walker.stride(moved > 1e-4 ? a.gone : null);
+}
+
+const [eyeAt, level, look] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Quaternion()];
+const UP = new THREE.Vector3(0, 1, 0);
+function aimCamera(heading: number): void {
+  setEyes(!orbitWas && (firstPerson || (!!ashore && indoors(ashore.w.u, ashore.w.v))));
+  walker.root.visible = !!ashore && !eyes;
+  const facing = ashore ? ashore.yaw + HOME.yaw : heading;
+  if (ashore) camHeading = facing;
+  if (!eyes) {
+    if (ashore) eyeAt.copy(walker.root.position).y += 1.35;
+    else eyeAt.set(boat.pos[0], boat.pos[1] + 1, boat.pos[2]);
+    return orbitCamera(camera, eyeAt, camHeading + orbit.yaw, orbit.pitch, orbit.distance);
+  }
+  level.setFromAxisAngle(UP, facing);
+  if (ashore) eyeAt.set(0, 1.58, 0.1).applyQuaternion(level).add(walker.root.position);
+  else {
+    const [x, y, z] = aboard(HELM, rig.boat);
+    eyeAt.set(x, y + 1.04, z + 0.2).applyQuaternion(boatGroup.quaternion).add(boatGroup.position);
+    level.slerp(boatGroup.quaternion, 0.45); // the head steadies itself against the roll
+  }
+  camera.position.copy(eyeAt);
+  camera.quaternion.copy(level).multiply(look.setFromEuler(new THREE.Euler(-orbit.pitch, orbit.yaw + Math.PI, 0, 'YXZ')));
+}
+
 function frame() {
   const now = performance.now() / 1000;
   const dt = Math.min(now - last, 0.1);
@@ -2555,7 +2863,8 @@ function frame() {
   const waiting = race !== null && race.t < 0; // for the starting signal
   const throttle = waiting ? 0 : keyThrottle !== 0 ? keyThrottle : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
   const steer = keySteer !== 0 ? keySteer : touchInput.steer;
-  const input = helm(throttle, steer);
+  const input = ashore ? helm(0, 0) : helm(throttle, steer);
+  if (ashore) stepAshore(ashore, dt, throttle, steer);
   pumpInput({ throttle: input.throttle, steer });
   updateAudio(input.throttle, horizontalSpeed(boat));
 
@@ -2575,7 +2884,7 @@ function frame() {
   stepWeather(dt);
   updateRemoteBoats();
   drawRivals();
-  drawTraffic();
+  drawTraffic(dt);
   const day = skyAt(hourNow()).day;
   spray(boat, dt, 1, boat.omega[1], Math.abs(input.throttle));
   slam(dt);
@@ -2585,12 +2894,15 @@ function frame() {
   boatGroup.position.set(boat.pos[0], boat.pos[1], boat.pos[2]);
   boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
   boatGroup.updateMatrixWorld();
-  setHull(boatGroup.matrixWorld, HULLS[rig.boat].shape, neonGlow, rig.style.props.includes('spot') ? 1 : 0);
-  spotlight.intensity = 260 * (1 - day);
+  setHull(boatGroup.matrixWorld, HULLS[rig.boat].shape, neonGlow, bigLamp() ? 1 : 0.6);
+  spotlight.intensity = (bigLamp() ? 420 : 170) * (1 - day);
   setBeam(1 - day);
   updateOcean(sea, boat.pos[0], boat.pos[2], [wake, ...[...remoteBoats.values(), ...rivals].map((r) => r.wake), ...trafficWakes()]);
 
-  engineAngle += (steer * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
+  rowing += (Math.min(1, Math.abs(input.throttle)) - rowing) * (1 - Math.exp(-dt * 4));
+  strokes += dt * (0.3 + 0.8 * rowing) * Math.min(1, rowing * 5);
+  taxi.stroke(strokes, rowing);
+  engineAngle += ((ashore ? 0 : steer) * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
   taxi.engine.rotation.y = engineAngle;
   floatMoored((x, z) => waterAt(x, z, sea, wake, 0).height, boat.pos[0], boat.pos[2]);
   for (const d of debris) {
@@ -2606,8 +2918,8 @@ function frame() {
   const wrap = Math.atan2(Math.sin(heading - camHeading), Math.cos(heading - camHeading));
   camHeading += wrap * (1 - Math.exp(-dt * 2.5));
 
-  const target = new THREE.Vector3(boat.pos[0], boat.pos[1] + 1, boat.pos[2]);
-  orbitCamera(camera, target, camHeading + orbit.yaw, orbit.pitch, orbit.distance);
+  aimCamera(heading);
+  home.update(camera.position, (x, z) => waterAt(x, z, sea, wake, 0));
   drawBirds(sea, boat.pos[0], boat.pos[2], day);
   if (devEye) {
     camera.position.set(...devEye[0]);

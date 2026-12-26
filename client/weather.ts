@@ -68,6 +68,18 @@ const COATS: Record<string, string> = {
   // Everything else just loses its showroom finish.
   Plain: /* glsl */ `c *= 0.86 + 0.2 * wNoise(vWPos * 2.3);`,
 };
+// Foliage: clumps of leaves catching the light, dark in between and underneath.
+COATS.Leaf = /* glsl */ `
+    float big = wNoise(vWPos * 1.1);
+    float small = wNoise(vWPos * 5.5);
+    c *= 0.5 + 0.55 * big + 0.42 * small;
+    c = mix(c, c * vec3(1.35, 1.2, 0.6), 0.35 * smoothstep(0.55, 0.85, small));
+    nudge = 0.75 * (vec3(small, wNoise(vWPos * 5.5 + 17.0), wNoise(vWPos * 5.5 + 31.0)) - 0.5);`;
+COATS.Ragged = /* glsl */ `
+    float fine = wNoise(vWPos * 7.0) * 0.6 + wNoise(vWPos * 15.0) * 0.4;
+    float edge = abs(dot(normalize(vWNor), normalize(cameraPosition - vWPos)));
+    if (fine > edge * 1.5 + 0.3) discard;
+    c *= 0.75 + 0.5 * fine;` + COATS.Leaf;
 COATS.Concrete = COATS.Pile;
 COATS.Beam = COATS.Deck;
 COATS.WallWhite = COATS.Plain;
@@ -132,11 +144,24 @@ export function batched(m: THREE.MeshStandardMaterial): THREE.MeshStandardMateri
   return b;
 }
 
+/** Leaves and grass, vertex-coloured. `ragged` frays the outline of a crown, for those close by. */
+export function leafy(ragged: boolean): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  coat(m, ragged ? 'Ragged' : 'Leaf');
+  return m;
+}
+
 function coat(m: THREE.MeshStandardMaterial, coatKey: string): void {
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNor;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNor = mat3(modelMatrix) * objectNormal;');
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        mat4 whole = modelMatrix;
+        #ifdef USE_INSTANCING
+          whole = modelMatrix * instanceMatrix;
+        #endif
+        vWPos = (whole * vec4(transformed, 1.0)).xyz;
+        vWNor = mat3(whole) * objectNormal;`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 nudge = vec3(0.0);\n{ vec3 c = diffuseColor.rgb;\n${COATS[coatKey]}\ndiffuseColor.rgb = max(c, 0.0); }`)

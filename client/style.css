@@ -597,7 +597,8 @@ input:focus-visible {
 }
 
 #settings-name,
-#friends-code {
+#friends-code,
+#keep-code {
   min-width: 0;
   padding: 0.5rem 0.7rem;
   border: 1px solid rgba(255, 255, 255, 0.25);
@@ -614,7 +615,8 @@ input:focus-visible {
   accent-color: #ffd24a;
 }
 
-#race-list {
+#race-list,
+#garage-list {
   display: grid;
   gap: 0.6rem;
 }
@@ -850,7 +852,8 @@ body.touch #minimap {
 /* iOS zooms the page in on any focused field with text under 16px, and stays there. */
 #name-prompt input,
 #settings-name,
-#friends-code {
+#friends-code,
+#keep-code {
   font-size: 16px;
 }
 
@@ -1154,7 +1157,15 @@ body.touch #picker {
   }
 
   .apps:not(.dock) {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.45rem 0.3rem;
+    margin-top: 0;
+  }
+
+  .apps i {
+    width: 2.7rem;
+    height: 2.7rem;
+    font-size: 1.3rem;
   }
 
   #phone [data-page='home'] > :first-child {
@@ -1294,6 +1305,13 @@ body.yard :is(#hud, #toots, #picker, #guide, #touch, #minimap, #hud-speed) {
 #toots button[hidden] {
   display: none;
 }
+#toots button[aria-pressed='true'] {
+  box-shadow: var(--lift), 0 0 0 2px var(--gold);
+}
+/* On foot at home: nothing of the boat's to read or sound. */
+body.ashore :is(#hud-speed, #horn-btn, #tune-btn, .hud-card .gauge) {
+  display: none;
+}
 body.touch #toots {
   right: calc(1.5rem + env(safe-area-inset-right));
   bottom: calc(7.1rem + env(safe-area-inset-bottom));
@@ -1333,4 +1351,21 @@ body.touch #toots {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Backup: the steps to install, and the second button on the welcome. */
+#keep-steps {
+  margin: 0.4rem 0 0;
+  padding-left: 1.3rem;
+  font-size: 14px;
+  line-height: 1.5;
+}
+#name-restore {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 600 14px/1.2 var(--type);
+  text-decoration: underline;
+  cursor: pointer;
 }
