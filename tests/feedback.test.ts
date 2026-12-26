@@ -14,6 +14,11 @@ test('a form becomes a tidy issue that pings nobody', () => {
   assert.ok(!/@someone|#1|(?<!\\)</.test(i.body), i.body);
 });
 
+test('web addresses still open', () => {
+  const url = 'https://example.com/search?q=jong+batu&sp_pids=1,2';
+  assert.ok(toIssue({ kind: 'suggestion', answers: { ...idea, idea: `See ${url} *now*` } })!.body.includes(`See ${url} \\*now\\*`));
+});
+
 test('incomplete, invented or oversized answers are refused', () => {
   for (const bad of [null, 'x', {}, { kind: 'constructor', answers: idea }, { kind: 'suggestion' },
     ...[{ title: '  ' }, { area: 'Nowhere' }, { idea: 'x'.repeat(1501) }, { idea: ['x'] }].map((o) => ({ kind: 'suggestion', answers: { ...idea, ...o } }))]) {

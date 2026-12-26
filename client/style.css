@@ -658,6 +658,15 @@ body.picking #guide {
 #picker-note {
   text-align: right;
 }
+#picker.story .picker-head {
+  display: grid;
+  gap: 0.35rem;
+  opacity: 1;
+}
+#picker.story #picker-note {
+  text-align: left;
+  line-height: 1.45;
+}
 /* Fuel and hull. */
 .gauges {
   align-items: center;

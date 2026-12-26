@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { addCity, cityPalms, floodlit } from './city';
 import { YAYASAN } from '../shared/city';
 import { ISLANDS, QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
+import { buildJongBatu } from './jongBatu';
 import { Solid, type V } from './solid';
 
 // Everything around the villages: the river's banks and their forested hills, the mangrove
@@ -333,6 +334,6 @@ export function addLandmarks(scene: THREE.Scene): void {
   plant(scene, palmGeometry, trees.palm, true);
   mosque(scene);
   addCity(scene);
-  scene.add(buildRipas());
+  scene.add(buildRipas(), buildJongBatu());
 }
 

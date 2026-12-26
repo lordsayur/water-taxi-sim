@@ -41,8 +41,9 @@ export const FORMS: Record<FormKind, { name: string; prefix: string; labels: str
 /** The most a player can write in one box. */
 export const lengthOf = (f: Field): number => (f.short ? 80 : 1500);
 
-/** Plain text on GitHub: no formatting, pictures, or @names and #numbers that ping people. */
-const plain = (s: string) => s.replace(/[\\`*_{}[\]<>!|~]/g, '\\$&').replace(/[@#]/g, '$&\u200b');
+/** Plain text on GitHub: no formatting, pictures, or @names and #numbers that ping people. Web
+ * addresses are left alone, or they would not open. */
+const plain = (s: string) => s.split(/(https?:\/\/[\w\-./?=&%+,:;~]+)/).map((p, i) => (i % 2 ? p : p.replace(/[\\`*_{}[\]<>!|~]/g, '\\$&').replace(/[@#]/g, '$&\u200b'))).join('');
 
 /** The issue for a filled-in form, or null if it is not one. Trusts nothing. */
 export function toIssue(input: unknown): { title: string; body: string; labels: string[] } | null {

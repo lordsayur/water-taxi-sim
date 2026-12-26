@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import villageUrl from './assets/world/village.glb?url';
 import { createWake, emitWake, waterAt, type Wake } from '../shared/waves';
-import { CANAL, ISLANDS, QUAY, RIPAS, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
+import { CANAL, ISLANDS, JONG_BATU, JONG_BATU_VIEW, QUAY, RIPAS, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
 import {
   BOAT,
   createBoat,
@@ -29,7 +29,7 @@ import { addServices, buildCraft, buildShip, float, makeHoops, makeStarts, type 
 import { FORMS, lengthOf, type FormKind } from '../shared/feedback';
 import { makeLabels, type Label } from './labels';
 import { makeBirds, makeRain } from './climate';
-import { TOURS } from '../shared/tours';
+import { JONG_BATU_LEGEND, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
 import { ENGINES, FUEL_PRICE, HOLED, LOST_FINE, MAX_VESTS, ROOFS, TANK, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, inspect, knock, mend, readRig, soundness, vestsToGive, type EngineKey, type RoofKey } from '../shared/rig';
 import { callTow, createTraffic, shipWall, shoved, smallBoats, stepTow, stepTraffic, type Vessel } from '../shared/traffic';
@@ -597,6 +597,7 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     c.fillStyle = bridge ? 'rgba(222,190,140,0.85)' : 'rgba(170,200,220,0.95)';
     c.fillRect(px - w / 2, py - w / 2, w, w);
   }
+  dot(JONG_BATU.x, JONG_BATU.z, Math.max(3, JONG_BATU.rx * k), '#b98a63');
   const g = goals();
   const [bx, by] = at(bx0, bz0);
   // Names keep off the icons too.
@@ -604,6 +605,25 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     const [px, py] = at(q.x, q.z);
     return [px - 14, py + 8, 28];
   });
+  /** Write a name on the big map from x, on the nearest free line, trying above and below in turn. */
+  const write = (text: string, x: number, py: number) => {
+    const w = c.measureText(text).width;
+    let y = py + 8;
+    for (let k = 1; labels.some(([lx, ly, lw]) => Math.abs(ly - y) < 23 && x < lx + lw + 6 && lx < x + w + 6); k++) {
+      y = py + 8 + (k % 2 ? -4 : 4) * Math.ceil(k / 2);
+    }
+    labels.push([x, y, w]);
+    c.strokeStyle = 'rgba(11, 27, 43, 0.85)';
+    c.lineWidth = 5;
+    c.strokeText(text, x, y);
+    c.fillText(text, x, y);
+  };
+  if (big) {
+    c.fillStyle = '#f0cfae';
+    c.font = '600 23px system-ui';
+    const [px, py] = at(JONG_BATU.x, JONG_BATU.z);
+    write('Jong Batu', px - 18 - c.measureText('Jong Batu').width, py);
+  }
   docks.forEach((d, i) => {
     const want = g.deliver.has(i);
     const wait = g.pickup.has(i);
@@ -618,18 +638,7 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     if (big) {
       // Names go on the water side of their jetty, nudged past any already written.
       const text = `${d.name.replace(/^Kg /, '')}${n ? ` (${n})` : ''}`;
-      const w = c.measureText(text).width;
-      const x = Math.sin(d.yaw) < -0.5 ? px - 13 - w : px + 13;
-      let y = py + 8;
-      // Nearest free line, trying above and below in turn.
-      for (let k = 1; labels.some(([lx, ly, lw]) => Math.abs(ly - y) < 23 && x < lx + lw + 6 && lx < x + w + 6); k++) {
-        y = py + 8 + (k % 2 ? -4 : 4) * Math.ceil(k / 2);
-      }
-      labels.push([x, y, w]);
-      c.strokeStyle = 'rgba(11, 27, 43, 0.85)';
-      c.lineWidth = 5;
-      c.strokeText(text, x, y);
-      c.fillText(text, x, y);
+      write(text, Math.sin(d.yaw) < -0.5 ? px - 13 - c.measureText(text).width : px + 13, py);
     }
     if (big && want) {
       c.strokeStyle = 'rgba(255,210,63,0.6)';
@@ -730,6 +739,8 @@ function landingHint(near: number): string {
 interface Panel {
   title: string;
   note?: string;
+  /** The note is something to read, not a few words. */
+  story?: boolean;
   buttons: { label: string; price?: string; off?: boolean; act: () => void }[];
 }
 const picker = document.getElementById('picker')!;
@@ -752,6 +763,10 @@ function currentPanel(): Panel | null {
     return { title: 'Out of fuel', note: 'They tow you to the nearest station', buttons: [{ label: '🛟 Call river assistance', price: 'free', act: () => callForHelp('fuel') }] };
   }
   if (race || rescue || (traffic.tow && traffic.tow.phase !== 'done')) return null;
+  // The legend, told on arrival; it goes away with the boat, and is told again another time.
+  const near = Math.hypot(boat.pos[0] - JONG_BATU.x, boat.pos[2] - JONG_BATU.z);
+  if (near > 90) waved.delete('legend');
+  if (near < 45 && !waved.has('legend')) return { title: '📖 The legend of Jong Batu', note: JONG_BATU_LEGEND, story: true, buttons: [{ label: 'Close', act: () => void waved.add('legend') }] };
   const holed = rig.hull < HOLED;
   if (!holed) waved.delete('holed');
   if (holed && !waved.has('holed') && game.docked === null && serviceAt(boat.pos[0], boat.pos[2], horizontalSpeed(boat))?.kind !== 'workshop') {
@@ -860,6 +875,7 @@ function updatePanel() {
   picker.hidden = !panel;
   document.body.classList.toggle('picking', !!panel);
   if (!panel) return;
+  picker.classList.toggle('story', !!panel.story);
   pickerTitle.textContent = panel.title;
   pickerNote.textContent = panel.note ?? '';
   pickerList.replaceChildren(...panel.buttons.map((p, i) => {
@@ -1629,7 +1645,7 @@ function buildReport(kind: FormKind, onGitHub: string): void {
     e.preventDefault();
     const { website, ...answers } = Object.fromEntries(new FormData(report));
     const agent = (re: RegExp) => re.exec(navigator.userAgent)?.[0] ?? 'other';
-    const device = `${agent(/Android|iPhone|iPad|Windows|Mac OS|Linux/)}, ${agent(/Firefox|SamsungBrowser|Edg|OPR|CriOS|Chrome|Safari/)}, ${innerWidth}x${innerHeight}, graphics ${gfx}, ${net ? 'online' : 'offline'}`;
+    const device = `${agent(/Android|iPhone|iPad|Windows|Mac OS|Linux/)}, ${agent(/Firefox|SamsungBrowser|Edg|OPR|CriOS|Chrome|Safari/)}, ${screen.width}x${screen.height}, graphics ${gfx}, ${net ? 'online' : 'offline'}`;
     send.disabled = true;
     note.textContent = 'Sending…';
     const status = await fetch(FEEDBACK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, answers, device, website }), signal: AbortSignal.timeout(15_000) }).then((r) => r.status, () => 0);
@@ -1687,6 +1703,7 @@ function markMap(e: MouseEvent): void {
   if (waypoints.length >= MAX_WAYPOINTS) return;
   const known = near([
     ...docks.map((d) => ({ name: d.name, x: berthPoint(d)[0], z: berthPoint(d)[2] })),
+    { name: 'Jong Batu', ...JONG_BATU_VIEW },
     ...SERVICES.map((v) => ({ name: v.name, x: alongside(v)[0], z: alongside(v)[1] })),
     ...(net ? [] : COURSES.map((c) => ({ name: c.name, x: c.start.x, z: c.start.z }))),
   ]);

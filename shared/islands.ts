@@ -17,6 +17,23 @@ export const ISLANDS: Collider[] = [
   { x: 440, z: 330, r: 16 },
 ];
 
+/** Jong Batu, the rock like a sinking ship: 20 m by 15 m in life. Its photographed side (+z before
+ * `yaw`) looks north-east, to the city and the Kampong. `light` is the river light beside it.
+ * ponytail: the real rock is further upriver than this map goes; it moves if the map grows. */
+export const JONG_BATU = { x: -184, z: 278, yaw: 2.5, rx: 10, rz: 7, light: [-13, 7.5] as [number, number] };
+/** A point given in the rock's own axes, in the world. */
+const byJongBatu = (x: number, z: number) => {
+  const [s, c] = [Math.sin(JONG_BATU.yaw), Math.cos(JONG_BATU.yaw)];
+  return { x: JONG_BATU.x + x * c + z * s, z: JONG_BATU.z - x * s + z * c };
+};
+/** Off its good side, where visitors look from. */
+export const JONG_BATU_VIEW = byJongBatu(-2, 27);
+export const JONG_BATU_ROCKS: Collider[] = [
+  { ...byJongBatu(-4.5, 0), r: 7.8 },
+  { ...byJongBatu(4.5, 0), r: 7.8 },
+  { ...byJongBatu(...JONG_BATU.light), r: 2.9 },
+];
+
 /** Jambatan Raja Isteri Pengiran Anak Hajah Saleha (RIPAS), the cable-stayed bridge over
  * the Brunei River, at 0.6 scale so its 157 m pylon and 300 m main span fit this map. It
  * runs north-south (along z) at `x`; the client builds it from the same numbers. */

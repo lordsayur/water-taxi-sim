@@ -19,7 +19,7 @@ drawn by `client/city.ts`; `worldDocks`/`worldLayouts`/`worldCollision` join bot
 wait at each start, sailing up offers to join. **Other traffic** (`shared/traffic.ts`: rival taxis that take the same
 customers, fishers, river police, towing launch, cruise ship) runs on rails, not physics. Both are offline only.
 **The boat's keep** is `shared/rig.ts` (fuel, hull, engines, roofs, vests, fines, prices), served at the pontoons in
-`shared/harbour.ts`; saved as `water-taxi:career`. Tourists (`shared/tours.ts`), people overboard and refusing an open
+`shared/harbour.ts`; saved as `water-taxi:career`. **Jong Batu**, the rock of the legend, is `JONG_BATU` in `shared/islands.ts`, drawn by `client/jongBatu.ts`. Tourists (`shared/tours.ts`), people overboard and refusing an open
 boat in the rain are rules in `shared/game.ts`. `client/river.ts` draws boats, ship, race gates and pontoons
 (hoops mark race gates only; starts get flags); `client/labels.ts` shout bubbles and floating names;
 `client/climate.ts` rain and birds. Anything to do here and now is a button from `currentPanel()` in `client/main.ts`.

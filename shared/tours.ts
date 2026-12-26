@@ -1,3 +1,5 @@
+import { JONG_BATU_VIEW } from './islands';
+
 /** What tourists ask to be shown, from any jetty on the city side and back to it. */
 export interface Tour {
   name: string;
@@ -29,4 +31,13 @@ export const TOURS: Tour[] = [
       { name: 'the heart of Kampong Ayer', x: 0, z: 0, r: 16 },
     ],
   },
+  {
+    name: 'Legend of Jong Batu tour',
+    stops: [
+      { name: 'the heart of Kampong Ayer', x: 0, z: 0, r: 16 },
+      { name: 'Jong Batu', ...JONG_BATU_VIEW, r: 16 },
+    ],
+  },
 ];
+
+export const JONG_BATU_LEGEND = 'Nakhoda Manis left Kampong Ayer poor and came home a rich captain. His old mother, Dang Ambon, paddled out to greet him, but he was ashamed of her and had her boat pushed away. She cursed him. A storm rose, the ship went down, and by morning it had turned to stone, its bow still above the water.';
