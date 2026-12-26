@@ -24,13 +24,16 @@ import { DOCK_MAX_SPEED, alongStair, approach, berthPoint, dockedAt, holdStair }
 import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, choices, createGame, isNight, refusing, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
-import { BASE_BOAT, HELM, LAMP, LIVERIES, SCHEMES, SPOT, STICKER_ART, STRUNG, aboard, buildBoat, engineAlone, facing, lines, optionsOf, paintFlag, propAlone, seatsOf, setBeam, type Boat } from './boatModel';
+import { BASE_BOAT, FOREDECK, HELM, LAMP, LIVERIES, SCHEMES, SPOT, STICKER_ART, STRUNG, aboard, buildBoat, engineAlone, facing, lines, optionsOf, paintFlag, propAlone, seatsOf, setBeam, type Boat } from './boatModel';
 import { askMama } from './mama';
 import { openPad } from './pad';
 import { makeStudio, type Shot } from './studio';
 import { buildHome } from './home';
-import { HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, toWorld, walk, type Walker } from '../shared/home';
+import { FURNITURE, HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, restAt, toWorld, wet, walk, type Walker } from '../shared/home';
 import { installable, installed, paintInstall, setUpApp, updateReady } from './app';
+import { AREAS, CABINET_HOLDS, CATCHES, CATCH_KEYS, COOLER, MAX_PLACED, enter, worth, type Area, type CatchKind, type Sort, type Thing } from '../shared/fishing';
+import { POSE, catchModel } from './catches';
+import { makeFishing } from './fishing';
 import { addBillboards, type Ad } from './billboards';
 import { INSTALL_ID, isRead, loadNotices, markRead, type Notice } from './news';
 import { setUpLeaving, showHtml } from './pane';
@@ -44,7 +47,7 @@ import { makeLabels, type Label } from './labels';
 import { makeBirds, makeRain } from './climate';
 import { JONG_BATU_LEGEND, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
-import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANK, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
+import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANK, VEST_FINE, VEST_PRICE, basketOf, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
 import { callTow, createTraffic, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Vessel } from '../shared/traffic';
 import { addLandmarks } from './landmarks';
 import { skyAt } from './daylight';
@@ -814,6 +817,9 @@ interface Panel {
   /** The note is something to read, not a few words. */
   story?: boolean;
   buttons: { label: string; price?: string; off?: boolean; act: () => void }[];
+  shot?: Shot;
+  /** Buttons side by side, to leave what it is about in sight. */
+  low?: boolean;
 }
 const picker = document.getElementById('picker')!;
 const pickerTitle = document.getElementById('picker-title')!;
@@ -847,10 +853,31 @@ function currentPanel(): Panel | null {
     return { title: 'Playing in another tab', note: 'This one is no longer saving, so that it does not undo the other', buttons: [{ label: 'Carry on here', act: () => location.reload() }, { label: 'Play without saving', act: () => void waved.add('elsewhere') }] };
   }
   if (raceNews) return { title: 'Race finished', note: raceNews, buttons: [{ label: 'Close', act: () => { raceNews = ''; } }] };
+  if (caught) {
+    const { what, news } = caught;
+    const { name, about, sort } = CATCHES[what.k];
+    const [holds, full] = [basketOf(rig), rig.hoard.basket.length >= basketOf(rig)];
+    const done = () => { caught = null; };
+    return {
+      title: `${news === 'first' ? '✨ ' : news === 'longest' ? '🏅 ' : ''}${name}${sort === 'fish' ? `, ${what.cm} cm` : ''}`,
+      note: `${full ? `Your basket is full (${holds})` : news === 'first' ? 'Your first one!' : news === 'longest' ? 'Your longest yet!' : about}`,
+      shot: pictureOf(what),
+      low: true,
+      buttons: [
+        { label: '🧺 Keep it', price: bnd(worth(what)), off: full, act: () => {
+          rig.hoard.basket.push(what);
+          done();
+          keepHoard();
+        } },
+        { label: sort === 'fish' ? '🌊 Let it go' : '🌊 Throw back', act: done },
+      ],
+    };
+  }
+  if (fishing.on) return null;
   if (ashore) {
     const { w } = ashore;
     const [near] = rig.owned.filter((k): k is HullKey => k in HULLS).map((k) => ({ k, d: Math.hypot(boardingSpot(k).u - w.u, boardingSpot(k).v - w.v) })).filter((q) => q.d < 2).sort((a, b) => a.d - b.d);
-    return near ? { title: HULLS[near.k].name, note: HULLS[near.k].about, buttons: [{ label: '🛶 Get in and set off', act: () => castOff(near.k) }, { label: '🏠 My boats', act: () => openPhone('garage') }] } : null;
+    return near ? { title: HULLS[near.k].name, note: HULLS[near.k].about, buttons: [{ label: '🛶 Get in and set off', act: () => castOff(near.k) }, { label: '🏠 My boats', act: () => openPhone('garage') }] } : homePanel(ashore);
   }
   if (capsized > CAPSIZED_FOR) return null; // first things first: the phone, and Rescue on it
   if (rig.fuel <= 0 && !rescue && !traffic.tow) {
@@ -871,6 +898,8 @@ function currentPanel(): Panel | null {
     return { title: '🏠 Home', note: why || 'Moor to walk round your house and island', buttons: [{ label: '🚶 Moor and step ashore', off: !!why, act: moor }, { label: '🛶 My boats', act: () => openPhone('garage') }] };
   }
   const list = choices(game);
+  const market = atTamu() && rig.hoard.basket.length ? [{ label: '🧺 Sell your catch', price: `${rig.hoard.basket.length}`, act: () => showCatch('basket') }] : [];
+  if (!list.length && market.length) return { title: TAMU_DOCK, note: 'They buy fish, junk and old things', buttons: market };
   if (list.length) {
     const free = seatsFree(game);
     const wet = refusing(game);
@@ -885,6 +914,7 @@ function currentPanel(): Panel | null {
           act: () => void board(game, c.id, t),
         })),
         ...vestButton(),
+        ...market,
       ],
     };
   }
@@ -967,8 +997,11 @@ function updatePanel() {
   // The buttons come in one by one for a new panel, not each time a price on it changes.
   picker.classList.toggle('fresh', pickerTitle.textContent !== panel.title);
   picker.classList.toggle('story', !!panel.story);
+  picker.classList.toggle('low', !!panel.low);
   pickerTitle.textContent = panel.title;
   pickerNote.textContent = panel.note ?? '';
+  picker.querySelector('canvas')?.remove();
+  if (panel.shot) picker.insertBefore(studio.picture(panel.shot), pickerList);
   pickerList.replaceChildren(...panel.buttons.map((p, i) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -1030,6 +1063,8 @@ function updateHud(prompt: string) {
   if (sos) {
     job = '🛟 Capsized! Open the phone and tap Rescue';
     prompt = '';
+  } else if (fishing.on) {
+    job = `🎣 ${fishing.place()} · 🧺 ${rig.hoard.basket.length}/${basketOf(rig)}`;
   } else if (ashore) {
     job = '🏠 At home';
   } else if (race && me && gate) {
@@ -1057,12 +1092,12 @@ function updateHud(prompt: string) {
   }
   // The player's own waypoint comes before the job.
   const [mine] = waypoints;
-  if (mine && !ashore && !sos && !race && !swimmer && !rescue && !traffic.tow) {
+  if (mine && !ashore && !fishing.on && !sos && !race && !swimmer && !rescue && !traffic.tow) {
     aim = { ...mine, look: 'mine' };
     job = `📍 ${mine.name} · ${far(mine.x, mine.z)}`;
   }
-  if (!prompt && !race && !sos && !ashore && !panel && Math.hypot(boat.pos[0] - HOME_GATE.x, boat.pos[2] - HOME_GATE.z) < 28 && boat.vel[0] * (HOME.x - boat.pos[0]) + boat.vel[2] * (HOME.z - boat.pos[2]) > 0) prompt = 'Come in slowly beside the jetty to moor';
-  if (!prompt && !race && !sos && !ashore) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
+  if (!prompt && !race && !sos && !ashore && !fishing.on && !panel && Math.hypot(boat.pos[0] - HOME_GATE.x, boat.pos[2] - HOME_GATE.z) < 28 && boat.vel[0] * (HOME.x - boat.pos[0]) + boat.vel[2] * (HOME.z - boat.pos[2]) > 0) prompt = 'Come in slowly beside the jetty to moor';
+  if (!prompt && !race && !sos && !ashore && !fishing.on) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
   if (sos) prompt = '';
   else if (!prompt && !rescue && !traffic.tow && rig.fuel < TANK * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
   else if (!prompt && !race && !rescue && !traffic.tow && rig.hull < HOLED) prompt = `🔧 Damaged hull. ${slowed()}. Free tow: phone > Rescue`;
@@ -1218,6 +1253,7 @@ const spotlight = new THREE.SpotLight(0xfff0cc, 0, 90, 0.32, 0.6, 1.2);
 spotlight.target.position.set(0, 0.4, 24);
 boatGroup.add(spotlight, spotlight.target);
 dressUp();
+home.show(rig.hoard);
 
 const SERVICE_ICON: Record<Service['kind'], string> = { fuel: '⛽', workshop: '🔧' };
 /** Places the player has marked on the map: the guide arrow takes them in order. */
@@ -1842,11 +1878,11 @@ nameInput?.addEventListener('keydown', (e) => {
 });
 
 // The phone: everything that is not driving lives in it, one page per app. null is put away.
-type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat' | 'garage' | 'keep' | 'inbox' | 'notice' | 'ad' | 'hull' | 'contacts' | 'chat';
+type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat' | 'garage' | 'keep' | 'inbox' | 'notice' | 'ad' | 'hull' | 'contacts' | 'chat' | 'catch';
 let phonePage: Page | null = null;
 const phone = document.getElementById('phone')!;
 const phoneTitle = document.getElementById('phone-title')!;
-const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop', garage: 'My boats', keep: 'Keep my progress', inbox: 'Inbox', notice: 'Message', ad: 'Advertisement', hull: 'My boats', contacts: 'Messages', chat: 'mama' };
+const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop', garage: 'My boats', keep: 'Keep my progress', inbox: 'Inbox', notice: 'Message', ad: 'Advertisement', hull: 'My boats', contacts: 'Messages', chat: 'mama', catch: 'Fishing' };
 function openPhone(page: Page | null): void {
   if ((page === 'boat') !== (phonePage === 'boat')) visitYard(page === 'boat');
   phonePage = page;
@@ -1862,6 +1898,7 @@ function openPhone(page: Page | null): void {
   if (page === 'settings' && settingsName) settingsName.value = myName;
   if (page === 'boat') paintYard();
   if (page === 'garage') paintGarage();
+  if (page === 'catch') paintCatch();
   if (page === 'hull') paintHull();
   if (page === 'keep') {
     keepSay('');
@@ -2472,6 +2509,136 @@ function paintHull(): void {
     paintHull();
   };
 }
+// --- The catch ------------------------------------------------------------------
+// Basket, cabinet and book on the phone; the same basket is sold from at the Tamu and set out at home.
+const TAMU_DOCK = 'Tamu Kianggeh';
+const atTamu = () => game.docked !== null && docks[game.docked].name === TAMU_DOCK;
+const pictureOf = (what: Thing): Shot => ({ key: `catch-${what.k}`, model: () => catchModel({ ...what, cm: CATCHES[what.k].cm }), ...(POSE[what.k] ?? { yaw: 1.2, pitch: 0.18 }) });
+const CATCH_TABS = { basket: '🧺 Basket', cabinet: '🗄️ At home', book: '📖 Book' };
+let catchTab: keyof typeof CATCH_TABS = 'basket';
+function showCatch(which: keyof typeof CATCH_TABS): void {
+  catchTab = which;
+  openPhone('catch');
+}
+/** Something moved, was sold or was caught: save it, and set the house out again. */
+function keepHoard(): void {
+  saveCareer();
+  home.show(rig.hoard);
+  if (phonePage === 'catch') paintCatch();
+}
+/** Stand it on the ground, or the table, in front of whoever walks there. */
+function putDown(what: Thing): boolean {
+  if (!ashore) return false;
+  const { w, yaw } = ashore;
+  const { placed } = rig.hoard;
+  if (placed.length >= MAX_PLACED) return say('There is no room for more. Pick something up first'), false;
+  for (const far of [0.8, 0.6, 1, 1.2]) {
+    const [u, v] = [w.u + Math.sin(yaw) * far, w.v + Math.cos(yaw) * far];
+    const y = restAt(u, v);
+    if (y === null || Math.abs(y - w.y) > 1.1 || placed.some((p) => Math.hypot(p.u - u, p.v - v) < 0.3)) continue;
+    placed.push({ ...what, u, v, yaw: yaw + Math.PI / 2 }); // its good side to whoever put it there
+    return true;
+  }
+  say('No room for it there. Turn to a clear spot');
+  return false;
+}
+/** What can be done on foot with the things about the house. */
+function homePanel({ w, yaw }: Ashore): Panel | null {
+  const { hoard } = rig;
+  const full = hoard.basket.length >= basketOf(rig);
+  // The one he is facing, if there are several.
+  const ahead = (p: { u: number; v: number }) => Math.hypot(p.u - w.u - Math.sin(yaw) * 0.7, p.v - w.v - Math.cos(yaw) * 0.7);
+  const [near] = hoard.placed.filter((p) => ahead(p) < 0.75).sort((a, b) => ahead(a) - ahead(b));
+  if (near) {
+    const { name, sort } = CATCHES[near.k];
+    return { title: `${name}${sort === 'fish' ? `, ${near.cm} cm` : ''}`, note: full ? 'Your basket is full' : '', low: true, buttons: [
+      { label: '🧺 Pick it up', off: full, act: () => {
+        hoard.placed.splice(hoard.placed.indexOf(near), 1);
+        hoard.basket.push({ k: near.k, cm: near.cm });
+        keepHoard();
+      } },
+      { label: '↻ Turn it', act: () => {
+        near.yaw = (near.yaw + Math.PI / 4) % (Math.PI * 2);
+        keepHoard();
+      } },
+    ] };
+  }
+  const { cabinet } = FURNITURE;
+  if (w.u < cabinet.u && cabinet.u - w.u < 1.5 && Math.abs(w.v - cabinet.v) < 1.3) return { title: '🗄️ Display cabinet', note: `${hoard.cabinet.length} of ${CABINET_HOLDS} places filled`, low: true, buttons: [{ label: '🗄️ Open it', act: () => showCatch('cabinet') }, ...(hoard.basket.length ? [{ label: '🧺 Fill it', act: () => showCatch('basket') }] : [])] };
+  return null;
+}
+function paintCatch(): void {
+  const page = document.getElementById('catch-page')!;
+  const { basket, cabinet, placed, book } = rig.hoard;
+  const [holds, tamu, here] = [basketOf(rig), atTamu(), !!ashore];
+  const full = basket.length >= holds;
+  const act = (label: string, does: () => void, off = false) => el('button', { type: 'button', className: 'ghost', disabled: off, onclick: does }, label);
+  const card = (what: Thing, ...actions: Node[]) => el('div', { className: 'good' }, studio.picture(pictureOf(what)), el('b', {}, CATCHES[what.k].name),
+    el('small', {}, `${CATCHES[what.k].sort === 'fish' ? `${what.cm} cm · ` : ''}${bnd(worth(what))}`), ...(actions.length ? [el('div', { className: 'acts' }, ...actions)] : []));
+  const hint = (text: string) => el('div', { className: 'hint' }, text);
+  /** Out of one place and into another. */
+  const move = (from: Thing[], i: number, to?: Thing[]) => {
+    const [what] = from.splice(i, 1);
+    to?.push({ k: what.k, cm: what.cm });
+    keepHoard();
+  };
+  const sell = (what: Thing[]) => {
+    game.score += what.reduce((n, w) => n + worth(w), 0);
+    rig.hoard.basket = basket.filter((b) => !what.includes(b));
+    keepHoard();
+  };
+  const common = basket.filter(({ k }) => CATCHES[k].sort !== 'antique');
+  const pages: Record<typeof catchTab, () => (Node | string)[]> = {
+    basket: () => [
+      hint(`${basket.length} of ${holds}${holds < COOLER ? `. A cool box from the workshop makes room for ${COOLER}` : ''}. ${tamu ? 'The Tamu buys all of it.' : here ? 'Put things in the cabinet, or down in front of you.' : 'Sell it at Tamu Kianggeh, or take it home to show.'}`),
+      ...(tamu && common.length ? [el('button', { type: 'button', onclick: () => sell(common) }, `Sell all fish and junk · ${bnd(common.reduce((n, w) => n + worth(w), 0))}`)] : []),
+      ...(!tamu && !here ? [el('div', { className: 'pair' }, act('🏷️ Guide me to the Tamu', () => {
+        const b = berthPoint(docks.find((d) => d.name === TAMU_DOCK)!);
+        guideTo(TAMU_DOCK, b[0], b[2]);
+      }), act('🏠 Guide me home', goHome))] : []),
+      basket.length ? el('div', { className: 'goods' }, ...basket.map((what, i) => card(what,
+        ...(tamu ? [act(`Sell ${bnd(worth(what))}`, () => sell([what]))] : []),
+        ...(here ? [
+          act('🗄️ Cabinet', () => move(basket, i, cabinet), cabinet.length >= CABINET_HOLDS),
+          act('👇 Put here', () => {
+            if (!putDown(what)) return openPhone(null);
+            move(basket, i);
+            openPhone(null);
+          }),
+        ] : []),
+        ...(!tamu && !here && CATCHES[what.k].sort !== 'antique' ? [act('🌊 Throw back', () => move(basket, i))] : []),
+      ))) : hint('Nothing yet. Stop the boat and tap 🎣, or fish from your jetty.'),
+    ],
+    cabinet: () => [
+      el('h3', {}, `Display cabinet · ${cabinet.length} of ${CABINET_HOLDS}`),
+      cabinet.length ? el('div', { className: 'goods' }, ...cabinet.map((what, i) => card(what, ...(here ? [act('🧺 Take out', () => move(cabinet, i, basket), full)] : [])))) : hint('Empty. It stands in your front room: bring something home to put in it.'),
+      el('h3', {}, `Round the house and island · ${placed.length}`),
+      placed.length ? el('div', { className: 'goods' }, ...placed.map((what, i) => card(what, ...(here ? [act('🧺 Pick up', () => move(placed, i, basket), full)] : [])))) : hint('On foot at home, open your basket and tap “Put here”.'),
+    ],
+    book: () => [
+      hint(`${Object.keys(book).length} of ${CATCH_KEYS.length} found`),
+      ...(Object.entries({ fish: '🐟 Fish', junk: '🥫 Junk', antique: '🏺 Old things' }) as [Sort, string][]).flatMap(([sort, title]) => [el('h3', {}, title), el('div', { className: 'goods' }, ...CATCH_KEYS.filter((k) => CATCHES[k].sort === sort).map((k) => {
+        const [found, kind] = [book[k], CATCHES[k] as CatchKind];
+        const where = (Object.keys(kind.where) as Area[]).sort((a, b) => kind.where[b]! - kind.where[a]!);
+        return el('div', { className: `good${found ? '' : ' unknown'}` }, studio.picture(pictureOf({ k, cm: kind.cm })), el('b', {}, found ? kind.name : '???'),
+          el('small', {}, found ? `${found.n} caught${sort === 'fish' ? `, longest ${found.best} cm` : ''}` : 'Not found yet'),
+          el('small', {}, where.length === 6 ? 'Anywhere' : where.slice(0, 2).map((a) => AREAS[a]).join(' · ')),
+          ...(found ? [el('small', {}, kind.about)] : []));
+      }))]),
+    ],
+  };
+  page.replaceChildren(el('div', { className: 'tabs' }, ...(Object.keys(CATCH_TABS) as (keyof typeof CATCH_TABS)[]).map((k) => {
+    const b = el('button', { type: 'button', className: 'ghost', onclick: () => {
+      catchTab = k;
+      paintCatch();
+      page.parentElement!.scrollTop = 0;
+    } }, CATCH_TABS[k]);
+    b.setAttribute('aria-pressed', String(k === catchTab));
+    return b;
+  })), ...pages[catchTab]());
+  phoneTitle.textContent = `${TITLES.catch} · ${bnd(game.score)}`;
+}
+
 document.getElementById('garage-home')!.addEventListener('click', goHome);
 
 /** River assistance: free, to the workshop for a damaged boat and to fuel for an empty one. */
@@ -2831,13 +2998,29 @@ function thud(force: number): void {
   o.start();
   o.stop(ctx.currentTime + 0.32);
 }
+/** The rod's small noises: [from Hz, to Hz, seconds, how loud]. */
+const NOISES = { click: [1900, 1500, 0.025, 0.05], plop: [420, 130, 0.16, 0.3], nibble: [640, 520, 0.07, 0.14], bite: [700, 180, 0.3, 0.35], snap: [2600, 300, 0.09, 0.4], win: [520, 1040, 0.42, 0.2] } as const;
+function noise(what: keyof typeof NOISES): void {
+  if (!audio || muted) return;
+  const { ctx } = audio;
+  const [a, b, long, loud] = NOISES[what];
+  const [o, g] = [ctx.createOscillator(), ctx.createGain()];
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(a, ctx.currentTime);
+  o.frequency.exponentialRampToValueAtTime(b, ctx.currentTime + long);
+  g.gain.setValueAtTime(loud, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + long);
+  o.connect(g).connect(ctx.destination);
+  o.start();
+  o.stop(ctx.currentTime + long + 0.02);
+}
 function updateAudio(throttle: number, speed: number): void {
   if (!audio) return;
   const now = audio.ctx.currentTime;
   const load = Math.min(1, Math.abs(throttle));
   audio.osc.frequency.setTargetAtTime(38 + load * 22 + speed * 3, now, 0.1);
   audio.filter.frequency.setTargetAtTime(250 + speed * 60 + load * 200, now, 0.1);
-  audio.gain.gain.setTargetAtTime(ashore || HULLS[rig.boat].paddled ? 0 : 0.05 + load * 0.07, now, 0.1);
+  audio.gain.gain.setTargetAtTime(ashore || fishing.on || HULLS[rig.boat].paddled ? 0 : 0.05 + load * 0.07, now, 0.1);
   audio.wash.gain.setTargetAtTime(Math.min(0.12, speed * 0.012) + wetness * 0.09, now, 0.2);
   audio.radio.play(rig.style.props.includes('speaker') ? TUNES[tune] ?? null : null);
 }
@@ -2872,14 +3055,23 @@ document.addEventListener('visibilitychange', () => {
 });
 
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') openPhone(null);
+  if (e.key === 'Escape') {
+    if (fishing.on && !phonePage) stopFishing();
+    openPhone(null);
+  }
   else if (promptOpen || document.activeElement?.tagName === 'INPUT') return;
   else if (e.code === 'KeyH' && !e.repeat) horn();
   else if (e.code === 'KeyN' && !e.repeat) nextTune();
   else if (e.code === 'KeyV' && !e.repeat) toggleEyes();
-  else if (e.code === 'KeyM') toggleMap();
+  else if (e.code === 'KeyF' && !e.repeat) toggleFishing();
+  else if (e.code === 'Space' && fishing.on) {
+    e.preventDefault(); // or it presses whichever button was last tapped
+    if (!e.repeat && !caught) fishing.press(true);
+  } else if (e.code === 'KeyM') toggleMap();
   else if (e.code === 'KeyP') openPhone(phonePage ? null : 'home');
 });
+
+addEventListener('keyup', (e) => { if (e.code === 'Space') fishing.press(false); });
 
 // Input is only pushed when it changes; the server holds the last value between
 // packets, so a steady throttle is one message, not one per tick.
@@ -2940,6 +3132,9 @@ if (import.meta.env.DEV) {
     castOff,
     ashore: () => ashore,
     toggleEyes,
+    get fishing() { return fishing; },
+    toggleFishing,
+    keepHoard,
     renderInfo: () => ({ ...renderer.info.render }),
     /** Put the boat at (x, z) facing `yaw` radians, and frame it. */
     teleport(x: number, z: number, yaw = 0, view?: { yaw?: number; pitch?: number; distance?: number }) {
@@ -2986,8 +3181,9 @@ function tick(input: BoatInput) {
     feelTurn(STEP);
   }
   if (!race && !onRope) holdStair(boat, docks, input.throttle, STEP);
-  // Tied up while she is worked on.
-  if (phonePage === 'boat' && !input.throttle) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
+  // Tied up while she is worked on, and on her anchor while someone fishes.
+  // ponytail: online the server moves her, so there she drifts; upgrade path is an `anchor` flag in the input message.
+  if ((phonePage === 'boat' && !input.throttle) || (fishing.on && !net)) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
   containBoat(boat);
   capsized = isCapsized(boat) ? capsized + STEP : 0;
   emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
@@ -3105,12 +3301,91 @@ document.getElementById('view-btn')!.addEventListener('click', () => {
 const walker = buildPerson('boatman', '#e8e4da');
 walker.root.visible = false;
 scene.add(walker.root);
+
+// Fishing (client/fishing.ts): from her foredeck, or on foot from the jetty or the islet's shore.
+let caught: { what: Thing; news: ReturnType<typeof enter> } | null = null;
+const fishing = makeFishing({
+  scene,
+  who: walker,
+  surface: (x, z) => waterAt(x, z, sea, wake, 0).height,
+  splash: (x, z, force) => splashAt(x, z, force),
+  rod: () => (rig.style.props.includes('rods') ? 1.25 : 1),
+  sound: noise,
+  landed(what) {
+    caught = { what, news: enter(rig.hoard, what) };
+    saveCareer();
+  },
+});
+const fishBox = document.getElementById('fishing')!;
+function fishingBlocked(): string {
+  if (ashore) return indoors(ashore.w.u, ashore.w.v) ? 'Fish from the jetty, or from the shore of the island' : '';
+  if (race) return 'Finish the race first';
+  if (helped() || capsized) return 'Not while you are being helped';
+  if (game.aboard.length || game.moving.some((c) => c.phase === 'boarding') || game.overboard.length) return 'Drop your passengers off first';
+  if (HULLS[rig.boat].paddled) return 'Her crew take up all the room: fish from another boat';
+  return horizontalSpeed(boat) > 1.5 ? 'Stop the boat first' : '';
+}
+function toggleFishing(): void {
+  if (fishing.on) return stopFishing();
+  if (orbitWas) return;
+  const why = fishingBlocked() || (rig.hoard.basket.length >= basketOf(rig) ? 'Your basket is full: sell at Tamu Kianggeh, or take it home' : '');
+  if (why) return say(why, 4);
+  openPhone(null);
+  if (!ashore) {
+    setEyes(false);
+    distanceWas = orbit.distance;
+    orbit.distance = 5.2;
+    orbitControl.limits.minDistance = 2;
+    driver.visible = false;
+  }
+  // Face the river, whichever way it is nearest.
+  const { position: at } = ashore ? walker.root : boatGroup;
+  const ahead = ashore ? ashore.yaw + HOME.yaw + orbit.yaw : camHeading + orbit.yaw;
+  const river = (a: number) => [8, 12, 18].every((d) => wet(at.x + Math.sin(ahead + a) * d, at.z + Math.cos(ahead + a) * d));
+  orbit.yaw += [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2, -2, 2.4, -2.4, 2.8, -2.8, Math.PI].find(river) ?? 0;
+  fishing.start();
+  fishBox.hidden = false;
+  document.body.classList.add('fishing');
+}
+function stopFishing(): void {
+  if (!fishing.on) return;
+  fishing.stop();
+  fishBox.hidden = true;
+  document.body.classList.remove('fishing');
+  if (ashore) return;
+  setEyes(false);
+  orbit.distance = distanceWas;
+  orbitControl.limits.minDistance = 5;
+  driver.visible = true;
+}
+document.getElementById('fish-btn')!.addEventListener('click', () => {
+  toggleFishing();
+  canvas.focus();
+});
+document.getElementById('fish-quit')!.addEventListener('click', stopFishing);
+/** The angler faces where the camera looks, until the line is out. */
+function stepFishing(dt: number, lean: number): void {
+  if (!fishing.on) return;
+  if (!ashore && (fishingBlocked() && fishingBlocked() !== 'Stop the boat first' || horizontalSpeed(boat) > 4)) return stopFishing();
+  if (ashore) {
+    if (!fishing.line()) {
+      ashore.yaw += orbit.yaw;
+      orbit.yaw = 0;
+    }
+    walker.root.rotation.y = ashore.yaw + HOME.yaw;
+  } else {
+    walker.root.position.set(...aboard(FOREDECK, rig.boat)).applyQuaternion(boatGroup.quaternion).add(boatGroup.position);
+    if (!fishing.line()) walker.root.rotation.y = camHeading + orbit.yaw;
+  }
+  fishing.step(dt, walker.root.rotation.y, lean, eyes);
+}
 let distanceWas = orbit.distance;
 /** ponytail: offline only, since online the server owns the boat and would let her drift; upgrade
  * path is a `moored` message that has the server hold her at the berth. */
 const mooringBlocked = () => (net ? 'Home is offline for now: leave multiplayer to go ashore' : game.aboard.length || game.moving.some((c) => c.phase === 'boarding') ? 'Drop your passengers off first' : '');
 function moor(): void {
   if (mooringBlocked()) return;
+  stopFishing();
   place(homeBerth(rig.boat));
   const w = { ...boardingSpot(rig.boat), u: 0 }; // in line with the front door
   ashore = { w, yaw: Math.PI, gone: 0, y: w.y };
@@ -3180,16 +3455,19 @@ function aimCamera(heading: number): void {
     orbit.yaw += off * 0.14;
     if (Math.abs(off) < 0.01) comeRound = null;
   }
-  walker.root.visible = !!ashore && !eyes;
-  const facing = ashore ? ashore.yaw + HOME.yaw : heading;
+  const afoot = !!ashore || fishing.on;
+  // Through his own eyes he sees the rod, not himself.
+  walker.root.visible = fishing.on || (afoot && !eyes);
+  walker.root.children[0].visible = !eyes;
+  const facing = ashore ? ashore.yaw + HOME.yaw : fishing.on ? camHeading : heading;
   if (ashore) camHeading = facing;
   if (!eyes) {
-    if (ashore) eyeAt.copy(walker.root.position).y += 1.35;
+    if (afoot) eyeAt.copy(walker.root.position).y += 1.35;
     else eyeAt.set(boat.pos[0], boat.pos[1] + 1, boat.pos[2]);
     return orbitCamera(camera, eyeAt, camHeading + orbit.yaw, orbit.pitch, orbit.distance);
   }
   level.setFromAxisAngle(UP, facing);
-  if (ashore) eyeAt.set(0, 1.58, 0.1).applyQuaternion(level).add(walker.root.position);
+  if (afoot) eyeAt.set(0, 1.58, 0.1).applyQuaternion(level).add(walker.root.position);
   else {
     const [x, y, z] = aboard(HELM, rig.boat);
     eyeAt.set(x, y + 1.04, z + 0.2).applyQuaternion(boatGroup.quaternion).add(boatGroup.position);
@@ -3212,9 +3490,9 @@ function frame() {
   const waiting = race !== null && race.t < 0; // for the starting signal
   const throttle = waiting ? 0 : keyThrottle !== 0 ? keyThrottle : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
   const steer = keySteer !== 0 ? keySteer : touchInput.steer;
-  const input = ashore ? helm(0, 0) : helm(throttle, steer);
-  if (ashore) stepAshore(ashore, dt, throttle, steer);
-  pumpInput({ throttle: input.throttle, steer });
+  const input = ashore || fishing.on ? helm(0, 0) : helm(throttle, steer);
+  if (ashore && !fishing.on) stepAshore(ashore, dt, throttle, steer);
+  pumpInput({ throttle: input.throttle, steer: fishing.on ? 0 : steer });
   updateAudio(input.throttle, horizontalSpeed(boat));
 
   // The boat is always simulated here, so it answers the helm at once. Online, the server
@@ -3251,7 +3529,7 @@ function frame() {
   rowing += (Math.min(1, Math.abs(input.throttle)) - rowing) * (1 - Math.exp(-dt * 4));
   strokes += dt * (0.3 + 0.8 * rowing) * Math.min(1, rowing * 5);
   taxi.stroke(strokes, rowing);
-  engineAngle += ((ashore ? 0 : steer) * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
+  engineAngle += ((ashore || fishing.on ? 0 : steer) * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
   taxi.engine.rotation.y = engineAngle;
   floatMoored((x, z) => waterAt(x, z, sea, wake, 0).height, boat.pos[0], boat.pos[2]);
   for (const d of debris) {
@@ -3265,7 +3543,8 @@ function frame() {
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(boatGroup.quaternion);
   const heading = Math.atan2(fwd.x, fwd.z);
   const wrap = Math.atan2(Math.sin(heading - camHeading), Math.cos(heading - camHeading));
-  camHeading += wrap * (1 - Math.exp(-dt * 2.5));
+  if (!fishing.on) camHeading += wrap * (1 - Math.exp(-dt * 2.5));
+  stepFishing(dt, caught ? 0 : keySteer || sticks.walk.x);
 
   aimCamera(heading);
   home.update(camera.position, (x, z) => waterAt(x, z, sea, wake, 0));

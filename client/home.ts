@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { DECK_Y } from '../shared/prefabs';
-import { FIRE, FLOORS, FURNITURE, GARDEN, HOME, HOUSE, HOUSE_WALLS, LOGS, YARD, homeBerth, isletY, type HouseWall } from '../shared/home';
+import { CABINET, FIRE, FLOORS, FURNITURE, GARDEN, HOME, HOUSE, HOUSE_WALLS, LOGS, YARD, homeBerth, indoors, isletY, niche, restAt, type HouseWall } from '../shared/home';
 import { createBoat } from '../shared/boat';
+import type { Hoard, Thing } from '../shared/fishing';
 import { HULLS, lookOf, parkedOf, type HullKey, type Rig } from '../shared/rig';
 import { buildBoat, lettering, optionsOf, type Boat } from './boatModel';
+import { catchGeometry } from './catches';
 import { float } from './river';
-import { Solid, type V } from './solid';
+import { PAINT, Solid, place, type V } from './solid';
 import { batched, lightAtNight, weathered } from './weather';
 
 // The player's house on its islet, drawn from the plan in shared/home.ts (where one walks is
@@ -132,7 +134,7 @@ function house(k: Kit): void {
 
 function inside(k: Kit): void {
   const [s, lit] = [k.of('Room'), k.of('Lit')];
-  const { bed, wardrobe, kitchen, table, sofa, shelf } = FURNITURE;
+  const { bed, wardrobe, kitchen, table, sofa, shelf, cabinet } = FURNITURE;
   const legs = ({ u, v, w, d }: { u: number; v: number; w: number; d: number }, h: number, c: string) => {
     for (const e of [-1, 1]) for (const f of [-1, 1]) s.rod([u + e * (w / 2 - 0.08), Y, v + f * (d / 2 - 0.08)], [u + e * (w / 2 - 0.08), Y + h, v + f * (d / 2 - 0.08)], 0.03, 0.035, c, 8);
   };
@@ -186,12 +188,30 @@ function inside(k: Kit): void {
   s.pad([shelf.u + 0.05, Y + 1.0, shelf.v - 0.15], [0.05, 0.62, 1.05], 0.015, '#14171a');
   s.box([shelf.u + 0.02, Y + 0.65, shelf.v - 0.15], [0.16, 0.1, 0.3], '#14171a');
   s.lathe([shelf.u, Y + 0.6, shelf.v + 0.62], [[0.06, 0], [0.06, 0.03], [0.015, 0.06], [0.015, 0.11], [0.07, 0.17], [0.075, 0.27], [0.06, 0.27], [0.01, 0.18]], '#e0ab36', 16);
+  // The display cabinet: a back, shelves and uprights, a lamp strip over each row, a carved crown.
+  {
+    const { u, v, w, d } = cabinet;
+    const { rows, cols, foot, tall } = CABINET;
+    const top = foot + rows * tall;
+    const [wood, trim] = ['#7a4a2a', '#c9973f'];
+    s.box([u + w / 2 - 0.015, Y + top / 2, v], [0.03, top, d], '#e9dcc0');
+    s.pad([u, Y + foot / 2, v], [w, foot, d], 0.012, wood);
+    for (let c = 0; c < cols; c++) s.pad([u - w / 2 - 0.004, Y + foot / 2, v - d / 2 + ((c + 0.5) * d) / cols], [0.02, foot - 0.1, d / cols - 0.06], 0.006, '#96602f');
+    for (let r = 0; r <= rows; r++) {
+      s.pad([u, Y + foot + r * tall + 0.005, v], [w, 0.03, d], 0.006, wood);
+      s.box([u - w / 2 - 0.003, Y + foot + r * tall + 0.005, v], [0.008, 0.012, d], trim);
+      if (r) lit.box([u + 0.08, Y + foot + r * tall - 0.016, v], [0.03, 0.012, d - 0.1], '#fff1cf');
+    }
+    for (let c = 0; c <= cols; c++) s.pad([u, Y + (foot + top) / 2, v - d / 2 + (c * d) / cols], [w, top - foot, 0.03], 0.006, wood);
+    s.pad([u, Y + top + 0.06, v], [w + 0.06, 0.09, d + 0.08], 0.02, wood);
+    for (let i = -3; i <= 3; i++) s.box([u - w / 2 - 0.03, Y + top + 0.06, v + i * 0.27], [0.012, 0.05, 0.05], trim, [Math.PI / 4, 0, 0]);
+  }
   // Pictures: a boat, a mosque dome, a sunset.
   const picture = (u: number, y: number, v: number, w: number, h: number, colors: string[], face: number) => {
     s.box([u, Y + y, v], [0.03, h + 0.08, w + 0.08], '#5c3b22');
     colors.forEach((c, i) => s.box([u + face * 0.018, Y + y + h / 2 - (h * (i + 0.5)) / colors.length, v], [0.01, h / colors.length, w], c));
   };
-  picture(1.62, 1.75, 7.2, 0.9, 0.6, ['#f0b04a', '#e07a4a', '#35607a', '#24475c'], -1);
+  picture(1.78, 1.6, 7.2, 0.9, 0.6, ['#f0b04a', '#e07a4a', '#35607a', '#24475c'], 1);
   picture(-4.9, 1.65, 10.95, 0.62, 0.5, ['#a9d2e4', '#dfe9e8', '#5f8a4a'], 1);
   // Hanging lamps and a fan.
   for (const [u, v] of [[-2.2, 8.2], [-2.6, 10.9], [3.3, 9.2]]) {
@@ -308,6 +328,8 @@ export interface HomeScene {
   setName(name: string): void;
   /** Which boats lie at the jetty: all of hers but the one she is out in. */
   berth(rig: Rig): void;
+  /** Put her finds in the cabinet, and round the house. */
+  show(hoard: Hoard): void;
   /** Those boats, for a hull to bump into. */
   moored(): { key: HullKey; body: ReturnType<typeof createBoat> }[];
   /** Rock the boats; from far away nothing is drawn. */
@@ -341,6 +363,13 @@ export function buildHome(scene: THREE.Scene): HomeScene {
   sign.position.set(0, FLOORS.head.y0 + 2.85, 36.4);
   near.add(sign);
   scene.add(root);
+  // Her finds: one mesh for those under the lamps, one for those out of doors.
+  const finds = [material('Room'), PAINT].map((m) => {
+    const o = new THREE.Mesh(new THREE.BufferGeometry(), m);
+    o.castShadow = o.receiveShadow = true;
+    near.add(o);
+    return o;
+  });
 
   interface Moored { key: HullKey; boat: Boat; look: string; v: { body: ReturnType<typeof createBoat>; yaw: number } }
   const boats = new Map<HullKey, Moored>();
@@ -389,6 +418,25 @@ export function buildHome(scene: THREE.Scene): HomeScene {
         scene.add(boat.root);
         boats.set(key, { key, boat, look: text, v: { body, yaw } });
       }
+    },
+    show({ cabinet, placed }) {
+      const [lamps, open] = [new Solid(), new Solid()];
+      const { cols, tall } = CABINET;
+      cabinet.forEach((what: Thing, i) => {
+        const g = catchGeometry(what, true);
+        // Whatever it is, it has to go in its niche.
+        g.computeBoundingBox();
+        const b = g.boundingBox!;
+        const k = Math.min(1.5, (FURNITURE.cabinet.d / cols - 0.08) / (b.max.z - b.min.z), (tall - 0.09) / b.max.y, 0.34 / (b.max.x - b.min.x));
+        const { u, y, v } = niche(i);
+        lamps.take(g.applyMatrix4(place([u, y, v - ((b.max.z + b.min.z) / 2) * k], [0, 0, 0], [k, k, k])));
+      });
+      for (const p of placed) (indoors(p.u, p.v) ? lamps : open).take(catchGeometry(p, true).applyMatrix4(place([p.u, restAt(p.u, p.v) ?? Y, p.v], [0, p.yaw, 0])));
+      [lamps, open].forEach((s, i) => {
+        finds[i].geometry.dispose();
+        finds[i].visible = !s.empty;
+        finds[i].geometry = s.empty ? new THREE.BufferGeometry() : s.geometry();
+      });
     },
     moored: () => [...boats.values()].map(({ key, v }) => ({ key, body: v.body })),
     update(eye, surface) {

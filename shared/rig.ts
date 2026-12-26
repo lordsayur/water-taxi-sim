@@ -1,5 +1,6 @@
 import { PLANK, shapeHull, type HullShape } from './boat';
 import { readDrawing } from './drawing';
+import { BASKET, COOLER, newHoard, readHoard, type Hoard } from './fishing';
 import type { Customer } from './game';
 
 // What the boatman owns and what it costs to keep: the engine, roof and life vests fitted, the
@@ -189,9 +190,11 @@ export interface Rig {
   /** Races won and tours finished, for the stickers they earn. */
   wins: number;
   tours: number;
+  /** What was fished out of the river: aboard, at home, and in the book. */
+  hoard: Hoard;
 }
 
-export const newRig = (): Rig => ({ boat: 'plank', parked: {}, engine: 'outboard60', roof: 'none', style: newStyle(), vests: 2, owned: ['plank', 'outboard60', 'none'], fuel: TANK, hull: 100, wins: 0, tours: 0 });
+export const newRig = (): Rig => ({ boat: 'plank', parked: {}, engine: 'outboard60', roof: 'none', style: newStyle(), vests: 2, owned: ['plank', 'outboard60', 'none'], fuel: TANK, hull: 100, wins: 0, tours: 0, hoard: newHoard() });
 
 /** A rig read back from storage, with anything missing or odd replaced. */
 export function readRig(raw: unknown): Rig {
@@ -220,8 +223,11 @@ export function readRig(raw: unknown): Rig {
     owned,
     wins,
     tours,
+    hoard: readHoard(r.hoard),
   };
 }
+/** How many catches she carries, with or without a cool box. */
+export const basketOf = (rig: Rig): number => (rig.style.props.includes('cooler') ? COOLER : BASKET);
 
 /** A boat of hers that is not out: as she was left, or as she comes when new. */
 export const parkedOf = (rig: Rig, key: HullKey): Parked =>

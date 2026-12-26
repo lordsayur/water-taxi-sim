@@ -320,6 +320,8 @@ export const aboard = ([x, y, z]: V, hull: HullKey): V => [x * HULLS[hull].shape
 export const seatsOf = (hull: HullKey): V[] => (hull === 'tourist' ? CRUISE : SEATS).slice(0, HULLS[hull].seats).map((s) => aboard(s, hull));
 export const facing = ([x]: V): number => (x > 0 ? -Math.PI / 2 : Math.PI / 2);
 export const HELM: V = [-0.26, SEAT_Y, -3.28];
+/** On her foredeck, clear of any roof: where the child dances, and where one stands to fish. */
+export const FOREDECK: V = [0, lines(0.85).top, lines(0.85).z];
 /** The benches run from the platform to the bow; the platform from PLATFORM[0] to the benches. */
 const BENCH: [number, number] = [-1.7, 2.02];
 const PLATFORM: [number, number] = [-2.62, -1.7];
@@ -420,7 +422,7 @@ function crewOf(hull: HullKey, paint: BoatPaint): { root: THREE.Group; stroke: (
   });
   for (const m of bodies) m.frustumCulled = false;
   const dancer = buildPerson('dancer', '#1d1c22', { seed: 1 });
-  dancer.root.position.set(...aboard([0, lines(0.85).top, lines(0.85).z], hull));
+  dancer.root.position.set(...aboard(FOREDECK, hull));
   root.add(dancer.root);
   const turn = new THREE.Matrix4();
   const stroke = (t: number, power: number) => {

@@ -13,6 +13,8 @@ export interface Person {
   stride: (metres: number | null) => void;
   /** Both arms up, waving for help at time `t`. */
   wave: (t: number) => void;
+  /** Both hands on a fishing rod held out in front, turned `lean` (-1 left to 1 right) and drawn back by `pull`, 0 to 1. */
+  hold: (lean: number, pull: number) => void;
   /** The dancer only: `beat` counts the beats so far; `energy` 0 stands easy, 1 is all out. */
   dance: (beat: number, energy: number) => void;
 }
@@ -330,14 +332,18 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
       shins[0].rotation.x = metres === null ? 0 : 0.1 + Math.max(0, -Math.cos(k)) * reach * 1.9;
       shins[1].rotation.x = metres === null ? 0 : 0.1 + Math.max(0, Math.cos(k)) * reach * 1.9;
       if (armed) {
-        arms[0].rotation.x = -swing * 0.8;
-        arms[1].rotation.x = swing * 0.8;
+        arms[0].rotation.set(-swing * 0.8, 0, 0);
+        arms[1].rotation.set(swing * 0.8, 0, 0);
       }
-      body.rotation.y = -swing * 0.12;
+      body.rotation.set(0, -swing * 0.12, 0);
       body.position.y = HIP + (metres === null ? 0 : Math.abs(Math.cos(k)) * 0.03 - 0.015);
     },
     wave(t) {
       arms.forEach((a, i) => { a.rotation.x = -2.7 + 0.45 * Math.sin(t * 7 + i * 2); });
+    },
+    hold(lean, pull) {
+      body.rotation.set(-0.1 * pull, -0.35 * lean, 0);
+      arms.forEach((a, i) => { a.rotation.set(-0.98 - 0.25 * pull - (i ? 0 : 0.22), 0, (i ? -1 : 1) * 0.34); });
     },
     dance(beat, energy) {
       if (!child) return;

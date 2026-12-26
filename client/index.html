@@ -37,7 +37,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Water Taxi" />
-    <link rel="stylesheet" href="./style.css?v=19" />
+    <link rel="stylesheet" href="./style.css?v=20" />
   </head>
   <body>
     <canvas id="app"></canvas>
@@ -60,8 +60,14 @@
     <canvas id="minimap" width="160" height="160" title="Tap or press M for the map"></canvas>
     <div id="toots">
       <button id="tune-btn" type="button" aria-label="Next tune" title="Next tune (N)" hidden>🎵</button>
+      <button id="fish-btn" type="button" aria-label="Fish here" title="Fish (F)">🎣</button>
       <button id="view-btn" type="button" aria-label="First-person view" aria-pressed="false" title="First-person view (V)">👁️</button>
       <button id="horn-btn" type="button" aria-label="Horn" title="Horn (H)">📣</button>
+    </div>
+    <div id="fishing" role="group" aria-label="Fishing" hidden>
+      <div class="fish-card"><span id="fish-text" role="status"></span><i><b id="fish-bar"></b></i></div>
+      <button id="fish-quit" type="button" aria-label="Put the rod away" title="Put the rod away (Esc)">✕</button>
+      <button id="fish-go" type="button"><span aria-hidden="true">🎣</span><b>Hold to cast</b></button>
     </div>
     <button id="banner" type="button" hidden><i aria-hidden="true"></i><span><b>Water Taxi</b><span id="banner-text"></span></span></button>
     <dialog id="pad" aria-label="Draw a logo">
@@ -108,6 +114,8 @@
           <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
+          <li>🎣 or <kbd>F</kbd> fishes, from a stopped boat with no passengers or from your jetty. Drag to aim, hold the big button (or <kbd>Space</kbd>) and let go to throw. When the float goes under, press at once. Hold to reel in; lean the rod against the fish with the left joystick (or <kbd>A</kbd>/<kbd>D</kbd>), and let go when the bar turns red.</li>
+          <li>Each part of the river has its own fish, junk and, now and then, something old. Sell your catch at Tamu Kianggeh, or take it home: fill the display cabinet, or put things down round the house and island. <b>Fishing</b> on the phone has your basket and the book of what you have found.</li>
           <li>After dark, by the real clock (7 pm to 5:30 am), fewer people travel but fares are 1.8 times as much: 🌙 marks them.</li>
           <li>On foot, the left joystick walks and the right one looks round (keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, and drag to look).</li>
           <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>
@@ -135,6 +143,7 @@
           <div><div class="phone-time game-clock"></div><div id="phone-date"></div></div>
           <div class="apps">
             <button type="button" data-app="garage"><i style="background: #2f7d6b">🛶</i>My boats</button>
+            <button type="button" data-app="catch"><i style="background: #2a6fa8">🐟</i>Fishing</button>
             <button type="button" data-app="race"><i style="background: #e0662a">🏁</i>Races</button>
             <button type="button" data-app="ranks"><i style="background: #8a4fb0">🏆</i>Taxis</button>
             <button type="button" data-app="time"><i style="background: #3a5fb0">🌗</i>Time</button>
@@ -182,6 +191,7 @@
             <button id="hull-go" type="button"></button>
           </div>
         </div>
+        <div data-page="catch" id="catch-page" hidden></div>
         <div data-page="race" hidden>
           <div id="race-note" class="hint"></div>
           <div id="race-list"></div>
@@ -300,6 +310,8 @@
           <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
+          <li>🎣 or <kbd>F</kbd> fishes, from a stopped boat with no passengers or from your jetty. Drag to aim, hold the big button (or <kbd>Space</kbd>) and let go to throw. When the float goes under, press at once. Hold to reel in; lean the rod against the fish with the left joystick (or <kbd>A</kbd>/<kbd>D</kbd>), and let go when the bar turns red.</li>
+          <li>Each part of the river has its own fish, junk and, now and then, something old. Sell your catch at Tamu Kianggeh, or take it home: fill the display cabinet, or put things down round the house and island. <b>Fishing</b> on the phone has your basket and the book of what you have found.</li>
           <li>After dark, by the real clock (7 pm to 5:30 am), fewer people travel but fares are 1.8 times as much: 🌙 marks them.</li>
           <li>On foot, the left joystick walks and the right one looks round (keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, and drag to look).</li>
           <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>

@@ -1,6 +1,6 @@
 import type { Wall } from './boat';
 import { DECK_Y } from './prefabs';
-import { ISLANDS } from './islands';
+import { CANAL, ISLANDS, JONG_BATU, QUAY } from './islands';
 import { HULLS, type HullKey } from './rig';
 
 // The player's home: a stilt house reached from its own islet, with a jetty where the boats lie.
@@ -57,9 +57,18 @@ export const FURNITURE = {
   table: { u: -2.2, v: 8.2, w: 1.5, d: 0.9 },
   sofa: { u: -4.45, v: 11, w: 0.85, d: 2 },
   shelf: { u: 1.35, v: 11.3, w: 0.45, d: 1.7 },
+  cabinet: { u: 1.44, v: 7.35, w: 0.42, d: 1.96 },
   bench: { u: -5.6, v: 14.6, w: 0.6, d: 2 },
   pots: { u: 6.3, v: 14.9, w: 0.8, d: 1.8 },
 } satisfies Record<string, { u: number; v: number; w: number; d: number }>;
+
+/** The display cabinet: rows of niches, open towards the room (-u), and where a thing stands in the i-th. */
+export const CABINET = { rows: 3, cols: 4, foot: 0.3, tall: 0.56 };
+export function niche(i: number): { u: number; y: number; v: number } {
+  const { u, v, d } = FURNITURE.cabinet;
+  const [row, col] = [CABINET.rows - 1 - Math.floor(i / CABINET.cols), i % CABINET.cols];
+  return { u: u - 0.02, y: DECK_Y + CABINET.foot + row * CABINET.tall + 0.03, v: v - d / 2 + ((col + 0.5) * d) / CABINET.cols };
+}
 
 /** Trees of the islet, round a clearing with a path to the house. */
 export interface HomeTree { u: number; v: number; s: number; r: number; kind: 'palm' | 'mangrove' }
@@ -96,11 +105,10 @@ export function solidParts({ a, b, doors = [] }: HouseWall): [number, number][] 
   return ends.flatMap((from, i): [number, number][] => (i % 2 || ends[i + 1] - from < 0.01 ? [] : [[from, ends[i + 1]]]));
 }
 
-const inBox = (u: number, v: number, o: { u: number; v: number; w: number; d: number }) => Math.abs(u - o.u) < o.w / 2 + WIDE && Math.abs(v - o.v) < o.d / 2 + WIDE;
-const inRound = (u: number, v: number, o: { u: number; v: number }, r: number) => Math.hypot(u - o.u, v - o.v) < r + WIDE;
-
-/** Whether something other than the ground stops a person standing at (u, v). */
-export function blocked(u: number, v: number): boolean {
+/** Whether something other than the ground stops a person, or a thing `wide` metres across its half, standing at (u, v). */
+export function blocked(u: number, v: number, wide = WIDE): boolean {
+  const inBox = (u: number, v: number, o: { u: number; v: number; w: number; d: number }) => Math.abs(u - o.u) < o.w / 2 + wide && Math.abs(v - o.v) < o.d / 2 + wide;
+  const inRound = (u: number, v: number, o: { u: number; v: number }, r: number) => Math.hypot(u - o.u, v - o.v) < r + wide;
   if (Object.values(FURNITURE).some((o) => inBox(u, v, o)) || inBox(u, v, GARDEN)) return true;
   if (inRound(u, v, FIRE, FIRE.r) || LOGS.some((l) => inRound(u, v, l, 0.55))) return true;
   if (HOME_TREES.some((t) => inRound(u, v, t, (t.kind === 'palm' ? 0.2 : 0.9) * t.s))) return true;
@@ -110,9 +118,20 @@ export function blocked(u: number, v: number): boolean {
     const along = (u - w.a[0]) * du + (v - w.a[1]) * dv;
     return solidParts(w).some(([from, to]) => {
       const t = Math.max(from, Math.min(to, along));
-      return Math.hypot(u - w.a[0] - du * t, v - w.a[1] - dv * t) < WIDE + 0.08;
+      return Math.hypot(u - w.a[0] - du * t, v - w.a[1] - dv * t) < wide + 0.08;
     });
   });
+}
+
+/** Furniture with room on top of it, metres above the floor. */
+const TOPS: Partial<Record<keyof typeof FURNITURE, number>> = { table: 0.755, kitchen: 0.92, bench: 0.47 };
+/** How high a thing put down at (u, v) stands, or null if there is no room for it there. */
+export function restAt(u: number, v: number): number | null {
+  for (const [k, top] of Object.entries(TOPS)) {
+    const o = FURNITURE[k as keyof typeof FURNITURE];
+    if (Math.abs(u - o.u) < o.w / 2 && Math.abs(v - o.v) < o.d / 2) return DECK_Y + top;
+  }
+  return blocked(u, v, 0.12) ? null : groundAt(u, v);
 }
 
 /** Take a step, sliding along whatever is in the way. Returns the metres covered. */
@@ -127,6 +146,13 @@ export function walk(w: Walker, du: number, dv: number): number {
     return Math.hypot(a, b);
   }
   return 0;
+}
+
+/** Whether a float thrown to (x, z), in the world, comes down in the river: not on the city, an islet, the rock or this jetty. */
+export function wet(x: number, z: number): boolean {
+  if (x < QUAY.x && !(x > CANAL.x1 && z > CANAL.z0 && z < CANAL.z1)) return false;
+  if (Math.hypot(x - JONG_BATU.x, z - JONG_BATU.z) < 10) return false;
+  return !ISLANDS.some((i) => Math.hypot(i.x - x, i.z - z) < i.r) && groundAt(...toHome(x, z)) === null;
 }
 
 /** Under the roof, porch included, where a camera behind one's back would be outside the wall. */
