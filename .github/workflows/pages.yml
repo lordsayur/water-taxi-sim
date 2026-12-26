@@ -9,7 +9,37 @@ concurrency:
   group: pages
   cancel-in-progress: true
 jobs:
+  # The Worker that posts players' feedback (server/feedback.ts). The game goes out without it.
+  feedback:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      url: ${{ steps.worker.outputs.url }}
+    env:
+      WRANGLER: wrangler@4.177.0
+      WRANGLER_SEND_METRICS: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: worker
+        working-directory: server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FEEDBACK_GITHUB_TOKEN: ${{ secrets.FEEDBACK_GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$FEEDBACK_GITHUB_TOKEN" ]; then
+            echo "::warning::Feedback Worker skipped: its two secrets are not set (see README)"
+            exit 0
+          fi
+          npx --yes "$WRANGLER" deploy | tee deploy.log
+          printf %s "$FEEDBACK_GITHUB_TOKEN" | npx --yes "$WRANGLER" secret put GITHUB_TOKEN
+          url=$(grep -oE 'https://[^ ]+\.workers\.dev' deploy.log | head -1)
+          [ -n "$url" ] && echo "url=$url" >> "$GITHUB_OUTPUT"
   build:
+    needs: feedback
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +56,8 @@ jobs:
         env:
           # The multiplayer backend's URL. Unset = empty = online play is hidden.
           VITE_SERVER: ${{ vars.VITE_SERVER }}
+          # The feedback Worker. Empty = links to GitHub's own forms.
+          VITE_FEEDBACK: ${{ needs.feedback.outputs.url }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

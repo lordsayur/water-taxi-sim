@@ -78,6 +78,25 @@ const ROUGH: Record<string, [roughness: number, metalness: number]> = {
 
 const coatOf = (name: string): string => (name.startsWith('Roof') && name !== 'RoofUnder' ? 'Roof' : COATS[name] ? name : 'Plain');
 
+// Everything that lights up after dark: windows, lamps, floodlit walls.
+const glowing: { m: THREE.MeshStandardMaterial; day: THREE.Color; night: THREE.Color }[] = [];
+let night = 0;
+
+/** Have `m` give off `color` at `strength` by night, and what it does now by day. */
+export function lightAtNight<M extends THREE.MeshStandardMaterial>(m: M, color: THREE.ColorRepresentation, strength: number): M {
+  const g = { m, day: m.emissive.clone().multiplyScalar(m.emissiveIntensity), night: new THREE.Color(color).multiplyScalar(strength) };
+  m.emissiveIntensity = 1;
+  glowing.push(g);
+  m.emissive.lerpColors(g.day, g.night, night);
+  return m;
+}
+
+/** Bring the lights up: 0 by day, 1 at night. */
+export function setNight(k: number): void {
+  night = k;
+  for (const g of glowing) g.m.emissive.lerpColors(g.day, g.night, k);
+}
+
 const cache = new Map<string, THREE.MeshStandardMaterial>();
 
 /** The kit's name for a material: `WallPaint_baked.001` -> `WallPaint`. */
@@ -90,6 +109,7 @@ export function weathered(name: string, color: THREE.Color): THREE.MeshStandardM
   if (hit) return hit;
   const [roughness, metalness] = ROUGH[name] ?? [0.88, 0];
   const m = new THREE.MeshStandardMaterial({ name, color, roughness, metalness });
+  if (name === 'Glass' || name === 'Lamp') m.userData.glow = name;
   if (name === 'Gold') m.emissive.copy(color).multiplyScalar(0.22);
   if (name === 'Lamp') m.emissive.set(0xffe2a0).multiplyScalar(0.7);
   coat(m, coatOf(name));
@@ -101,10 +121,11 @@ export function weathered(name: string, color: THREE.Color): THREE.MeshStandardM
  * shines alike, whatever its colour, which goes in the vertices instead. */
 export function batched(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
   const coatKey = coatOf(m.name);
-  const key = `batch|${coatKey}|${m.roughness}|${m.metalness}|${m.emissive.getHexString()}`;
+  const key = `batch|${coatKey}|${m.userData.glow ?? ''}|${m.roughness}|${m.metalness}|${m.emissive.getHexString()}`;
   let b = cache.get(key);
   if (!b) {
     b = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: m.roughness, metalness: m.metalness, emissive: m.emissive });
+    if (m.userData.glow) lightAtNight(b, 0xffc271, m.userData.glow === 'Lamp' ? 2.2 : 0.75);
     coat(b, coatKey);
     cache.set(key, b);
   }

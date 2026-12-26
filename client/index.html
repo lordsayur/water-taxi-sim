@@ -30,16 +30,20 @@
     />
     <meta name="twitter:image" content="https://lordsayur.github.io/water-taxi-sim/preview.jpg" />
     <meta name="theme-color" content="#0b1b2b" />
-    <link rel="stylesheet" href="./style.css?v=2" />
+    <link rel="stylesheet" href="./style.css?v=7" />
   </head>
   <body>
     <canvas id="app"></canvas>
     <div id="hud">
       <div id="hud-name"></div>
       <div class="hud-row">
-        <span class="hud-label">Score</span><span id="hud-score">B$0.00</span>
+        <span class="hud-label">Money</span><span id="hud-score">B$0.00</span>
         <span class="hud-label">Trips</span><span id="hud-delivered">0</span>
         <span class="hud-label">Time</span><span id="hud-time">0s</span>
+      </div>
+      <div class="hud-row gauges">
+        <span class="hud-label">Fuel</span><i role="meter" aria-label="Fuel" aria-valuemin="0" aria-valuemax="100"><b id="fuel-bar"></b></i>
+        <span class="hud-label">Hull</span><i role="meter" aria-label="Hull" aria-valuemin="0" aria-valuemax="100"><b id="hull-bar"></b></i>
       </div>
       <div id="hud-objective">Pick up at…</div>
       <div id="hud-prompt"></div>
@@ -48,61 +52,140 @@
       <span id="hud-speed-value">0</span><span id="hud-speed-unit">km/h</span>
     </div>
     <div id="guide"><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span></div>
-    <div id="picker" role="group" aria-label="Choose who to take" hidden>
-      <div class="picker-head"><span>Who to take?</span><span id="picker-seats"></span></div>
+    <div id="picker" role="group" aria-label="What you can do here" hidden>
+      <div class="picker-head"><b id="picker-title"></b><span id="picker-note"></span></div>
       <div id="picker-list"></div>
     </div>
-    <canvas id="minimap" width="160" height="160" title="Tap or press M for the big map"></canvas>
-    <div id="bigmap">
-      <canvas id="bigmap-canvas" width="760" height="760"></canvas>
-      <div class="bigmap-hint">Yellow: where your passengers want to go · Green: someone is waiting · M, Esc or tap to close</div>
-    </div>
+    <canvas id="minimap" width="160" height="160" title="Tap or press M for the map"></canvas>
+    <div id="race-count" aria-live="assertive"></div>
     <div id="loading" role="status">Loading Kampong Ayer…</div>
     <div id="name-prompt" class="visible">
       <label for="name-input">Your name</label>
       <input id="name-input" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
       <button id="name-go" type="button">Set sail</button>
-      <div id="howto">
+      <div class="howto">
         <b>Be a penambang</b> on the Brunei River.
         <ul>
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
           <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
-          <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute.</li>
+          <li>Most trips cross between town (Yayasan, the Waterfront, Tamu Kianggeh) and the water villages.</li>
+          <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
+          <li>Drive gently. A hard knock or a sharp turn can throw someone in: come back slowly and close to pull them out.</li>
+          <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
+          <li>Fuel, repairs, and a shop for roofs, vests and engines are on the map. A damaged boat is slow: Rescue on the phone tows it to the workshop free. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>
+          <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute and a half.</li>
           <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>
         </ul>
       </div>
     </div>
-    <button id="settings-btn" type="button" aria-label="Settings" title="Settings">
-      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-        <path fill="currentColor" d="M19.4 13a7.8 7.8 0 0 0 .1-1 7.8 7.8 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1l-.4-2.5h-4l-.4 2.5a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L4.5 11a7.8 7.8 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4-2.1-1.6ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z"/>
-      </svg>
+    <button id="phone-btn" type="button" aria-label="Phone" title="Phone (P)">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M7 1h10a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2Zm0 4v13h10V5H7Zm5 14.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Z"/></svg>
     </button>
-    <div id="settings-menu" role="dialog" aria-label="Settings">
-      <div class="settings-title">Settings</div>
-      <label for="settings-name">Display name</label>
-      <input id="settings-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
-      <div class="settings-actions">
-        <button id="settings-save" type="button">Save</button>
-        <button id="settings-close" type="button" class="ghost">Close</button>
+    <div id="phone" role="dialog" aria-label="Phone" hidden>
+      <div class="phone-status"><span class="game-clock"></span><i class="phone-camera"></i><svg viewBox="0 0 62 14" width="62" height="14" aria-hidden="true" fill="currentColor"><path d="M0 10h3v4H0zM4.5 7h3v7h-3zM9 4h3v10H9zM13.5 1h3v13h-3z"/><path d="M29 13.5 26.2 10a4.4 4.4 0 0 1 5.6 0ZM24.7 8.2 23 6.100a9.500 9.500 0 0 1 12 0l-1.700 2.100a6.800 6.800 0 0 0-8.600 0ZM21.700 4.500 20 2.400a14.300 14.300 0 0 1 18 0l-1.700 2.100a11.600 11.600 0 0 0-14.600 0Z"/><path fill-rule="evenodd" d="M43 2h15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H43a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 1.200a.8.8 0 0 0-.8.8v6c0 .44.36.8.8.8h15a.8.8 0 0 0 .8-.8V4a.8.8 0 0 0-.8-.8ZM43.200 4.200h11v5.600h-11ZM60.700 5.500h1v3h-1z"/></svg></div>
+      <div class="phone-bar"><button id="phone-back" type="button" aria-label="Back to the home screen">‹</button><b id="phone-title"></b><button id="phone-close" type="button" aria-label="Put the phone away">✕</button></div>
+      <div class="phone-screen">
+        <div data-page="home">
+          <div><div class="phone-time game-clock"></div><div id="phone-date"></div></div>
+          <div class="apps">
+            <button type="button" data-app="race"><i style="background: #e0662a">🏁</i>Races</button>
+            <button type="button" data-app="ranks"><i style="background: #8a4fb0">🏆</i>Taxis</button>
+            <button type="button" data-app="time"><i style="background: #3a5fb0">🌗</i>Time</button>
+            <button type="button" data-app="help"><i style="background: #b5862a">❔</i>Help</button>
+            <button type="button" data-app="rescue"><i style="background: #c8372d">🛟</i>Rescue</button>
+          </div>
+          <div class="apps dock">
+            <button type="button" data-app="map"><i style="background: #2f8f6b">🗺️</i>Map</button>
+            <button type="button" data-app="feedback"><i style="background: #24292f">🐞</i>Feedback</button>
+            <button type="button" data-app="settings"><i style="background: #66727c">⚙️</i>Settings</button>
+          </div>
+        </div>
+        <div data-page="map" hidden>
+          <canvas id="bigmap-canvas" width="760" height="760"></canvas>
+          <div class="map-side">
+            <div id="waypoint-hint" class="hint" aria-live="polite">Tap the map to set a waypoint.</div>
+            <div id="waypoint-list"></div>
+            <div class="pair">
+              <button id="map-zoom" type="button" class="ghost">🔍 Zoom in</button>
+              <button id="waypoint-clear" type="button" class="ghost" hidden>Clear all</button>
+            </div>
+            <div class="pair three">
+              <button type="button" class="ghost" data-go="fuel">⛽ Fuel</button>
+              <button type="button" class="ghost" data-go="workshop">🔧 Repair</button>
+              <button type="button" class="ghost" data-go="shop">🛒 Shop</button>
+            </div>
+            <div class="hint">Yellow: your passengers' stop. Green: someone is waiting. Orange dots: other taxis.</div>
+          </div>
+        </div>
+        <div data-page="race" hidden>
+          <div id="race-note" class="hint"></div>
+          <div id="race-list"></div>
+          <button id="race-quit" type="button" class="ghost" hidden>Leave this race</button>
+        </div>
+        <div data-page="ranks" hidden>
+          <div class="hint">Fares earned since you set sail.</div>
+          <div id="rank-list"></div>
+        </div>
+        <div data-page="time" hidden>
+          <div class="phone-time game-clock"></div>
+          <div id="time-mode" class="hint"></div>
+          <input id="time-slider" type="range" min="0" max="23.75" step="0.25" aria-label="Hour of the day" />
+          <div class="pair">
+            <button type="button" class="ghost" data-hour="6.5">Dawn</button>
+            <button type="button" class="ghost" data-hour="12">Noon</button>
+            <button type="button" class="ghost" data-hour="17.6">Sunset</button>
+            <button type="button" class="ghost" data-hour="21">Night</button>
+          </div>
+          <button id="time-real" type="button">Use the real time</button>
+          <button id="time-rain" type="button" class="ghost">Rain: comes and goes</button>
+        </div>
+        <div data-page="settings" hidden>
+          <label for="settings-name">Display name</label>
+          <div class="pair">
+            <input id="settings-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
+            <button id="settings-save" type="button">Save</button>
+          </div>
+          <button id="settings-mute" type="button" class="ghost">Sound: on</button>
+          <button id="settings-graphics" type="button" class="ghost">Graphics: auto</button>
+          <button id="settings-maprot" type="button" class="ghost">Minimap: north up</button>
+          <button id="settings-online" type="button" class="ghost" hidden>Multiplayer: off</button>
+          <div class="pair">
+            <button id="settings-reset-pos" type="button" class="ghost">Reset position</button>
+            <button id="settings-reset-rot" type="button" class="ghost">Level the boat</button>
+          </div>
+        </div>
+        <div data-page="rescue" hidden>
+          <div id="rescue-note" class="hint"></div>
+          <button id="rescue-workshop" type="button">🔧 Tow to the workshop · free</button>
+          <button id="rescue-fuel" type="button" class="ghost"></button>
+          <div class="hint">The hull loses strength when you hit walls, stairs, boats or driftwood. Below 40% the engine slows down until you mend her at the boat workshop.</div>
+        </div>
+        <div data-page="feedback" hidden>
+          <div id="feedback-hint" class="hint">No account needed. What you send is public, so leave out names and phone numbers.</div>
+          <a class="link" data-form="bug" target="_blank" rel="noopener" href="https://github.com/lordsayur/water-taxi-sim/issues/new?template=bug.yml"><b>🐞 Report a bug</b><span>Something is broken or stuck</span></a>
+          <a class="link" data-form="suggestion" target="_blank" rel="noopener" href="https://github.com/lordsayur/water-taxi-sim/issues/new?template=suggestion.yml"><b>💡 Suggest an idea</b><span>Something to add or improve</span></a>
+          <a class="link" target="_blank" rel="noopener" href="https://github.com/lordsayur/water-taxi-sim/issues"><b>📋 See what others reported</b><span>Open issues</span></a>
+          <a class="link" target="_blank" rel="noopener" href="https://github.com/lordsayur/water-taxi-sim"><b>⭐ Water taxi on GitHub</b><span>The code behind the game</span></a>
+        </div>
+        <form data-page="report" id="report" hidden></form>
+        <div data-page="help" class="howto" hidden>
+        <b>Be a penambang</b> on the Brunei River.
+        <ul>
+          <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
+          <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
+          <li>Most trips cross between town (Yayasan, the Waterfront, Tamu Kianggeh) and the water villages.</li>
+          <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
+          <li>Drive gently. A hard knock or a sharp turn can throw someone in: come back slowly and close to pull them out.</li>
+          <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
+          <li>Fuel, repairs, and a shop for roofs, vests and engines are on the map. A damaged boat is slow: Rescue on the phone tows it to the workshop free. Races start between the chequered flags. Tap the map to set waypoints for the arrow.</li>
+          <li>Your phone (top right, or <kbd>P</kbd>) has the map (<kbd>M</kbd>), races, time and weather, and settings.</li>
+          <li>Fare: B$1 + B$0.50 per 100 m, plus a tip for a quick ride. Customers give up after a minute and a half.</li>
+          <li><i>Saya mahu pergi ke…</i> I want to go to… · <i>Terima kasih</i> thank you · <i>Berapa?</i> how much?</li>
+        </ul>
+        </div>
       </div>
-      <div class="settings-title">Boat</div>
-      <div class="settings-actions">
-        <button id="settings-reset-pos" type="button" class="ghost">Reset position</button>
-        <button id="settings-reset-rot" type="button" class="ghost">Reset rotation</button>
-      </div>
-      <div class="settings-actions">
-        <button id="settings-map" type="button" class="ghost">Big map (M)</button>
-        <button id="settings-maprot" type="button" class="ghost">Minimap: north up</button>
-      </div>
-      <div class="settings-actions">
-        <button id="settings-howto" type="button" class="ghost">How to play</button>
-        <button id="settings-mute" type="button" class="ghost">Sound: on</button>
-      </div>
-      <div class="settings-actions">
-        <button id="settings-graphics" type="button" class="ghost">Graphics: auto</button>
-        <button id="settings-online" type="button" class="ghost" hidden>Multiplayer: off</button>
-      </div>
-      <div id="settings-hint" class="settings-hint">Reset position returns your boat to the centre; reset rotation levels a flipped boat.</div>
+      <button id="phone-home" type="button" aria-label="Phone home screen"></button>
     </div>
     <div id="touch">
       <div id="throttle" class="thumb" aria-label="Throttle">

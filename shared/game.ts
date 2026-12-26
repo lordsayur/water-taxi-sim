@@ -1,4 +1,5 @@
 import type { Dock } from './docks';
+import { TOURS } from './tours';
 
 export const MAX_ABOARD = 4;
 /** Seconds a passenger takes over the bow and the stair, on or off the boat. */
@@ -15,7 +16,7 @@ const IN_BOAT = 0.55;
  * reasonable time. */
 export const WALK_SPEED = 4.5;
 /** Seconds a customer waits at the Tambing before giving up and going home. */
-export const WAIT_TIMEOUT = 60;
+export const WAIT_TIMEOUT = 90;
 /** Seconds between customers arriving at a dock, randomised in this range. */
 export const SPAWN_MIN = 5;
 export const SPAWN_MAX = 14;
@@ -29,6 +30,7 @@ export type CustomerPhase =
   | 'boarding' // walking up the stair onto the boat
   | 'aboard' // settled on the boat
   | 'unloading' // walking down the stair to the Tambing
+  | 'overboard' // in the river, waiting to be fished out
   | 'departing'; // walking from the Tambing back to a building
 
 export interface Customer {
@@ -54,6 +56,20 @@ export interface Customer {
   seat: number;
   /** Shirt hue in [0, 1), randomised at spawn. */
   shirt: number;
+  /** A visitor; they board on the city side only. */
+  tourist?: boolean;
+  /** Index into TOURS: sights to see and back to the same jetty, instead of a trip. */
+  tour?: number;
+  /** Next sight of the tour. */
+  stop?: number;
+  /** Wearing one of the boat's life vests. */
+  vest?: boolean;
+  /** Already on a police ticket for having none. */
+  fined?: boolean;
+  /** Has been in the river: pays half, and no tip. */
+  soaked?: boolean;
+  /** Where they fell in, and when. */
+  fell?: { x: number; z: number; at: number };
 }
 
 /** One village building a customer can walk to or from, with its bridge route. */
@@ -82,6 +98,11 @@ export interface GameState {
   moving: Customer[];
   /** Customers settled on the boat. */
   aboard: Customer[];
+  /** Customers in the water. */
+  overboard: Customer[];
+  /** It is raining, and whether this boat has a roof: nobody boards an open boat in the rain. */
+  rain: boolean;
+  roof: boolean;
   nextId: number;
   /** The dock whose stair the bow is on, or null. */
   docked: number | null;
@@ -92,19 +113,30 @@ export interface GameState {
 export type GameEvent =
   | { type: 'pickup'; customer: Customer }
   | { type: 'delivery'; customer: Customer; fare: number }
-  | { type: 'gaveup'; customer: Customer };
+  | { type: 'gaveup'; customer: Customer }
+  | { type: 'sight'; customer: Customer; name: string; left: number }
+  | { type: 'rescued'; customer: Customer }
+  | { type: 'lost'; customer: Customer };
 
 const round10 = (n: number) => Math.round(n / 10) * 10;
-const tripMetres = (c: Customer, docks: Dock[]) => Math.hypot(docks[c.to].pos[0] - docks[c.from].pos[0], docks[c.to].pos[2] - docks[c.from].pos[2]);
+/** Still has sights to see, so not to be put ashore yet. */
+export const touring = (c: Customer): boolean => c.tour !== undefined && (c.stop ?? 0) < TOURS[c.tour].stops.length;
+const tripMetres = (c: Customer, docks: Dock[]): number => {
+  const way = [docks[c.from].pos, ...(c.tour === undefined ? [] : TOURS[c.tour].stops.map((s) => [s.x, 0, s.z])), docks[c.to].pos];
+  return way.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - way[i][0], p[2] - way[i][2]), 0);
+};
 
-/** The agreed fare in sen: B$1 plus B$0.50 per 100 m between the two Tambings. */
+/** The agreed fare in sen: B$1 plus B$0.50 per 100 m between the two Tambings, or for a tour
+ * B$30 plus B$8 per 100 m round the sights. */
 export function quoteFor(c: Customer, docks: Dock[]): number {
+  if (c.tour !== undefined) return round10(3000 + 8 * tripMetres(c, docks));
   return round10(100 + 5 * tripMetres(c, docks));
 }
 
 /** What the trip pays: the quote, plus up to 50% tip for a quick ride (full tip
  * at the expected time, none at twice that). Expected = distance at 7 m/s + 20 s. */
 export function fareFor(c: Customer, docks: Dock[], now: number): number {
+  if (c.soaked) return round10(quoteFor(c, docks) / 2);
   const expected = tripMetres(c, docks) / 7 + 20;
   const tip = Math.min(1, Math.max(0, 2 - (now - c.boardedAt) / expected));
   return round10(quoteFor(c, docks) * (1 + 0.5 * tip));
@@ -140,10 +172,21 @@ export function villageWalk(layout: DockLayout, building: number, toWait: boolea
   return toWait ? [...path, layout.wait] : [layout.wait, ...[...path].reverse()];
 }
 
+/** Share of trips that cross between land and the water villages: people go to town for
+ * work, school and the market, and home again; hardly ever house to house. */
+const CROSSING = 0.9;
+
 function randomOther(from: number, docks: Dock[]): number {
-  const choices = docks.map((_, i) => i).filter((i) => i !== from);
+  const others = docks.map((_, i) => i).filter((i) => i !== from);
+  const across = others.filter((i) => !!docks[i].land !== !!docks[from].land);
+  const choices = across.length && Math.random() < CROSSING ? across : others;
   return choices[Math.floor(Math.random() * choices.length)] ?? from;
 }
+
+/** Of the customers setting out from the city: how many are tourists, and how many of those
+ * want a tour rather than a ride to a village. */
+const TOURISTS = 0.3;
+const ON_TOUR = 0.45;
 
 function pickIndex(length: number): number {
   return Math.max(0, Math.floor(Math.random() * length));
@@ -157,7 +200,9 @@ function pickIndex(length: number): number {
 function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockLayout[], now: number): Customer | null {
   const layout = layouts[from];
   if (!layout || layout.buildings.length === 0) return null;
-  const to = randomOther(from, docks);
+  const tourist = !!docks[from].land && Math.random() < TOURISTS;
+  const tour = tourist && Math.random() < ON_TOUR ? pickIndex(TOURS.length) : undefined;
+  const to = tour === undefined ? randomOther(from, docks) : from;
   const building = pickIndex(layout.buildings.length);
   const destLayout = layouts[to] ?? layout;
   const destBuilding = pickIndex(destLayout.buildings.length);
@@ -176,6 +221,9 @@ function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockL
     waitSince: now,
     seat: 0,
     shirt: Math.random(),
+    tourist,
+    tour,
+    stop: 0,
   };
   g.moving.push(c);
   return c;
@@ -194,6 +242,9 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
     waiting: [],
     moving: [],
     aboard: [],
+    overboard: [],
+    rain: false,
+    roof: false,
     nextId: 1,
     docked: null,
     spawnAt: [],
@@ -202,17 +253,20 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
   return g;
 }
 
-/** Customers with a seat: settled, or walking on or off. */
-const seated = (g: GameState): Customer[] => [...g.aboard, ...g.moving.filter((c) => c.phase === 'boarding' || c.phase === 'unloading')];
+/** Customers with a seat: settled, walking on or off, or in the water and wanting it back. */
+const seated = (g: GameState): Customer[] => [...g.aboard, ...g.overboard, ...g.moving.filter((c) => c.phase === 'boarding' || c.phase === 'unloading')];
 
 export const seatsFree = (g: GameState): number => MAX_ABOARD - seated(g).length;
 
 /** Who the player may take aboard now: those waiting at this stair, once it is clear of
  * passengers getting off. */
 export function choices(g: GameState): Customer[] {
-  if (g.docked === null || g.moving.some((c) => c.phase === 'unloading') || g.aboard.some((c) => c.to === g.docked)) return [];
+  if (g.docked === null || g.moving.some((c) => c.phase === 'unloading') || g.aboard.some((c) => c.to === g.docked && !touring(c))) return [];
   return g.waiting.filter((c) => c.from === g.docked);
 }
+
+/** Nobody steps into an open boat in the rain. */
+export const refusing = (g: GameState): boolean => g.rain && !g.roof;
 
 /** Set a customer walking over the stair, behind anyone already on it. */
 function transfer(g: GameState, c: Customer, phase: 'boarding' | 'unloading', dock: number, now: number): void {
@@ -227,7 +281,7 @@ function transfer(g: GameState, c: Customer, phase: 'boarding' | 'unloading', do
 /** Take the chosen waiting customer aboard. False if they cannot come (gone, or no seat). */
 export function board(g: GameState, id: number, now: number): boolean {
   const c = choices(g).find((w) => w.id === id);
-  if (!c || g.docked === null || seatsFree(g) <= 0) return false;
+  if (!c || g.docked === null || seatsFree(g) <= 0 || refusing(g)) return false;
   const taken = new Set(seated(g).map((s) => s.seat));
   c.seat = 0;
   while (taken.has(c.seat)) c.seat++;
@@ -237,7 +291,7 @@ export function board(g: GameState, id: number, now: number): boolean {
 }
 
 /** Begin a departing walk from the Tambing back into a village building. */
-function startDeparting(c: Customer, legDock: number, legBuilding: number, layouts: DockLayout[], now: number): void {
+export function startDeparting(c: Customer, legDock: number, legBuilding: number, layouts: DockLayout[], now: number): void {
   const layout = layouts[legDock];
   c.phase = 'departing';
   c.legDock = legDock;
@@ -332,11 +386,53 @@ export function stepGame(
 
   // At their stop, passengers get off by themselves. Getting on is the player's call: board().
   if (docked !== null) {
-    for (const c of g.aboard.filter((a) => a.to === docked)) {
+    for (const c of g.aboard.filter((a) => a.to === docked && !touring(a))) {
       g.aboard.splice(g.aboard.indexOf(c), 1);
       transfer(g, c, 'unloading', docked, now);
     }
   }
 
+  return events;
+}
+
+/** Tourists aboard see the sights as the boat, at (x, z), brings them past. */
+export function stepTours(g: GameState, x: number, z: number): GameEvent[] {
+  return g.aboard.filter(touring).flatMap((c): GameEvent[] => {
+    const { stops } = TOURS[c.tour!];
+    const s = stops[c.stop ?? 0];
+    if (Math.hypot(x - s.x, z - s.z) > s.r) return [];
+    c.stop = (c.stop ?? 0) + 1;
+    return [{ type: 'sight', customer: c, name: s.name, left: stops.length - c.stop }];
+  });
+}
+
+/** Seconds a passenger can be left in the river before the river patrol fishes them out. */
+export const SWIM_TIME = 75;
+/** Metres from the boat, and metres per second, at which they can be pulled back in. */
+export const REACH = 5;
+export const REACH_SPEED = 2;
+
+/** Someone goes over the side at (x, z). Null if nobody is aboard. */
+export function spill(g: GameState, x: number, z: number, now: number): Customer | null {
+  const [c] = g.aboard.splice(pickIndex(g.aboard.length), 1);
+  if (!c) return null;
+  Object.assign(c, { phase: 'overboard', soaked: true, fell: { x, z, at: now } });
+  g.overboard.push(c);
+  return c;
+}
+
+/** Pull in whoever is in reach of a boat at (x, z) doing `speed`; give up those left too long. */
+export function stepOverboard(g: GameState, x: number, z: number, speed: number, now: number): GameEvent[] {
+  const events: GameEvent[] = [];
+  for (const c of [...g.overboard]) {
+    const near = speed < REACH_SPEED && Math.hypot(c.fell!.x - x, c.fell!.z - z) < REACH;
+    if (!near && now - c.fell!.at < SWIM_TIME) continue;
+    g.overboard.splice(g.overboard.indexOf(c), 1);
+    if (near) {
+      c.phase = 'aboard';
+      g.aboard.push(c);
+    }
+    events.push({ type: near ? 'rescued' : 'lost', customer: c });
+  }
   return events;
 }

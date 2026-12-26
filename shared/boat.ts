@@ -163,6 +163,8 @@ export function boatSpec(): FloaterSpec {
 export interface BoatInput {
   throttle: number;
   steer: number;
+  /** Engine fitted, as a share of the standard one's thrust; 1 when left out. */
+  power?: number;
 }
 
 export function createBoat(pos: V3, yaw = 0): Body {
@@ -177,8 +179,10 @@ export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, wa
 
   const extra: [V3, V3][] = [];
   if (s.height > wProp[1]) {
-    const mag = BOAT.thrust * input.throttle;
-    const dir = rotate(boat.q, [Math.sin(input.steer * BOAT.maxSteer), 0, Math.cos(input.steer * BOAT.maxSteer)]);
+    const mag = BOAT.thrust * input.throttle * (input.power ?? 1);
+    // A bigger engine is given less helm, or it would throw her over.
+    const angle = (input.steer * BOAT.maxSteer) / Math.max(1, input.power ?? 1) ** 3;
+    const dir = rotate(boat.q, [Math.sin(angle), 0, Math.cos(angle)]);
     extra.push([rProp, v3.scale(dir, mag)]);
     // Gliding: the leg still bites as a rudder, fading out as the propeller takes over. Equal and
     // opposite at bow and stern, so it turns the boat without shoving it sideways. Going astern
@@ -203,8 +207,9 @@ const HULL_A: V3 = [0, 0, -4];
 export const HULL_B: V3 = [0, 0, 3.6];
 
 export function pushAside(boat: Body, body: Body, radius: number): boolean {
-  const a: V3 = [boat.pos[0] + HULL_A[0], 0, boat.pos[2] + HULL_A[2]];
-  const b: V3 = [boat.pos[0] + HULL_B[0], 0, boat.pos[2] + HULL_B[2]];
+  const { ax, az, bx, bz } = hullEnds(boat);
+  const a: V3 = [ax, 0, az];
+  const b: V3 = [bx, 0, bz];
   const c: V3 = [body.pos[0], 0, body.pos[2]];
 
   const ab: V3 = [b[0] - a[0], 0, b[2] - a[2]];

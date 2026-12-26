@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { ISLANDS, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
+import { addCity, cityPalms, floodlit } from './city';
+import { YAYASAN } from '../shared/city';
+import { ISLANDS, QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
 import { Solid, type V } from './solid';
 
 // Everything around the villages: the river's banks and their forested hills, the mangrove
@@ -127,7 +129,7 @@ function plant(scene: THREE.Scene, make: (far?: boolean) => THREE.BufferGeometry
 
 const BANK = WORLD_RADIUS + 14; // where the shore starts, from the world's centre
 /** The city side: the mosque's direction from the world's centre, where hills give way. */
-export const MOSQUE = { x: -352, z: -44 };
+export const MOSQUE = { x: -440, z: YAYASAN.z };
 const cityAngle = Math.atan2(MOSQUE.z - WORLD_CENTER[1], MOSQUE.x - WORLD_CENTER[0]);
 const cityness = (a: number) => Math.exp(-((Math.atan2(Math.sin(a - cityAngle), Math.cos(a - cityAngle)) / 0.26) ** 2));
 
@@ -139,6 +141,9 @@ function hillHeight(a: number, d: number): number {
   return 0.9 + h * (1 - 0.82 * cityness(a));
 }
 
+/** Whether the city's flat ground (client/city.ts) covers a point, `inset` metres in from its sides. */
+const inCity = (x: number, z: number, inset = 0) => x < QUAY.x + 20 && x > QUAY.back + inset * 2 && z > QUAY.z0 + inset && z < QUAY.z1 - inset;
+
 function land(scene: THREE.Scene, trees: Trees): void {
   const [N, rows] = [260, [-10, 0, 8, 26, 50, 80, 115, 150, 200, 300]];
   const [pos, col, idx]: [number[], number[], number[]] = [[], [], []];
@@ -147,9 +152,12 @@ function land(scene: THREE.Scene, trees: Trees): void {
   for (let i = 0; i <= N; i++) {
     const a = (i / N) * Math.PI * 2;
     rows.forEach((d, j) => {
-      const y = j === 0 ? -2.5 : j === 1 ? 0.35 : hillHeight(a, d) * (d > 200 ? 0.5 : 1);
+      let y = j === 0 ? -2.5 : j === 1 ? 0.35 : hillHeight(a, d) * (d > 200 ? 0.5 : 1);
       const rad = BANK + d + (j === 1 ? 5 * Math.sin(a * 23) + 3 * Math.sin(a * 51) : 0);
-      pos.push(WORLD_CENTER[0] + Math.cos(a) * rad, y, WORLD_CENTER[1] + Math.sin(a) * rad);
+      const [x, z] = [WORLD_CENTER[0] + Math.cos(a) * rad, WORLD_CENTER[1] + Math.sin(a) * rad];
+      if (inCity(x, z, 14)) y = -5; // under the city's own ground, and out of its canal
+      else if (inCity(x, z)) y = Math.min(y, 1.6);
+      pos.push(x, y, z);
       c.set(j < 2 ? '#5d5038' : GREENS[Math.floor(r() * 5)]).multiplyScalar(0.75 + 0.35 * r());
       col.push(c.r, c.g, c.b);
       if (i < N && j < rows.length - 1) {
@@ -176,7 +184,7 @@ function land(scene: THREE.Scene, trees: Trees): void {
     const d = hem ? 1 + r() * 8 : 8 + r() ** 1.2 * 150;
     const rad = BANK + d;
     const t = { x: WORLD_CENTER[0] + Math.cos(a) * rad, y: 0.2, z: WORLD_CENTER[1] + Math.sin(a) * rad, s: 1.1 + r() * 0.9, r: r() * 6.28 };
-    if (Math.abs(t.x - RIPAS.x) < 16) continue; // the road comes ashore here
+    if (Math.abs(t.x - RIPAS.x) < 16 || inCity(t.x, t.z, -7)) continue; // the road comes ashore here
     if (!hem) Object.assign(t, { y: hillHeight(a, d) + 0.6, s: 2 + r() * 1.9 });
     if (r() < 0.09) trees.palm.push({ ...t, y: t.y + 0.5, s: hem ? 1.1 : 1.7 });
     else (hem ? trees.mangrove : trees.canopy).push(t);
@@ -213,7 +221,8 @@ function mosque(scene: THREE.Scene): void {
   const onion = (x: number, y: number, z: number, r: number) => {
     g.lathe([x, y, z], [[r * 0.86, 0], [r, r * 0.28], [r * 1.02, r * 0.55], [r * 0.88, r * 0.95], [r * 0.55, r * 1.3], [r * 0.2, r * 1.6], [r * 0.05, r * 2.05], [0.01, r * 2.5]], gold, 24);
   };
-  s.box([0, 1, 0], [74, 2.4, 60], trim);
+  s.box([0, 0.2, 0], [74, 1, 60], trim);
+  s.box([43, 0.1, -4], [22, 0.5, 44], '#2f6377'); // the lagoon
   s.box([0, 8, 0], [40, 12, 30], w);
   s.box([0, 15, 0], [30, 4, 24], w);
   s.rod([0, 17, 0], [0, 23, 0], 9.4, 9.4, w, 24);
@@ -239,30 +248,11 @@ function mosque(scene: THREE.Scene): void {
   s.box([44, 4, -4], [4, 3.4, 8], w);
   s.box([44, 6, -4], [5.4, 0.7, 9.6], gold);
   const root = new THREE.Group();
-  root.add(s.mesh(), g.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.25, emissive: 0x8a5c0c, emissiveIntensity: 0.4 })));
+  root.add(s.mesh(floodlit(0.3)), g.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.25, emissive: 0x8a5c0c, emissiveIntensity: 0.4 })));
   root.traverse((o) => { o.castShadow = o.receiveShadow = false; });
-  root.position.set(MOSQUE.x, 0.6, MOSQUE.z);
-  root.rotation.y = -Math.atan2(20 - MOSQUE.z, 150 - MOSQUE.x);
+  root.position.set(MOSQUE.x, 2.6, MOSQUE.z); // on Yayasan's axis, facing the river
   scene.add(root);
 
-  // Low downtown blocks and the waterfront either side.
-  const c = new Solid();
-  const r = rand(77);
-  for (let k = 0; k < 34; k++) {
-    const a = cityAngle + (r() - 0.5) * 0.62;
-    const rad = BANK + 26 + r() * 85;
-    const [x, z] = [WORLD_CENTER[0] + Math.cos(a) * rad, WORLD_CENTER[1] + Math.sin(a) * rad];
-    if (Math.hypot(x - MOSQUE.x, z - MOSQUE.z) < 58) continue;
-    const [bw, bh, bd] = [12 + r() * 16, 8 + r() * r() * 32, 12 + r() * 12];
-    const tone = ['#e6dfd0', '#cfd3d2', '#d9c7ae', '#b9c4c9', '#e9e4da'][Math.floor(r() * 5)];
-    const m = (y: number, h: number, k2: number, col: string) => c.add(new THREE.BoxGeometry(bw * k2, h, bd * k2), col, new THREE.Matrix4().makeRotationY(-a).setPosition(x, y, z));
-    m(bh / 2, bh, 1, tone);
-    for (let y = 3; y < bh - 1.5; y += 3.4) m(y, 1.3, 1.01, '#5b6c76');
-    m(bh + 0.4, 0.8, 1.05, r() < 0.4 ? '#8c3b34' : '#a9a49a');
-  }
-  const cm = c.mesh();
-  cm.castShadow = cm.receiveShadow = false;
-  scene.add(cm);
 }
 
 // --- the bridge --------------------------------------------------------------
@@ -336,11 +326,13 @@ export function buildRipas(): THREE.Group {
 export function addLandmarks(scene: THREE.Scene): void {
   const trees: Trees = { mangrove: [], palm: [], canopy: [] };
   land(scene, trees);
+  trees.palm.push(...cityPalms());
   islets(scene, trees);
   plant(scene, mangroveGeometry, trees.mangrove, true);
   plant(scene, canopyGeometry, trees.canopy, false);
   plant(scene, palmGeometry, trees.palm, true);
   mosque(scene);
+  addCity(scene);
   scene.add(buildRipas());
 }
 

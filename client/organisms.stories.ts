@@ -77,6 +77,8 @@ export const village_0: Story = { name: 'village_0', render: () => organismStory
 export const village_1: Story = { name: 'village_1', render: () => organismStory('village_1') };
 export const village_2: Story = { name: 'village_2', render: () => organismStory('village_2') };
 export const village_3: Story = { name: 'village_3', render: () => organismStory('village_3') };
+export const village_4: Story = { name: 'village_4', render: () => organismStory('village_4') };
+export const village_5: Story = { name: 'village_5', render: () => organismStory('village_5') };
 
 // A directory listing, so a newly exported organism is visible even before a
 // story is hand-added for it.

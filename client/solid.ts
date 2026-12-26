@@ -61,6 +61,12 @@ export class Solid {
     return this.add(g, color);
   }
 
+  /** Add a geometry that is already coloured. */
+  take(g: THREE.BufferGeometry): this {
+    this.parts.push(g);
+    return this;
+  }
+
   /** Merge geometries that are already coloured. */
   join(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
     this.parts.push(...parts);
@@ -79,6 +85,16 @@ export class Solid {
     m.castShadow = m.receiveShadow = true;
     return m;
   }
+}
+
+/** Everything in `o` that `Solid` made, as one geometry in o's own space: one draw call. */
+export function baked(o: THREE.Object3D): THREE.BufferGeometry {
+  o.updateMatrixWorld(true);
+  const parts: THREE.BufferGeometry[] = [];
+  o.traverse((m) => {
+    if (m instanceof THREE.Mesh && m.geometry.attributes.color) parts.push(m.geometry.clone().applyMatrix4(m.matrixWorld));
+  });
+  return new Solid().join(parts);
 }
 
 /**

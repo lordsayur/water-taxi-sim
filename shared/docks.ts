@@ -11,6 +11,8 @@ export interface Dock {
    * on the dock's local +z side).
    */
   berth: [number, number];
+  /** On the city side: most trips run between here and the water villages. */
+  land?: boolean;
 }
 
 export const DOCK_MAX_SPEED = 1.5;

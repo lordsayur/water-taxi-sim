@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WAVES, WAKE, createWake, packWakes, type PackedWakes, type Wake } from '../shared/waves';
-import { HAZE, HAZE_DENSITY } from './weather';
+import { HAZE, HAZE_DENSITY, setNight } from './weather';
+import { skyAt } from './daylight';
 import sceneJson from './scene.manifest.json';
 
 // The static environment (sun, hemisphere light, camera lens, water size) is
@@ -42,6 +43,10 @@ export interface SceneBuild {
    * first `render`, or that frame freezes while the driver compiles them all. */
   compile: () => Promise<void>;
   setGraphics: (g: Graphics) => void;
+  /** Set the time of day, in hours (0 to 24): sun, moon, sky, haze and every light. */
+  setHour: (hour: number) => void;
+  /** How hard it is raining, 0 to 1: clouds over, dims and thickens the air. */
+  setRain: (k: number) => void;
 }
 
 /** Objects on this layer are left out of the water's mirror image (the water itself,
@@ -74,13 +79,21 @@ const waveUniform = WAVES.map(([dx, dz, q, L]) => {
   return [dx / len, dz / len, q, L];
 });
 
+// The hour of the day as the shaders see it, shared by the water and the sky. uSun is whatever
+// lights the scene (the moon by night), uSunDisc the sun itself, uDay 1 by day and 0 by night.
 const skyGLSL = /* glsl */ `
+uniform vec3 uHaze;
+uniform vec3 uZenith;
+uniform vec3 uSunDisc;
+uniform vec3 uSunTint;
+uniform float uDay;
+uniform float uRain;
 vec3 sky(vec3 d) {
-  vec3 horizon = vec3(${HAZE.toArray().map((v) => v.toFixed(4)).join(', ')});
-  vec3 zenith = vec3(0.10, 0.27, 0.62);
-  vec3 col = mix(horizon, zenith, pow(max(d.y, 0.0), 0.55));
-  float s = max(dot(d, uSun), 0.0);
-  col += vec3(1.0, 0.9, 0.75) * (pow(s, 900.0) * 30.0 + pow(s, 12.0) * 0.3);
+  vec3 col = mix(uHaze, uZenith, pow(max(d.y, 0.0), 0.55));
+  float s = max(dot(d, uSunDisc), 0.0);
+  col += uSunTint * (pow(s, 900.0) * 30.0 + pow(s, 12.0) * 0.3);
+  float m = max(dot(d, uSun), 0.0) * (1.0 - uDay);
+  col += vec3(0.75, 0.82, 1.0) * (smoothstep(0.9994, 0.9997, m) * 1.6 + pow(m, 60.0) * 0.10) * (1.0 - uDay) * (1.0 - uRain);
   return col;
 }
 `;
@@ -198,6 +211,7 @@ uniform vec4 uWave[4];
 uniform vec3 uCamera;
 uniform sampler2D uReflection;
 uniform float uReflect;
+uniform vec3 uBoat;
 varying vec4 vMirror;
 varying vec2 vGrid;
 varying vec3 vWorld;
@@ -237,7 +251,11 @@ void main() {
   vec3 deep = vec3(0.040, 0.036, 0.017);
   vec3 crest = vec3(0.150, 0.126, 0.058);
   vec3 body = mix(deep, crest, clamp(vHeight / 0.55 + 0.42, 0.0, 1.0));
-  body *= 0.62 + 0.55 * max(dot(n, uSun), 0.0);
+  float level = mix(0.10, 1.0, uDay);
+  body *= (0.62 + 0.55 * max(dot(n, uSun), 0.0)) * level;
+  // The boat's own lamp on the water around her.
+  vec2 lamp = vWorld.xz - uBoat.xy;
+  body += vec3(0.34, 0.24, 0.11) * uBoat.z * exp(-dot(lamp, lamp) / 70.0) * (0.6 + 0.8 * n.x + 0.4 * n.z);
   vec3 mirror = sky(r);
   if (uReflect > 0.0) {
     vec2 uv = vMirror.xy / vMirror.w + n.xz * vec2(0.05, 0.11);
@@ -246,14 +264,19 @@ void main() {
     fres = max(fres, 0.22 * m.a * uReflect); // houses darken the water under them even from above
   }
   vec3 col = mix(body, mirror, fres);
-  col += vec3(0.24, 0.22, 0.17) * smoothstep(0.74, 0.62, g.jacobian);
+  col += vec3(0.24, 0.22, 0.17) * level * smoothstep(0.74, 0.62, g.jacobian);
   float grain = noise(vGrid * 2.3 + uTime * 0.5) * 0.5 + noise(vGrid * 7.1 - uTime * 0.8) * 0.5;
   // Foam coverage tracks the foam amount directly, so a fading tail is a thinner
   // but still continuous strip rather than breaking up into specks.
   float foamCover = clamp(vFoam, 0.0, 1.0);
-  col = mix(col, vec3(0.80, 0.77, 0.68), 0.9 * foamCover * smoothstep(0.28, 0.88, grain));
-  float fog = 1.0 - exp(-pow(dist * ${HAZE_DENSITY.toFixed(5)}, 2.0));
-  col = mix(col, vec3(${HAZE.toArray().map((v) => v.toFixed(4)).join(', ')}), fog);
+  col = mix(col, vec3(0.80, 0.77, 0.68) * mix(0.22, 1.0, uDay), 0.9 * foamCover * smoothstep(0.28, 0.88, grain));
+  // Rain: drops landing, a moment each.
+  vec2 spot = vGrid * 4.0;
+  float ring = length(fract(spot) - 0.5);
+  float drop = step(0.93, hash(floor(spot) + floor(uTime * 9.0) * 0.37)) * smoothstep(0.2, 0.12, abs(ring - 0.16) + 0.08) * (1.0 - smoothstep(8.0, 45.0, dist));
+  col += vec3(0.20, 0.21, 0.20) * drop * uRain * mix(0.25, 1.0, uDay);
+  float fog = 1.0 - exp(-pow(dist * ${HAZE_DENSITY.toFixed(5)} * (1.0 + uRain), 2.0));
+  col = mix(col, uHaze, fog);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -287,12 +310,21 @@ void main() {
   vec3 d = normalize(vDir);
   vec3 col = sky(d);
   if (d.y > 0.0) {
+    // Stars: one point in some of the cells of a cube grid on the sky.
+    vec3 q = d * 150.0;
+    vec3 cell = floor(q);
+    float pick = fract(sin(dot(cell, vec3(12.99, 78.23, 37.72))) * 43758.55);
+    float star = step(0.975, pick) * smoothstep(0.3, 0.0, length(fract(q) - 0.5));
+    col += vec3(0.85, 0.9, 1.0) * star * (0.4 + 0.6 * fract(pick * 91.0)) * (1.0 - uDay) * (1.0 - uRain) * smoothstep(0.03, 0.3, d.y);
     // Equatorial cumulus: a flat-based layer seen in perspective, lit from the sun's side.
     vec2 p = d.xz / (d.y + 0.16) * 1.15 + uTime * 0.0025;
     float n = fbm(p);
-    float cover = smoothstep(0.47, 0.72, n);
+    float cover = mix(smoothstep(0.47, 0.72, n), 1.0, uRain * 0.92);
     float lit = clamp((n - fbm(p + normalize(uSun.xz) * 0.16)) * 3.2 + 0.62, 0.0, 1.0);
     vec3 cloud = mix(vec3(0.50, 0.56, 0.64), vec3(1.12, 1.08, 1.0), lit);
+    // Clouds take the light there is: warm at the ends of the day, nearly gone at night.
+    cloud = mix(uHaze * 0.9 + uZenith * 0.35, cloud * mix(vec3(1.0), uSunTint * 1.05, 0.55 * (1.0 - smoothstep(0.1, 0.5, uSunDisc.y))), uDay);
+    cloud *= 1.0 - 0.55 * uRain;
     col = mix(col, cloud, cover * 0.92 * smoothstep(0.015, 0.16, d.y));
   }
   gl_FragColor = vec4(col, 1.0);
@@ -329,10 +361,20 @@ export function buildOceanScene(
   const wakeUniform = Array.from({ length: WAKE.count }, () => new THREE.Vector4());
   const waveUniforms = waveUniform.map((w) => new THREE.Vector4(w[0], w[1], w[2], w[3]));
 
+  const daylight = {
+    uSun: { value: SUN.clone() },
+    uSunDisc: { value: SUN.clone() },
+    uSunTint: { value: new THREE.Color() },
+    uHaze: { value: HAZE.clone() },
+    uZenith: { value: new THREE.Color() },
+    uDay: { value: 1 },
+    uRain: { value: 0 },
+  };
   const waterUniforms: Record<string, THREE.IUniform> = {
+    ...daylight,
+    uBoat: { value: new THREE.Vector3() },
     uTime: { value: 0 },
     uCamera: { value: new THREE.Vector3() },
-    uSun: { value: SUN },
     uWave: { value: waveUniforms },
     uWake: { value: wakeUniform },
     uWakeCount: { value: 0 },
@@ -359,7 +401,7 @@ export function buildOceanScene(
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(500, 32, 16),
     new THREE.ShaderMaterial({
-      uniforms: { uSun: { value: SUN }, uTime: waterUniforms.uTime },
+      uniforms: { ...daylight, uTime: waterUniforms.uTime },
       vertexShader: skyVert,
       fragmentShader: skyFrag,
       side: THREE.BackSide,
@@ -371,13 +413,18 @@ export function buildOceanScene(
   skyDome.layers.set(NO_REFLECT); // the water shader knows the sky already
   scene.add(skyDome);
 
-  scene.add(new THREE.HemisphereLight(
+  const hemi = new THREE.HemisphereLight(
     new THREE.Color(...SCENE.hemisphere.sky),
     new THREE.Color(...SCENE.hemisphere.ground),
     SCENE.hemisphere.intensity,
-  ));
+  );
+  scene.add(hemi);
+  // A lamp on the bow. Always in the scene (dark by day), so night brings no shader rebuild.
+  const lamp = new THREE.PointLight(0xffc980, 0, 45, 1.6);
+  scene.add(lamp);
   const sunLight = new THREE.DirectionalLight(new THREE.Color(...SCENE.sun.color), SCENE.sun.intensity);
-  sunLight.position.copy(SUN).multiplyScalar(160);
+  const light = SUN.clone(); // the way to whatever lights the scene
+  sunLight.position.copy(light).multiplyScalar(160);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.setScalar(phone ? 1024 : 2048);
   const reachShadow = 85; // metres each side of the boat that get shadows
@@ -498,13 +545,53 @@ export function buildOceanScene(
     water.position.x = Math.round(focusX / SNAP) * SNAP;
     water.position.z = Math.round(focusZ / SNAP) * SNAP;
     skyDome.position.copy(camera.position);
+    lamp.position.set(focusX, 2.6, focusZ);
+    waterUniforms.uBoat.value.set(focusX, focusZ, 1 - daylight.uDay.value);
     if (Math.hypot(focusX - shadowAt.x, focusZ - shadowAt.y) > 8) {
       shadowAt.set(focusX, focusZ);
       sunLight.target.position.set(focusX, 0, focusZ);
-      sunLight.position.copy(SUN).multiplyScalar(160).add(sunLight.target.position);
+      sunLight.position.copy(light).multiplyScalar(160).add(sunLight.target.position);
       invalidateShadows();
     }
   }
+
+  let hourSet = 10;
+  function setRain(k: number) {
+    if (k === daylight.uRain.value) return;
+    daylight.uRain.value = k;
+    setHour(hourSet);
+  }
+
+  function setHour(hour: number) {
+    hourSet = hour;
+    const s = skyAt(hour);
+    // Rain cloud: grey, dim and close.
+    const wet = daylight.uRain.value;
+    const grey = new THREE.Color(0.4, 0.45, 0.49).multiplyScalar(0.06 + 0.94 * s.day);
+    s.haze.lerp(grey, 0.85 * wet);
+    s.zenith.lerp(grey, 0.8 * wet);
+    s.sunTint.multiplyScalar(1 - wet);
+    s.lightLevel *= 1 - 0.75 * wet;
+    s.hemiLevel *= 1 - 0.2 * wet;
+    (scene.fog as THREE.FogExp2).density = HAZE_DENSITY * (1 + wet);
+    daylight.uSunDisc.value.copy(s.sun);
+    daylight.uSun.value.copy(s.light);
+    daylight.uSunTint.value.copy(s.sunTint);
+    daylight.uHaze.value.copy(s.haze);
+    daylight.uZenith.value.copy(s.zenith);
+    daylight.uDay.value = s.day;
+    (scene.fog as THREE.FogExp2).color.copy(s.haze);
+    light.copy(s.light);
+    sunLight.color.copy(s.lightColor);
+    sunLight.intensity = s.lightLevel;
+    hemi.color.copy(s.hemiSky);
+    hemi.groundColor.copy(s.hemiGround);
+    hemi.intensity = s.hemiLevel;
+    lamp.intensity = 60 * (1 - s.day);
+    setNight(1 - s.day);
+    shadowAt.set(Infinity, Infinity); // the shadows have moved: redraw them on the next update
+  }
+  setHour(10);
 
   function resize(width: number, height: number) {
     renderer.setSize(width, height, false);
@@ -514,7 +601,7 @@ export function buildOceanScene(
     camera.updateProjectionMatrix();
   }
 
-  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics };
+  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setHour, setRain };
 }
 
 /**

@@ -1,0 +1,38 @@
+name: Suggest an idea
+description: Something to add or improve
+title: "Idea: "
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is it about?
+      options:
+        - Places and scenery
+        - Boats and parts
+        - Customers and trips
+        - Races
+        - Traffic and wildlife
+        - Map and phone
+        - Controls
+        - Multiplayer
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it make the game better?
+    validations:
+      required: true
+  - type: textarea
+    id: refs
+    attributes:
+      label: Photos or links
+      description: Real places and boats are especially welcome.

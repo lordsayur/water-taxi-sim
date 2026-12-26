@@ -33,3 +33,7 @@ GRAPH_REPORT.md
 .ccc/
 cocoindex.db
 .ponytail/
+
+# Cloudflare Worker tooling
+.wrangler/
+deploy.log

@@ -4,7 +4,8 @@ import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed,
 import { DECK_Y, type Collider, type Wall } from './prefabs';
 import type { Village } from './village';
 import { containBoat } from './islands';
-import { villageCollision, villageDocks, villageLayouts, villageRegions } from './villageManifest';
+import { worldCollision, worldDocks, worldLayouts } from './city';
+import { villageRegions } from './villageManifest';
 import { createWake, emitWake, waterAt, type Wake } from './waves';
 
 /** A boat pose a client asks the server to place its boat at. */
@@ -97,8 +98,8 @@ export interface WorldOptions {
  */
 export function buildWorldGeometry(): WorldGeometry {
   const villages = villageRegions();
-  const docks = villageDocks();
-  const { colliders: pillars, walls } = villageCollision();
+  const docks = worldDocks();
+  const { colliders: pillars, walls } = worldCollision();
   return { villages, docks, pillars, walls };
 }
 
@@ -114,7 +115,7 @@ export class World {
 
   constructor(options: WorldOptions = {}) {
     this.geometry = buildWorldGeometry();
-    this.layouts = villageLayouts();
+    this.layouts = worldLayouts();
     this.spawnRadius = options.spawnRadius ?? 6;
     this.passengers = options.passengers ?? true;
   }

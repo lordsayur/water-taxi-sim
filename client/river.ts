@@ -1,0 +1,369 @@
+import * as THREE from 'three';
+import { PONTOON, SERVICES, type Service } from '../shared/harbour';
+import type { Vessel } from '../shared/traffic';
+import { SHIP } from '../shared/traffic';
+import { DECK_Y } from '../shared/prefabs';
+import { WORLD_CENTER } from '../shared/islands';
+import { HELM, LIVERIES, SEATS, boatGeometry, buildBoat, lettering, waterMask, type BoatPaint, type Fit } from './boatModel';
+import { buildPerson } from './people';
+import { PAINT, Solid, baked, type V } from './solid';
+import { lightAtNight } from './weather';
+
+// What shares the river with the player: the other boats, the cruise ship, the hoops to steer
+// through, and the pontoons where a boat is fuelled, mended and fitted out.
+
+const glow = (color: string, night: number, day = 0.15) =>
+  lightAtNight(new THREE.MeshStandardMaterial({ color, roughness: 0.4, emissive: color, emissiveIntensity: day }), color, night);
+const LAMP = glow('#ffe2a0', 2.4);
+const lampGeo = new THREE.SphereGeometry(0.09, 8, 6);
+
+export type CraftKind = 'taxi' | 'fisher' | 'police' | 'launch' | 'racer';
+export interface Craft {
+  root: THREE.Group;
+  /** Turns the blue or orange light, if she has one. */
+  beacon: THREE.Mesh | null;
+}
+
+const WHITE: Partial<BoatPaint> = { strake: '#f2f4f5', stripe: '#f2f4f5', inside: '#cfd6da', seat: '#9aa5ad' };
+const LOOKS: Record<CraftKind, { fit: Partial<Fit>; paint?: Partial<BoatPaint>; beacon?: string }> = {
+  taxi: { fit: { canopy: 'awning' } },
+  fisher: { fit: { engine: 'longtail' } },
+  police: { fit: { canopy: 'temuai', engine: 'outboard150' }, paint: { ...WHITE, band: '#1c3f94', canopy: '#1c3f94', wood: '#dfe4e8' }, beacon: '#2f6bff' },
+  launch: { fit: { canopy: 'temuai', engine: 'outboard90' }, paint: { ...WHITE, band: '#f07a1c', canopy: '#f07a1c', wood: '#dfe4e8' }, beacon: '#ff9a1f' },
+  racer: { fit: { engine: 'outboard90', extras: 'none' } },
+};
+
+/** A crewed boat, all but its lamp in one mesh. */
+export function buildCraft(kind: CraftKind, i: number): Craft {
+  const { fit, paint, beacon } = LOOKS[kind];
+  const whole = new THREE.Group();
+  whole.add(new THREE.Mesh(boatGeometry(paint ?? LIVERIES[(i + 1) % LIVERIES.length], fit), PAINT));
+  const helm = buildPerson('boatman', ['#e8e4da', '#3b6ea5', '#b5483a'][i % 3], { sit: true, seed: i }).root;
+  helm.position.set(...HELM);
+  whole.add(helm);
+  if (kind === 'fisher') {
+    const man = buildPerson('tourist', ['#5d7f58', '#a56a3a', '#4c6a8a'][i % 3], { sit: true, seed: i }).root;
+    man.position.set(...SEATS[0]);
+    man.rotation.y = 0.9;
+    const s = new Solid();
+    const tip: V = [3.5, 2.1, 3];
+    s.rod([0.5, 0.45, 1.25], tip, 0.022, 0.008, '#3a2a1a', 5);
+    s.rod(tip, [3.9, -0.4, 3.3], 0.006, 0.006, '#e8e8e8', 3);
+    s.ball([3.88, 0.03, 3.28], 0.07, '#e23b2a', [1, 1, 1], 6);
+    s.box([-0.2, 0.02, 0.3], [0.5, 0.35, 0.4], '#e9eef2');
+    whole.add(man, s.mesh());
+  }
+  const root = new THREE.Group();
+  const hull = new THREE.Mesh(baked(whole), PAINT);
+  hull.receiveShadow = true;
+  whole.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+  const lamp = new THREE.Mesh(lampGeo, LAMP);
+  lamp.position.set(0, 1.05, 3.4);
+  root.add(hull, waterMask(), lamp);
+  let light: THREE.Mesh | null = null;
+  if (beacon) {
+    light = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.16), new THREE.MeshBasicMaterial({ color: beacon }));
+    light.position.set(0, 1.95, -0.4);
+    root.add(light);
+    for (const side of [-1, 1]) {
+      const n = lettering(kind === 'police' ? 'POLIS MARIN' : 'RIVER ASSISTANCE', 2, 0.17, '#10202f');
+      n.position.set(side * 0.83, 1.75, -0.2);
+      n.rotation.set(0, (side * Math.PI) / 2, 0);
+      root.add(n);
+    }
+  }
+  return { root, beacon: light };
+}
+
+const up = new THREE.Vector3(0, 1, 0);
+const [tilt, spin] = [new THREE.Quaternion(), new THREE.Quaternion()];
+/** Sit a boat on the water at its place on the river. */
+export function float(root: THREE.Object3D, v: Pick<Vessel, 'body' | 'yaw'>, s: { height: number; nx: number; ny: number; nz: number }, lift = 0): void {
+  v.body.pos[1] = s.height * 0.85;
+  root.position.set(v.body.pos[0], v.body.pos[1] + lift, v.body.pos[2]);
+  root.quaternion.copy(tilt.setFromUnitVectors(up, new THREE.Vector3(s.nx * 0.7, s.ny, s.nz * 0.7).normalize())).multiply(spin.setFromAxisAngle(up, v.yaw));
+}
+
+/** A little river cruise ship with two decks: a glazed saloon below; above it a wheelhouse and an
+ * open sun deck with tables under a teak-edged awning. */
+export function buildShip(name: string): THREE.Group {
+  const { length: L, beam: B } = SHIP;
+  const [s, glass] = [new Solid(), new Solid()];
+  const [WHITE, NAVY, GOLD, TEAK, STEEL] = ['#f7f7f3', '#1c3354', '#d3a740', '#b07f4e', '#d5dbdf'];
+  const deckY = 1.75; // the main deck
+  const upY = 4.35; // the upper deck
+
+  // The hull: full to amidships, then a fine bow that flares outward and rakes forward.
+  const n = 32;
+  const top = (t: number) => deckY + 0.35 + 1.35 * Math.max(0, (t - 0.5) / 0.5) ** 2;
+  const at = (t: number, y: number): V => {
+    const h = THREE.MathUtils.clamp((y + 0.8) / (top(t) + 0.8), 0, 1);
+    const fore = Math.max(0, (t - 0.55) / 0.45);
+    const plan = (t < 0.15 ? 0.93 + 0.07 * (t / 0.15) : 1) * (1 - fore ** (1.7 + 1.1 * h));
+    return [Math.max(0.03, (B / 2) * plan * (0.86 + 0.14 * Math.sqrt(h))), y, -L / 2 + L * t * 0.95 + fore ** 3 * h * L * 0.05];
+  };
+  const flip = ([x, y, z]: V): V => [-x, y, z];
+  for (let i = 0; i < n; i++) {
+    const [a, b] = [i / n, (i + 1) / n];
+    // Bands of paint, the upper ones following the sheer.
+    const lines = (t: number) => [-0.8, 0.2, 0.36, top(t) - 0.95, top(t) - 0.85, top(t)];
+    const [p, q] = [lines(a), lines(b)];
+    ['#7c2b28', WHITE, NAVY, GOLD, WHITE].forEach((color, k) => {
+      const face: V[] = [at(a, p[k]), at(b, q[k]), at(b, q[k + 1]), at(a, p[k + 1])];
+      s.quad(face[0], face[1], face[2], face[3], color, true);
+      s.quad(flip(face[0]), flip(face[1]), flip(face[2]), flip(face[3]), color, true);
+    });
+    const [c, d] = [at(a, top(a)), at(b, top(b))];
+    for (const f of [(v: V) => v, flip]) s.bar(f(c), f(d), 0.16, 0.09, TEAK);
+    const [e, g] = [at(a, top(a) - 0.35), at(b, top(b) - 0.35)];
+    s.quad(e, g, flip(g), flip(e), TEAK, true);
+  }
+  const stern = [-0.8, top(0)].map((y) => at(0, y));
+  s.quad(stern[0], stern[1], flip(stern[1]), flip(stern[0]), NAVY, true);
+  s.box([0, 0.45, -L / 2 - 0.7], [B * 0.8, 0.16, 1.5], TEAK); // the boarding platform
+
+  /** A cabin with raked ends and a row of big windows. */
+  const cabin = (z0: number, z1: number, w: number, y0: number, y1: number, rake: number, pane: number) => {
+    const x = w / 2;
+    const [p, q, r, u]: V[] = [[x, y0, z0], [x, y0, z1 + rake], [x, y1, z1], [x, y1, z0]];
+    s.quad(p, q, r, u, WHITE, true).quad(flip(p), flip(q), flip(r), flip(u), WHITE, true);
+    s.quad(q, r, flip(r), flip(q), WHITE, true).quad(p, u, flip(u), flip(p), WHITE, true);
+    const [lo, hi] = [y0 + (y1 - y0) * 0.36, y0 + (y1 - y0) * 0.86];
+    const count = Math.round((z1 - z0 - 0.8) / pane);
+    const step = (z1 - z0 - 0.8) / count;
+    for (let i = 0; i < count; i++) for (const e of [-1, 1]) {
+      glass.box([e * x, (lo + hi) / 2, z0 + 0.4 + step * (i + 0.5)], [0.07, hi - lo, step - 0.22], '#3a5264');
+    }
+    const lean = (y: number) => z1 + rake * (1 - (y - y0) / (y1 - y0)) + 0.04;
+    for (const k of [-1, 0, 1]) {
+      const [l, m] = [((k - 0.45) * (w - 0.5)) / 3, ((k + 0.45) * (w - 0.5)) / 3];
+      glass.quad([l, lo, lean(lo)], [m, lo, lean(lo)], [m, hi, lean(hi)], [l, hi, lean(hi)], '#3a5264', true);
+    }
+    glass.box([0, y0 + (y1 - y0) * 0.45, z0], [0.95, (y1 - y0) * 0.82, 0.07], '#3a5264'); // the door aft
+  };
+  /** A rail with posts along the points. */
+  const rail = (path: V[], h = 0.95) => {
+    for (let i = 1; i < path.length; i++) {
+      const [a, b] = [path[i - 1], path[i]];
+      const up = ([x, y, z]: V, k: number): V => [x, y + k, z];
+      for (const k of [0.35, 0.65]) s.bar(up(a, h * k), up(b, h * k), 0.025, 0.025, STEEL);
+      s.bar(up(a, h), up(b, h), 0.08, 0.05, TEAK);
+      const posts = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[2] - a[2]) / 1.4));
+      for (let j = 0; j <= posts; j++) {
+        const m = a.map((v, c) => v + ((b[c] - v) * j) / posts) as V;
+        s.bar(m, up(m, h), 0.045, 0.045, STEEL);
+      }
+    }
+  };
+
+  // Below: the saloon, with a walk round it.
+  cabin(-10.5, 6.2, B - 1.7, deckY, upY, 1.5, 1.85);
+  // Above: a deck with a rounded front, the wheelhouse, and the awning aft.
+  const w = B / 2 - 0.15;
+  const edge: V[] = [[w, upY, -13.4], [w, upY, 5.6], [w * 0.82, upY, 7], [w * 0.45, upY, 7.8]];
+  const round = [...edge, ...edge.map(flip).reverse()];
+  const plate = new THREE.Shape(round.map(([x, , z]) => new THREE.Vector2(x, -z)));
+  for (const [y, h, color] of [[upY, 0.2, WHITE], [upY + 0.2, 0.03, '#c39a68']] as const) {
+    s.add(new THREE.ExtrudeGeometry(plate, { depth: h, bevelEnabled: false }), color, new THREE.Matrix4().makeRotationX(-Math.PI / 2).setPosition(0, y, 0));
+  }
+  for (let i = 1; i < round.length; i++) s.bar(round[i - 1], round[i], 0.1, 0.14, NAVY);
+  const floor = upY + 0.23;
+  rail([...round, round[0]].map(([x, , z]): V => [x * 0.97, floor, z]));
+  for (const e of [-1, 1]) for (const z of [-13, -10.6]) s.rod([e * (w - 0.1), deckY, z], [e * (w - 0.1), upY, z], 0.07, 0.07, WHITE);
+  cabin(0.6, 4.6, B - 2.9, floor, floor + 2.15, 0.9, 1.3);
+  const roof = floor + 2.15;
+  s.box([0, roof + 0.07, 2.7], [B - 2.3, 0.14, 5.1], WHITE);
+  s.box([0, roof + 0.07, 5.28], [B - 2.3, 0.1, 0.08], NAVY);
+  s.box([0, roof + 0.02, -6.2], [B - 0.7, 0.1, 12.8], WHITE);
+  for (const e of [-1, 1]) s.box([e * (B / 2 - 0.35), roof, -6.2], [0.08, 0.2, 12.8], TEAK);
+  s.box([0, roof, -12.6], [B - 0.7, 0.2, 0.08], TEAK);
+  for (let z = -12.3; z < 0.3; z += 3.05) for (const e of [-1, 1]) s.rod([e * (w - 0.35), floor, z], [e * (w - 0.35), roof, z], 0.055, 0.055, WHITE);
+  for (const e of [-1, 1]) s.box([e * (B / 2 - 0.36), roof + 0.34, -6], [0.08, 0.62, 5.4], WHITE);
+  // Lanterns along the awning; they glow at night with the windows.
+  for (let z = -11.8; z < 0; z += 1.5) for (const e of [-1, 1]) glass.ball([e * (B / 2 - 0.55), roof - 0.16, z], 0.09, '#ffe2a8', [1, 1, 1], 6);
+  // Tables, chairs, and guests at some of them.
+  const shirts = ['#d8574a', '#3f7fb5', '#e8c04a', '#5f9a6b', '#f0ede4', '#a4668f'];
+  let seat = 0;
+  for (let z = -11; z < -0.5; z += 2.6) for (const e of [-1, 1]) {
+    s.rod([e * 1.7, floor, z], [e * 1.7, floor + 0.72, z], 0.05, 0.05, STEEL, 6);
+    s.add(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 14), TEAK, new THREE.Matrix4().makeTranslation(e * 1.7, floor + 0.74, z));
+    for (const k of [-1, 1]) {
+      const c = z + k * 0.8;
+      s.box([e * 1.7, floor + 0.42, c], [0.46, 0.07, 0.46], NAVY);
+      s.box([e * 1.7, floor + 0.68, c + k * 0.22], [0.46, 0.5, 0.06], NAVY);
+      for (const f of [-0.18, 0.18]) s.bar([e * 1.7 + f, floor, c], [e * 1.7 + f, floor + 0.4, c], 0.04, 0.3, STEEL);
+      if (seat++ % 3 === 2) continue;
+      s.ball([e * 1.7, floor + 0.78, c], 0.2, shirts[seat % shirts.length], [1, 1.5, 0.8], 8);
+      s.ball([e * 1.7, floor + 1.22, c], 0.13, '#b98a66', [1, 1.15, 1], 8);
+      s.ball([e * 1.7, floor + 1.27, c + k * 0.03], 0.135, seat % 2 ? '#1d1815' : '#e9dcbd', [1, 1, 1], 8);
+    }
+  }
+  // On the roof: mast, radar, horn. On the bow: windlass, jackstaff. Astern: the ensign staff.
+  s.rod([0, roof, 1.6], [0, roof + 2.6, 1.1], 0.09, 0.05, WHITE);
+  s.bar([-0.8, roof + 1.7, 1.28], [0.8, roof + 1.7, 1.28], 0.06, 0.06, WHITE);
+  s.box([0, roof + 0.95, 1.75], [1.3, 0.12, 0.16], '#e9ecee');
+  s.ball([1.3, roof + 0.4, 1.4], 0.36, WHITE, [1, 0.9, 1], 10);
+  s.box([0, deckY + 0.55, 11], [0.9, 0.45, 0.6], STEEL);
+  s.rod([0, 2.6, 14.4], [0, 4.4, 14.7], 0.035, 0.02, STEEL, 5);
+  s.rod([0, floor, -13.3], [0, floor + 2, -13.9], 0.035, 0.02, TEAK, 5);
+  // Bow rails, following the sheer.
+  for (const f of [(v: V) => v, flip]) {
+    rail([0.76, 0.82, 0.88, 0.94, 0.985].map((t) => f(at(t, top(t)))), 0.6);
+    for (const z of [-9, -3.5, 2]) s.add(new THREE.TorusGeometry(0.3, 0.085, 6, 14), '#ee7b22', new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(...f([w * 0.97 + 0.06, floor + 0.5, z])));
+  }
+  for (let t = 0.12; t < 0.66; t += 0.055) for (const e of [-1, 1]) {
+    const [x, y, z] = at(t, 0.8);
+    glass.add(new THREE.CylinderGeometry(0.15, 0.15, 0.08, 12), '#cfd8dc', new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(e * x, y, z));
+  }
+  const g = new THREE.Group();
+  g.add(
+    s.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 }), 0xffe6bd, 0.035)),
+    glass.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0.2 }), 0xffc76b, 1.1)),
+  );
+  for (const e of [-1, 1]) {
+    const t = lettering(name.toUpperCase(), 5, 0.55, NAVY);
+    t.position.set(e * (B / 2 - 0.3), roof + 0.34, -6);
+    t.rotation.y = (e * Math.PI) / 2;
+    g.add(t);
+  }
+  g.traverse((o) => { o.castShadow = false; });
+  return g;
+}
+
+// --- hoops ------------------------------------------------------------------------------------
+
+const hoops = new Map<number, THREE.BufferGeometry>();
+/** Half a ring standing in the water, r metres to each side: striped, on two floats. */
+function hoopGeometry(r: number): THREE.BufferGeometry {
+  let g = hoops.get(r);
+  if (!g) {
+    const s = new Solid();
+    const n = 14;
+    for (let i = 0; i < n; i++) s.add(new THREE.TorusGeometry(r, 0.42, 8, 4, Math.PI / n), i % 2 ? '#ffffff' : '#8f8f8f', new THREE.Matrix4().makeRotationZ((i * Math.PI) / n), true);
+    for (const e of [-1, 1]) s.rod([e * r, -0.5, 0], [e * r, 0.7, 0], 0.95, 0.8, '#ffffff', 12);
+    hoops.set(r, (g = s.geometry()));
+  }
+  return g;
+}
+export type HoopKind = 'next' | 'later';
+const HOOPS: Record<HoopKind, THREE.Material> = {
+  next: new THREE.MeshBasicMaterial({ vertexColors: true, color: '#ff7a2f' }),
+  later: new THREE.MeshBasicMaterial({ vertexColors: true, color: '#ffb58a', transparent: true, opacity: 0.4 }),
+};
+export interface Hoop { x: number; z: number; r: number; yaw: number; kind: HoopKind }
+
+/** Keeps a pool of hoops on the water; call with the ones wanted now. */
+export function makeHoops(scene: THREE.Scene): (list: Hoop[]) => void {
+  const pool: THREE.Mesh[] = [];
+  return (list) => {
+    while (pool.length < list.length) {
+      const m = new THREE.Mesh();
+      scene.add(m);
+      pool.push(m);
+    }
+    pool.forEach((m, i) => {
+      const h = list[i];
+      m.visible = !!h;
+      if (!h) return;
+      m.geometry = hoopGeometry(h.r);
+      m.material = HOOPS[h.kind];
+      m.position.set(h.x, 0, h.z);
+      m.rotation.y = h.yaw;
+    });
+  };
+}
+
+/** Chequered flags on buoys either side of a race start; shown when `on`. */
+export function makeStarts(scene: THREE.Scene, starts: { x: number; z: number; yaw: number }[]): (on: boolean) => void {
+  const s = new Solid();
+  for (const { x, z, yaw } of starts) for (const e of [-1, 1]) {
+    const [bx, bz] = [x + Math.cos(yaw) * e * 13, z - Math.sin(yaw) * e * 13];
+    s.rod([bx, -0.5, bz], [bx, 0.6, bz], 0.9, 0.7, '#e0531f', 12);
+    s.rod([bx, 0.5, bz], [bx, 6, bz], 0.07, 0.05, '#f1f1ee', 6);
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 4; j++) {
+      const at = (u: number, v: number): V => [bx + Math.cos(yaw) * u * 0.45, 5.9 - v * 0.45, bz - Math.sin(yaw) * u * 0.45 + 0.14 * Math.sin(u * 1.3)];
+      s.quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), (i + j) % 2 ? '#15181c' : '#ffffff', true);
+    }
+  }
+  const m = s.mesh();
+  m.castShadow = false;
+  scene.add(m);
+  return (on) => { m.visible = on; };
+}
+
+// --- pontoons ------------------------------------------------------------------------------------
+
+function pontoon(s: Solid, lamp: Solid, root: THREE.Group, v: Service): void {
+  const at = (x: number, y: number, z: number): V => [v.x + x, y, v.z + z];
+  const [w, l] = [PONTOON.x * 2, PONTOON.z * 2];
+  const D = 0.75; // deck
+  s.box(at(0, D - 0.1, 0), [w, 0.2, l], '#b9a27a');
+  for (let z = -l / 2 + 1; z < l / 2; z += 2) s.box(at(0, D + 0.01, z), [w, 0.02, 0.06], '#8b7650');
+  for (const e of [-1, 0, 1]) s.box(at(e * 2.7, 0.15, 0), [1.8, 1, l - 0.6], '#2c6ea3');
+  for (let z = -6; z <= 6; z += 3) s.add(new THREE.TorusGeometry(0.34, 0.14, 6, 12), '#1f2022', new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(...at(w / 2 + 0.1, 0.45, z)), true);
+  for (const [x, z] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) s.rod(at(x * 3.7, -4, z * 6.7), at(x * 3.7, 3, z * 6.7), 0.22, 0.22, '#e8e2d2', 8);
+  if (v.x < WORLD_CENTER[0] - 430) s.bar([v.x - 3, D, v.z], [v.x - 9, DECK_Y + 0.02, v.z], 2, 0.15, '#9a8a6a'); // the gangway ashore
+  const roof = (color: string, z0: number, z1: number, y: number) => {
+    for (const e of [-1, 1]) for (const z of [z0 + 0.4, z1 - 0.4]) s.rod(at(e * 3, D, z), at(e * 3, y, z), 0.1, 0.1, '#eceae2', 6);
+    s.box(at(0, y + 0.15, (z0 + z1) / 2), [w - 0.4, 0.3, z1 - z0], '#f6f4ec');
+    s.box(at(0, y + 0.45, (z0 + z1) / 2), [w, 0.35, z1 - z0 + 0.4], color);
+    lamp.box(at(0, y - 0.02, (z0 + z1) / 2), [2.4, 0.08, 0.5], '#fff3d6');
+  };
+  const board = (text: string, color: string, y: number, z = 0, width = 6) => {
+    s.box(at(0, y, z), [0.3, 1.3, width + 0.6], '#f8f5ea');
+    for (const e of [-1, 1]) {
+      const t = lettering(text, width, 1, color);
+      t.position.set(...at(e * 0.17, y, z));
+      t.rotation.y = (e * Math.PI) / 2;
+      root.add(t);
+    }
+  };
+  if (v.kind === 'fuel') {
+    roof('#d2332b', -5, 5, 4.6);
+    for (const z of [-2.4, 2.4]) {
+      s.box(at(1.6, D + 0.95, z), [0.7, 1.9, 1], '#d2332b');
+      s.box(at(1.97, D + 1.35, z), [0.04, 0.6, 0.7], '#e9eef0');
+      s.rod(at(1.6, D + 1.4, z + 0.55), at(2, D + 0.4, z + 0.75), 0.04, 0.04, '#111', 5);
+    }
+    s.rod(at(-2, D, 5.8), at(-2, D + 1.5, 5.8), 0.7, 0.7, '#f3c33a', 12);
+    s.box(at(-2, D + 1.2, 0), [2, 2.4, 3], '#f1eee4');
+    board('MINYAK · FUEL', '#b3241d', 5.9);
+  } else if (v.kind === 'workshop') {
+    roof('#3f6f8e', -6, 3, 4.4);
+    s.box(at(-3.2, D + 1.9, -1.5), [0.2, 3.8, 9], '#c9b48c');
+    s.box(at(-2.6, D + 0.5, -4), [1, 1, 2.6], '#7a5a38');
+    s.box(at(-2.6, D + 1.15, -4), [0.5, 0.3, 0.6], '#c0392b');
+    for (const z of [-3.5, 1]) s.box(at(0.8, D + 0.4, z), [1.6, 0.8, 0.25], '#8b6a42');
+    s.take(boatGeometry(LIVERIES[4], { engine: 'longtail', extras: 'none' }).applyMatrix4(new THREE.Matrix4().makeTranslation(...at(0.8, D + 1.35, -1.2))));
+    for (const [x, c] of [[-1, '#c0392b'], [0, '#e2b22c'], [1, '#2d6cb5']] as const) s.rod(at(x * 0.6, D, 5.6), at(x * 0.6, D + 0.5, 5.6), 0.25, 0.25, c, 10);
+    board('BENGKEL PERAHU', '#21405c', 5.7, -1.5, 7);
+  } else {
+    s.box(at(-1.6, D + 1.7, 0), [4, 3.4, 9], '#efe2c4');
+    s.box(at(0.45, D + 1.3, -2.6), [0.1, 2.1, 2.6], '#4b6470');
+    s.box(at(0.45, D + 1.1, 1.8), [0.1, 2.2, 1.2], '#6a3f28');
+    s.box(at(-1.6, D + 3.6, 0), [5, 0.35, 10], '#2f7d6b');
+    s.quad(at(0.4, D + 3.3, -4.5), at(0.4, D + 3.3, 4.5), at(2.8, D + 2.6, 4.5), at(2.8, D + 2.6, -4.5), '#e2b22c', true);
+    for (const [i, part] of (['outboard60', 'outboard90', 'outboard150'] as const).entries()) {
+      const e = buildBoat({ engine: part, name: '' }).engine;
+      e.removeFromParent();
+      e.position.set(...at(2, D + 0.95, -3.4 + i * 1.7));
+      e.rotation.y = Math.PI / 2;
+      const g = new THREE.Group();
+      g.add(e);
+      s.take(baked(g));
+      s.box(at(2.2, D + 0.4, -3.4 + i * 1.7), [0.2, 0.8, 0.5], '#8b6a42');
+    }
+    for (let i = 0; i < 4; i++) s.box(at(0.55, D + 2.1, 3 + i * 0.36), [0.12, 0.55, 0.3], '#ef6a1f'); // vests on hooks
+    lamp.box(at(1.4, D + 3.1, 0), [0.4, 0.1, 5], '#fff3d6');
+    board('KEDAI PERAHU', '#1f5a4c', 5.4, 0, 6);
+  }
+}
+
+export function addServices(scene: THREE.Scene): void {
+  const [s, lamp, root] = [new Solid(), new Solid(), new THREE.Group()];
+  for (const v of SERVICES) pontoon(s, lamp, root, v);
+  const lights = lamp.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }), 0xffd28a, 2.2));
+  lights.castShadow = false;
+  root.add(s.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), 0xffd9a0, 0.09)), lights);
+  scene.add(root);
+}

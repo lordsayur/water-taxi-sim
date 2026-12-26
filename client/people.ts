@@ -5,11 +5,23 @@ import { Solid, type V } from './solid';
 // the walk is a real stride: a boatman, men in baju melayu with songkok, women in baju
 // kurung and tudung. Feet at y = 0 (standing) or hips at y = 0 (sitting), facing +z.
 
-export type Look = 'boatman' | 'man' | 'woman';
+export type Look = 'boatman' | 'man' | 'woman' | 'tourist';
 export interface Person {
   root: THREE.Group;
   /** Metres walked so far; null stands still. */
   stride: (metres: number | null) => void;
+  /** Both arms up, waving for help at time `t`. */
+  wave: (t: number) => void;
+}
+
+/** A life vest, worn over the torso of a sitting figure. */
+export function vestMesh(): THREE.Mesh {
+  const s = new Solid();
+  for (const x of [-0.09, 0.09]) s.box([x, 0.32, 0.125], [0.14, 0.34, 0.07], '#ef6a1f');
+  s.box([0, 0.32, -0.125], [0.33, 0.34, 0.06], '#ef6a1f');
+  s.box([0, 0.3, 0.165], [0.3, 0.035, 0.01], '#f4f0df');
+  s.box([0, 0.3, -0.158], [0.32, 0.035, 0.01], '#f4f0df');
+  return s.mesh();
 }
 
 const SKINS = ['#b97f58', '#a56b46', '#c99069'];
@@ -49,6 +61,10 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
     torso.lathe([0, 0, 0], [[0.185, 0.4], [0.16, 0.5], [0.105, 0.61]], dark, 12, true, [1, 1, 0.85]);
   } else if (look === 'man') {
     torso.rod([0, 0.765, 0], [0, 0.865, -0.005], 0.112, 0.102, '#16161a', 14); // songkok
+  } else if (look === 'tourist') {
+    torso.lathe([0, 0.755, 0], [[0.23, 0], [0.13, 0.015], [0.12, 0.11], [0.04, 0.14]], '#e6d3a0', 14); // straw hat
+    torso.box([0, 0.727, 0.12], [0.13, 0.035, 0.02], '#15181c'); // sunglasses
+    torso.box([0.02, 0.2, 0.15], [0.12, 0.085, 0.07], '#202227'); // camera
   } else {
     torso.ball([0, 0.755, 0], 0.118, '#24436b', [0.95, 0.75, 1], 12); // cap
     torso.box([0, 0.765, 0.13], [0.15, 0.015, 0.12], '#24436b');
@@ -64,7 +80,7 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
     body.add(g);
     return g;
   };
-  const trousers = look === 'man' ? dark : look === 'woman' ? dark : new THREE.Color('#33373d');
+  const trousers = look === 'man' || look === 'woman' ? dark : look === 'tourist' ? new THREE.Color('#c9b68a') : new THREE.Color('#33373d');
   const legs = [-1, 1].map((x) =>
     limb([x * 0.085, 0, 0], (s) => {
       if (sit) {
@@ -102,6 +118,9 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
       arms[0].rotation.x = -swing * 0.8;
       arms[1].rotation.x = swing * 0.8;
       body.position.y = HIP + (metres === null ? 0 : Math.abs(Math.cos((metres / 0.72) * Math.PI)) * 0.03 - 0.015);
+    },
+    wave(t) {
+      arms.forEach((a, i) => { a.rotation.x = -2.7 + 0.45 * Math.sin(t * 7 + i * 2); });
     },
   };
 }

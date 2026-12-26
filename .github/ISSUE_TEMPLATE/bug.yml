@@ -1,0 +1,67 @@
+name: Report a bug
+description: Something in the game is broken, stuck or looks wrong
+title: "Bug: "
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - Driving or steering
+        - Landing, boarding or customers
+        - Races
+        - Fuel, damage or the boat shop
+        - Map, waypoints or phone
+        - Other boats
+        - Graphics or speed
+        - Multiplayer
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: effect
+    attributes:
+      label: How bad is it?
+      options:
+        - I cannot play at all
+        - I got stuck but could carry on
+        - It works but looks or feels wrong
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What were you doing?
+      value: |
+        1. I was at…
+        2. I did…
+        3. Then…
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened?
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Only once
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: The game fills this in for you.
+  - type: textarea
+    id: shots
+    attributes:
+      label: Screenshots
+      description: Paste or attach pictures, if you have any.

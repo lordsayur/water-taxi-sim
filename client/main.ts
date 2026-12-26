@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import villageUrl from './assets/world/village.glb?url';
 import { createWake, emitWake, waterAt, type Wake } from '../shared/waves';
-import { ISLANDS, RIPAS, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
+import { CANAL, ISLANDS, QUAY, RIPAS, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
 import {
   BOAT,
   createBoat,
   collidePillars,
+  collideBoat,
   collideWalls,
   floaterSpec,
   horizontalSpeed,
@@ -14,18 +15,29 @@ import {
   stepBody,
   stepBoat,
   type Body,
+  type BoatInput,
   type FloaterSpec,
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCK_MAX_SPEED, approach, berthPoint, dockedAt, holdStair } from '../shared/docks';
-import { ON_STAIR, WAIT_TIMEOUT, board, choices, createGame, seatsFree, quoteFor, stepGame, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
+import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, choices, createGame, refusing, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
 import { HELM, LIVERIES, SEATS, buildBoat, lines } from './boatModel';
-import { buildPerson, type Look, type Person } from './people';
+import { buildPerson, vestMesh, type Look, type Person } from './people';
+import { addServices, buildCraft, buildShip, float, makeHoops, makeStarts, type Craft, type CraftKind, type Hoop } from './river';
+import { FORMS, lengthOf, type FormKind } from '../shared/feedback';
+import { makeLabels, type Label } from './labels';
+import { makeBirds, makeRain } from './climate';
+import { TOURS } from '../shared/tours';
+import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
+import { ENGINES, FUEL_PRICE, HOLED, LOST_FINE, MAX_VESTS, ROOFS, TANK, TOW_FEE, VEST_FINE, VEST_PRICE, burn, fillUp, handOutVests, inspect, knock, mend, readRig, soundness, vestsToGive, type EngineKey, type RoofKey } from '../shared/rig';
+import { callTow, createTraffic, shipWall, shoved, smallBoats, stepTow, stepTraffic, type Vessel } from '../shared/traffic';
 import { addLandmarks } from './landmarks';
-import { VILLAGE_MANIFEST, archLift, villageCollision } from '../shared/villageManifest';
-import { villageDocks, villageLayouts } from '../shared/villageManifest';
+import { skyAt } from './daylight';
+import { VILLAGE_MANIFEST, archLift } from '../shared/villageManifest';
+import { worldCollision, worldDocks, worldLayouts } from '../shared/city';
+import { COURSES, PRIZES, RIVALS, createRace, gridSlot, navGrid, standings, stepRace, type Course, type Race } from '../shared/race';
 import { addMoored, prepareVillage } from './villageScene';
 import { SERVER, connect, type Net } from './net';
 import type { SpawnPose } from '../shared/world';
@@ -49,6 +61,8 @@ const {
   invalidateShadows,
   compile,
   setGraphics,
+  setHour,
+  setRain,
 } = buildOceanScene(canvas);
 
 const pillarColliders: Collider[] = [];
@@ -74,6 +88,12 @@ async function loadVillage(): Promise<void> {
   invalidateShadows();
 }
 addLandmarks(scene);
+addServices(scene);
+const setHoops = makeHoops(scene);
+const showStarts = makeStarts(scene, COURSES.map((c) => c.start));
+const setLabels = makeLabels(scene);
+const drawRain = makeRain(scene);
+const drawBirds = makeBirds(scene);
 const floatMoored = addMoored(scene);
 buildCollision();
 
@@ -93,10 +113,10 @@ function makeDriver(): THREE.Object3D {
 // and its low end is the tie-up point.
 // Every dock in the world, in the same order the layouts and stairs are built,
 // so dock index i names the same Tambing everywhere.
-const docks = villageDocks();
+const docks = worldDocks();
 
 function buildCollision(): void {
-  const built = villageCollision();
+  const built = worldCollision();
   pillarColliders.push(...built.colliders);
   stairWalls.push(...built.walls);
   stairs.push(...built.stairs);
@@ -107,6 +127,8 @@ interface Debris {
   spec: FloaterSpec;
   body: Body;
   mesh: THREE.Mesh;
+  /** When it last hit the hull. */
+  hitAt: number;
 }
 const debris: Debris[] = [];
 for (let i = 0; i < DEBRIS_COUNT; i++) {
@@ -125,6 +147,7 @@ for (let i = 0; i < DEBRIS_COUNT; i++) {
     spec: floaterSpec(type.dims, type.density),
     body: createBoat([(Math.random() - 0.5) * 50, 0, 6 + Math.random() * 70], Math.random() * Math.PI * 2),
     mesh,
+    hitAt: -9,
   });
 }
 
@@ -134,6 +157,7 @@ interface Rider {
   root: THREE.Group;
   stand: Person;
   sit: Person;
+  vest: THREE.Mesh;
 }
 const passengers = new Map<number, Rider>();
 function sitDown(r: Rider, seated: boolean): void {
@@ -142,11 +166,13 @@ function sitDown(r: Rider, seated: boolean): void {
 }
 
 // Beacons: tall light columns on the stair foot, where the bow has to go, yellow at each destination aboard, green where
-// someone waits. Tall enough to see across the river; pooled and grown on demand.
+// someone waits, red over anyone in the water, orange on the race starts,
+// teal on a sight, white on the player's own waypoint. Tall enough to see across the river; pooled and grown on demand.
 const beaconGeo = new THREE.CylinderGeometry(0.5, 0.5, 90, 12, 1, true);
-const beaconMats = [0xffd24a, 0x6ee27a].map((color) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
+const beaconMats = [0xffd24a, 0x6ee27a, 0xff7a2f, 0xff3b30, 0x2fd0c0, 0xffffff].map((color) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
 const beacons: THREE.Mesh[] = [];
-function placeBeacons(list: { dock: number; kind: 0 | 1 }[]) {
+interface Beacon { x: number; z: number; kind: 0 | 1 | 2 | 3 | 4 | 5 }
+function placeBeacons(list: Beacon[]) {
   while (beacons.length < list.length) {
     const m = new THREE.Mesh(beaconGeo, beaconMats[0]);
     m.renderOrder = 1;
@@ -156,9 +182,8 @@ function placeBeacons(list: { dock: number; kind: 0 | 1 }[]) {
   beacons.forEach((m, i) => {
     m.visible = i < list.length;
     if (!m.visible) return;
-    const s = onStair(list[i].dock, 0);
     m.material = beaconMats[list[i].kind];
-    m.position.set(s.x, 45, s.z);
+    m.position.set(list[i].x, 45, list[i].z);
   });
 }
 
@@ -180,16 +205,16 @@ function waitPoint(dock: number): THREE.Vector3 {
 // The world-space nodes of a customer's current walk. Village legs follow the
 // building's bridge path so the walk stays on the bridges; stair legs run the
 // wait spot, the steps, over the bow and down to the customer's seat.
-function walkNodes(customer: Customer): THREE.Vector3[] {
+function walkNodes(customer: Customer, host: THREE.Object3D): THREE.Vector3[] {
   switch (customer.phase) {
     case 'arriving':
       return villageWalk(layoutOf(customer.from), customer.building, true).map((p) => toVec(p, DECK_Y));
     case 'departing':
       return villageWalk(layoutOf(customer.legDock), customer.legBuilding, false).map((p) => toVec(p, DECK_Y));
     case 'boarding':
-      return stairWalk(customer);
+      return stairWalk(customer, host);
     case 'unloading':
-      return stairWalk(customer).reverse();
+      return stairWalk(customer, host).reverse();
     default:
       return [waitPoint(customer.from)];
   }
@@ -206,23 +231,23 @@ function onStair(dock: number, y: number): THREE.Vector3 {
 // From the Tambing deck down the steps, onto the foredeck and to the seat. The boat's end
 // follows the hull, so nobody walks on air while she heaves.
 const [stem, coaming] = [lines(0.97), lines(0.78)];
-function stairWalk(c: Customer): THREE.Vector3[] {
+function stairWalk(c: Customer, host: THREE.Object3D): THREE.Vector3[] {
   const [sx, , sz] = SEATS[c.seat];
   const aboard = [[0, stem.top, stem.z], [0, coaming.top, coaming.z], [sx, -0.2, sz]].map(([x, y, z]) =>
-    new THREE.Vector3(x, y, z).applyQuaternion(boatGroup.quaternion).add(boatGroup.position));
+    new THREE.Vector3(x, y, z).applyQuaternion(host.quaternion).add(host.position));
   return [waitPoint(c.legDock), onStair(c.legDock, stem.top), ...aboard];
 }
 
 // Put a customer's character where it should be at `now`: a walk along its
 // node list (a bridge polyline, or the stair plus a boat seat), weighted by
 // segment length so the speed reads even, with a light bob.
-function placeCustomer(rider: Rider, customer: Customer, now: number) {
+function placeCustomer(rider: Rider, customer: Customer, now: number, host: THREE.Object3D = boatGroup) {
   const p = transferProgress(customer, now);
-  if (customer.phase === 'unloading' && p === 0) return seatDown(rider, customer); // waiting their turn to get off
+  if (customer.phase === 'unloading' && p === 0) return seatDown(rider, customer, host); // waiting their turn to get off
   const obj = rider.root;
   if (obj.parent !== scene) scene.add(obj);
   sitDown(rider, false);
-  const path = walkNodes(customer);
+  const path = walkNodes(customer, host);
 
   // A standing customer (waiting) has a single-node path: place them there, fanned
 // out along the Tambing deck so a queue reads as distinct people, not a stack.
@@ -271,12 +296,14 @@ function placeCustomer(rider: Rider, customer: Customer, now: number) {
 // A customer: a man or a woman from the village in their own colour of baju, so a crowd
 // reads as distinct people.
 function makeCustomer(customer: Customer): Rider {
-  const look: Look = customer.id % 2 ? 'woman' : 'man';
+  const look: Look = customer.tourist ? 'tourist' : customer.id % 2 ? 'woman' : 'man';
   const shirt = new THREE.Color().setHSL(customer.shirt, 0.5, 0.42);
   const [stand, sit] = [buildPerson(look, shirt, { seed: customer.id }), buildPerson(look, shirt, { seed: customer.id, sit: true })];
   const root = new THREE.Group();
+  const vest = vestMesh();
+  sit.root.add(vest);
   root.add(stand.root, sit.root);
-  return { root, stand, sit };
+  return { root, stand, sit, vest };
 }
 
 function recycleFar() {
@@ -360,7 +387,7 @@ if (isTouch) {
   slider('steer', 'x');
 }
 
-const layouts = villageLayouts();
+const layouts = worldLayouts();
 const game: GameState = createGame(docks, layouts, 0);
 const hud = {
   name: document.getElementById('hud-name'),
@@ -379,15 +406,16 @@ const camDir = new THREE.Vector3();
 
 // A settled passenger: parented to the boat, so they heave with the hull, facing the bow
 // (+z), the direction the hull travels.
-function seatDown(rider: Rider, c: Customer) {
-  if (rider.root.parent !== boatGroup) boatGroup.add(rider.root);
+function seatDown(rider: Rider, c: Customer, host: THREE.Object3D = boatGroup) {
+  if (rider.root.parent !== host) host.add(rider.root);
   sitDown(rider, true);
+  rider.vest.visible = !!c.vest;
   rider.root.position.set(...SEATS[c.seat]);
   rider.root.rotation.y = 0;
 }
 
 function syncPassengers() {
-  const live = new Set<number>([...game.waiting, ...game.moving, ...game.aboard].map((c) => c.id));
+  const live = new Set<number>([...game.waiting, ...game.moving, ...game.aboard, ...game.overboard, ...traffic.taxis.flatMap((x) => x.crew)].map((c) => c.id));
   for (const [id, rider] of passengers) {
     if (!live.has(id)) {
       rider.root.removeFromParent();
@@ -408,34 +436,112 @@ function syncPassengers() {
   for (const c of [...game.waiting, ...game.moving]) placeCustomer(ensure(c), c, game.elapsed);
   for (const c of game.aboard) seatDown(ensure(c), c);
 
+  for (const c of game.overboard) {
+    // Head and shoulders out of the water, waving.
+    const rider = ensure(c);
+    if (rider.root.parent !== scene) scene.add(rider.root);
+    sitDown(rider, false);
+    const { x, z } = c.fell!;
+    rider.root.position.set(x, waterAt(x, z, sea, wake, 0).height - 1.12, z);
+    rider.root.rotation.y = Math.atan2(boat.pos[0] - x, boat.pos[2] - z);
+    rider.stand.wave(t);
+  }
+  if (!net) traffic.taxis.forEach((x, i) => {
+    const host = taxiCrafts[i].root;
+    for (const c of x.crew) {
+      if (c.phase === 'aboard') seatDown(ensure(c), c, host);
+      else placeCustomer(ensure(c), c, game.elapsed, host);
+    }
+  });
+
+  const sos = game.overboard.map((c): Beacon => ({ x: c.fell!.x, z: c.fell!.z, kind: 3 }));
+  const starts = net || race ? [] : COURSES;
+  showStarts(!!starts.length);
+  const seen = sights();
+  setLabels(race ? [] : [
+    ...calls(),
+    ...starts.filter((c) => Math.hypot(boat.pos[0] - c.start.x, boat.pos[2] - c.start.z) < 300).map((c): Label => ({ text: c.name, look: 'race', x: c.start.x, y: 7.5, z: c.start.z })),
+    ...seen.map((q): Label => ({ text: `📷 ${q.name}`, look: 'sight', x: q.x, y: 5, z: q.z })),
+  ], camera.position);
+  if (race) {
+    setHoops(gateHoops(race));
+    placeBeacons(sos);
+    return;
+  }
+  setHoops([]);
   const g = goals();
-  placeBeacons([...[...g.deliver].map((dock) => ({ dock, kind: 0 as const })), ...[...g.pickup].filter((d) => !g.deliver.has(d)).map((dock) => ({ dock, kind: 1 as const }))]);
+  const mark = (dock: number, kind: 0 | 1): Beacon => {
+    const p = onStair(dock, 0);
+    return { x: p.x, z: p.z, kind };
+  };
+  placeBeacons([
+    ...sos,
+    ...starts.map(({ start: { x, z } }): Beacon => ({ x, z, kind: 2 })),
+    ...seen.map(({ x, z }): Beacon => ({ x, z, kind: 4 })),
+    ...waypoints.slice(0, 1).map(({ x, z }): Beacon => ({ x, z, kind: 5 })),
+    ...[...g.deliver].map((d) => mark(d, 0)),
+    ...[...g.pickup].filter((d) => !g.deliver.has(d)).map((d) => mark(d, 1)),
+  ]);
 }
+
+/** What customers shout from the stairs: locals, visitors, and either when they are running out
+ * of patience or will not get into an open boat. */
+const SHOUTS = {
+  local: ['Perahu!', 'Sini! Sini!', 'Taxi!', 'Bang, sini!'],
+  tourist: ['Hello! Over here!', 'Boat, please!', 'Taxi!'],
+  late: ['Lakas! Lakas!', 'Hurry, please!'],
+  wet: ['Ada bumbung?', 'Got a roof?'],
+};
+/** Seconds between shouts at one stair, and how long each stays up. */
+const [CALL_EVERY, CALL_FOR] = [3.6, 2.5];
+/** The speech bubbles up now: one customer at a time at each stair in earshot. */
+function calls(): Label[] {
+  return docks.flatMap((d, i): Label[] => {
+    if (game.docked === i || Math.hypot(boat.pos[0] - d.pos[0], boat.pos[2] - d.pos[2]) > 170) return [];
+    const queue = game.waiting.filter((c) => c.from === i);
+    const beat = t / CALL_EVERY + i * 0.37;
+    const [turn, into] = [Math.floor(beat), (beat % 1) * CALL_EVERY];
+    const c = queue[turn % queue.length];
+    const at = c && passengers.get(c.id)?.root.position;
+    if (!at || into > CALL_FOR) return [];
+    const mood = c.tourist ? 1 : 0;
+    const say = refusing(game) ? [SHOUTS.wet[mood]] : WAIT_TIMEOUT - (t - c.waitSince) < 20 ? [SHOUTS.late[mood]] : c.tourist ? SHOUTS.tourist : SHOUTS.local;
+    return [{ text: say[(turn + c.id) % say.length], look: 'bubble', x: at.x, y: at.y + 1.8, z: at.z, size: Math.min(1, 0.3 + into * 5) }];
+  });
+}
+
+/** The next sight of every tour aboard. */
+const sights = () => game.aboard.filter(touring).map((c) => TOURS[c.tour!].stops[c.stop ?? 0]);
 
 // Where to go: docks a passenger aboard wants (deliver) and docks with someone
 // waiting (pickup). Drives the beacons, the guide arrow and both maps.
 function goals(): { deliver: Set<number>; pickup: Set<number> } {
-  return { deliver: new Set(game.aboard.map((c) => c.to)), pickup: new Set(game.waiting.map((c) => c.from)) };
+  return { deliver: new Set(game.aboard.filter((c) => !touring(c)).map((c) => c.to)), pickup: new Set(game.waiting.map((c) => c.from)) };
 }
 
 // Maps: x right and z down like the scene seen from above. The minimap can rotate
 // so the boat's bow points up (centred on the boat, zoomed in); the big map is the
 // whole world, north up, with names.
 const mini = document.getElementById('minimap') as HTMLCanvasElement | null;
-const bigMap = document.getElementById('bigmap');
 const bigCanvas = document.getElementById('bigmap-canvas') as HTMLCanvasElement | null;
 const ROT_KEY = 'water-taxi:maprot';
 let mapRotates = localStorage.getItem(ROT_KEY) === '1';
 const MINI_ZOOM = 2.6;
+/** What the maps show, metres from the middle: the river and the city's edge. */
+const MAP_REACH = WORLD_RADIUS * 1.12;
+let mapZoomed = false; // the phone's map: close in on the boat
+/** Where a spot on the phone's map is in the world, as last drawn. */
+let mapPoint: (px: number, py: number) => [number, number] = () => [0, 0];
 function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
   const c = cv?.getContext('2d');
   if (!cv || !c) return;
   const half = cv.width / 2;
   const rotate = !big && mapRotates;
-  const zoom = rotate ? MINI_ZOOM : 1;
-  const k = (half / WORLD_RADIUS) * zoom;
+  const near = big ? mapZoomed : rotate;
+  const zoom = near ? MINI_ZOOM : 1;
+  const k = (half / MAP_REACH) * zoom;
   const [bx0, bz0] = [boat.pos[0], boat.pos[2]];
-  const [cx, cz] = rotate ? [bx0, bz0] : WORLD_CENTER;
+  const [cx, cz] = near ? [bx0, bz0] : WORLD_CENTER;
   const yaw = Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] * boat.q[1] + boat.q[0] * boat.q[0]));
   // Rotating the map by yaw + PI turns the bow to screen-up (see arrow below).
   const phi = rotate ? yaw + Math.PI : 0;
@@ -444,6 +550,7 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     const [dx, dz] = [(x - cx) * k, (z - cz) * k];
     return [half + dx * cp - dz * sp, half + dx * sp + dz * cp];
   };
+  if (big) mapPoint = (px, py) => [(px - half) / k + cx, (py - half) / k + cz]; // never rotated
   const dot = (x: number, z: number, r: number, color: string) => {
     const [px, py] = at(x, z);
     c.fillStyle = color;
@@ -464,6 +571,15 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     c.fillStyle = 'rgba(11, 27, 43, 0.85)';
     c.fillRect(0, 0, cv.width, cv.height);
   }
+  // The city: its ground, and the Kianggeh cut into it.
+  const area = (x0: number, z0: number, x1: number, z1: number, color: string) => {
+    c.fillStyle = color;
+    c.beginPath();
+    for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) c.lineTo(...at(x, z));
+    c.fill();
+  };
+  area(QUAY.back - 200, QUAY.z0, QUAY.x, QUAY.z1, 'rgba(139, 152, 110, 0.9)');
+  area(CANAL.x1, CANAL.z0, QUAY.x + 1, CANAL.z1, big ? '#1b3347' : '#24435a');
   // The RIPAS bridge, the river's biggest landmark.
   const [r0, r1] = [at(RIPAS.x, RIPAS.pylonZ - RIPAS.half), at(RIPAS.x, RIPAS.pylonZ + RIPAS.half)];
   c.strokeStyle = 'rgba(235, 228, 208, 0.75)';
@@ -483,6 +599,11 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
   }
   const g = goals();
   const [bx, by] = at(bx0, bz0);
+  // Names keep off the icons too.
+  const labels = [...SERVICES, ...COURSES.map((q) => q.start)].map((q): [x: number, y: number, w: number] => {
+    const [px, py] = at(q.x, q.z);
+    return [px - 14, py + 8, 28];
+  });
   docks.forEach((d, i) => {
     const want = g.deliver.has(i);
     const wait = g.pickup.has(i);
@@ -492,9 +613,24 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     const [px, py] = at(d.pos[0], d.pos[2]);
     const n = game.waiting.filter((w) => w.from === i).length;
     c.fillStyle = '#fff';
-    c.font = big ? '600 14px system-ui' : '10px system-ui';
+    c.font = big ? '600 23px system-ui' : '10px system-ui';
     if (n && !big) c.fillText(String(n), px + 5, py - 4);
-    if (big) c.fillText(`${d.name}${n ? ` · ${n} waiting` : ''}`, px + 9, py + 5);
+    if (big) {
+      // Names go on the water side of their jetty, nudged past any already written.
+      const text = `${d.name.replace(/^Kg /, '')}${n ? ` (${n})` : ''}`;
+      const w = c.measureText(text).width;
+      const x = Math.sin(d.yaw) < -0.5 ? px - 13 - w : px + 13;
+      let y = py + 8;
+      // Nearest free line, trying above and below in turn.
+      for (let k = 1; labels.some(([lx, ly, lw]) => Math.abs(ly - y) < 23 && x < lx + lw + 6 && lx < x + w + 6); k++) {
+        y = py + 8 + (k % 2 ? -4 : 4) * Math.ceil(k / 2);
+      }
+      labels.push([x, y, w]);
+      c.strokeStyle = 'rgba(11, 27, 43, 0.85)';
+      c.lineWidth = 5;
+      c.strokeText(text, x, y);
+      c.fillText(text, x, y);
+    }
     if (big && want) {
       c.strokeStyle = 'rgba(255,210,63,0.6)';
       c.setLineDash([6, 6]);
@@ -505,7 +641,56 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
       c.setLineDash([]);
     }
   });
-  for (const r of remoteBoats.values()) dot(r.pose.pos[0], r.pose.pos[2], big ? 4 : 2.5, '#ff8a5c');
+  if (race) {
+    c.strokeStyle = '#ff7a2f';
+    c.lineWidth = big ? 4 : 2;
+    c.beginPath();
+    for (const q of race.course.gates.slice(race.racers[0].gate)) c.lineTo(...at(q.x, q.z));
+    c.stroke();
+    race.course.gates.forEach((q, i) => dot(q.x, q.z, big ? 7 : 3, i < race!.racers[0].gate ? '#8a8a8a' : '#ff7a2f'));
+  }
+  // Services, race starts, sights, and who else is about.
+  const icon = (x: number, z: number, text: string, color: string) => {
+    if (!big) return dot(x, z, 3, color);
+    const [px, py] = at(x, z);
+    dot(x, z, 15, color);
+    c.font = '18px system-ui';
+    c.textAlign = 'center';
+    c.fillStyle = '#fff';
+    c.fillText(text, px, py + 6);
+    c.textAlign = 'left';
+  };
+  for (const v of SERVICES) icon(v.x, v.z, SERVICE_ICON[v.kind], '#a83a5e');
+  if (!net) {
+    if (!race) for (const q of COURSES) icon(q.start.x, q.start.z, '🏁', '#e0662a');
+    for (const x of traffic.taxis) dot(...x.v.at, big ? 5 : 2.5, '#ff8a5c');
+    for (const v of traffic.police) dot(...v.at, big ? 5 : 2.5, '#4d86ff');
+    dot(...traffic.ship.at, big ? 8 : 4, '#ffffff');
+    if (traffic.tow) dot(...traffic.tow.v.at, big ? 6 : 3, '#ffb347');
+  }
+  for (const q of sights()) icon(q.x, q.z, '📷', '#1f9c90');
+  for (const q of game.overboard) dot(q.fell!.x, q.fell!.z, big ? 8 : 4, '#ff3b30');
+  if (waypoints.length) {
+    c.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    c.lineWidth = big ? 4 : 2;
+    c.setLineDash(big ? [12, 9] : [5, 4]);
+    c.beginPath();
+    c.moveTo(bx, by);
+    for (const w of waypoints) c.lineTo(...at(w.x, w.z));
+    c.stroke();
+    c.setLineDash([]);
+    waypoints.forEach((w, i) => {
+      const [px, py] = at(w.x, w.z);
+      dot(w.x, w.z, big ? 17 : 5, '#ffffff');
+      if (!big) return;
+      c.fillStyle = '#c2185b';
+      c.font = '800 22px system-ui';
+      c.textAlign = 'center';
+      c.fillText(String(i + 1), px, py + 8);
+      c.textAlign = 'left';
+    });
+  }
+  for (const r of [...remoteBoats.values(), ...rivals]) dot(r.pose.pos[0], r.pose.pos[2], big ? 4 : 2.5, '#ff8a5c');
   const a = rotate ? Math.PI : yaw;
   c.fillStyle = '#fff';
   c.beginPath();
@@ -522,7 +707,7 @@ function drawMinimap() {
   if (now - mapDrawn < 66) return;
   mapDrawn = now;
   drawMap(mini, false);
-  if (bigMap?.classList.contains('visible')) drawMap(bigCanvas, true);
+  if (phonePage === 'map') drawMap(bigCanvas, true);
 }
 
 const bnd = (sen: number) => `B$${(sen / 100).toFixed(2)}`;
@@ -540,32 +725,153 @@ function landingHint(near: number): string {
   return a.inFront ? 'Ease the bow up to the stairs' : 'Line the bow up with the stairs';
 }
 
-// Who to take: one button per customer waiting at this stair, with where they are going and
-// the fare. Taps board them one by one until the seats run out; sailing off closes it.
+// The panel at the bottom: whatever can be done here and now, one button each. Who to take at a
+// stair, a race to join, what a pontoon offers, help when the tank is dry.
+interface Panel {
+  title: string;
+  note?: string;
+  buttons: { label: string; price?: string; off?: boolean; act: () => void }[];
+}
 const picker = document.getElementById('picker')!;
-const pickerSeats = document.getElementById('picker-seats')!;
+const pickerTitle = document.getElementById('picker-title')!;
+const pickerNote = document.getElementById('picker-note')!;
 const pickerList = document.getElementById('picker-list')!;
-let pickerKey = '';
-function updatePicker() {
+let panel: Panel | null = null;
+let panelKey = '';
+/** Which offers have been waved away; each comes back once the boat has moved on. */
+const waved = new Set<string>();
+
+const vestButton = () => {
+  const n = vestsToGive(rig, game.aboard);
+  return n ? [{ label: `🦺 Hand out ${n} life vest${n > 1 ? 's' : ''}`, act: () => handOutVests(rig, game.aboard) }] : [];
+};
+
+function currentPanel(): Panel | null {
+  if (raceNews) return { title: 'Race finished', note: raceNews, buttons: [{ label: 'Close', act: () => { raceNews = ''; } }] };
+  if (rig.fuel <= 0 && !rescue && !traffic.tow) {
+    return { title: 'Out of fuel', note: 'They tow you to the nearest station', buttons: [{ label: '🛟 Call river assistance', price: bnd(TOW_FEE), act: () => callForHelp('fuel') }] };
+  }
+  if (race || rescue || (traffic.tow && traffic.tow.phase !== 'done')) return null;
+  const holed = rig.hull < HOLED;
+  if (!holed) waved.delete('holed');
+  if (holed && !waved.has('holed') && game.docked === null && serviceAt(boat.pos[0], boat.pos[2], horizontalSpeed(boat))?.kind !== 'workshop') {
+    return { title: '🔧 Your boat is damaged', note: slowed(), buttons: [{ label: '🛟 Tow to the workshop', price: 'free', act: () => callForHelp('workshop') }, { label: 'Not now', act: () => void waved.add('holed') }] };
+  }
   const list = choices(game);
-  const free = seatsFree(game);
+  if (list.length) {
+    const free = seatsFree(game);
+    const wet = refusing(game);
+    return {
+      title: wet ? 'They will not board an open boat in the rain' : 'Who to take?',
+      note: wet ? 'Fit a roof at the boat shop' : free ? `${free} seat${free > 1 ? 's' : ''} free` : 'boat full',
+      buttons: [
+        ...list.map((c) => ({
+          label: c.tour === undefined ? `${c.tourist ? '🧳 ' : ''}${docks[c.to].name}` : `📷 ${TOURS[c.tour].name}`,
+          price: bnd(quoteFor(c, docks)),
+          off: !free || wet,
+          act: () => void board(game, c.id, t),
+        })),
+        ...vestButton(),
+      ],
+    };
+  }
+  const speed = horizontalSpeed(boat);
+  const course = net ? undefined : COURSES.find((c) => Math.hypot(boat.pos[0] - c.start.x, boat.pos[2] - c.start.z) < 24);
+  if (course && speed < 5 && !waved.has('race')) {
+    const why = raceBlocked();
+    const best = bestTimes[course.name];
+    return {
+      title: `🏁 ${course.name}`,
+      note: why || `${RIVALS.length} boats are waiting. Prizes ${PRIZES.map(bnd).join(', ')}${best ? ` · your best ${clockTime(best)}` : ''}`,
+      buttons: [{ label: 'Join the race', off: !!why, act: () => startRace(course) }, { label: 'Not now', act: () => void waved.add('race') }],
+    };
+  }
+  if (!course) waved.delete('race');
+  const here = serviceAt(boat.pos[0], boat.pos[2], speed);
+  if (here) return servicePanel(here);
+  const vests = vestButton();
+  if (!vests.length) waved.delete('vests');
+  if (vests.length && game.docked === null && !waved.has('vests')) return { title: 'Passengers without a vest', note: 'The river police fine for it', buttons: [...vests, { label: 'Not now', act: () => void waved.add('vests') }] };
+  return null;
+}
+
+/** Take the money, if there is enough. */
+const pay = (sen: number): boolean => {
+  if (game.score < sen) return false;
+  game.score -= sen;
+  saveCareer();
+  return true;
+};
+
+function servicePanel({ kind, name }: Service): Panel {
+  const purse = `You have ${bnd(game.score)}`;
+  if (kind === 'fuel') {
+    const { litres, cost } = fillUp(rig, game.score);
+    const full = TANK - rig.fuel < 0.5;
+    return {
+      title: name,
+      note: `${bnd(FUEL_PRICE)} a litre · tank ${Math.round((rig.fuel / TANK) * 100)}% · ${purse}`,
+      buttons: [{ label: full ? 'Tank is full' : `⛽ Fill ${Math.ceil(litres)} litres${cost > Math.max(0, game.score) ? ' on the tab' : ''}`, price: full ? '' : bnd(cost), off: full || litres < 0.5, act: () => {
+        rig.fuel += litres;
+        game.score -= cost;
+        saveCareer();
+      } }],
+    };
+  }
+  if (kind === 'workshop') {
+    const { points, cost } = mend(rig, game.score);
+    const sound = rig.hull > 99;
+    return {
+      title: name,
+      note: `Hull ${Math.round(rig.hull)}% · ${purse}`,
+      buttons: [{ label: sound ? 'Nothing to mend' : points < 1 ? 'Not enough money' : `🔧 Mend to ${Math.round(rig.hull + points)}%`, price: sound || points < 1 ? '' : bnd(cost), off: sound || points < 1, act: () => {
+        if (pay(cost)) rig.hull = Math.min(100, rig.hull + points);
+      } }],
+    };
+  }
+  const part = (key: string, label: string, price: number, fitted: boolean, fit: () => void) => {
+    const mine = rig.owned.includes(key);
+    return { label, price: fitted ? 'Fitted' : mine ? 'Fit' : bnd(price), off: fitted || (!mine && game.score < price), act: () => {
+      if (!mine && !pay(price)) return;
+      if (!mine) rig.owned.push(key);
+      fit();
+      fitRig();
+      saveCareer();
+    } };
+  };
+  const spec = (e: { power: number; thirst: number }) => (e.power === 1 ? '' : `, ${e.power > 1 ? 'faster' : 'slower'} but ${e.thirst > 1 ? 'thirstier' : 'cheap to run'}`);
+  return {
+    title: name,
+    note: purse,
+    buttons: [
+      ...(Object.keys(ROOFS) as RoofKey[]).filter((k) => k !== 'none').map((k) => part(k, `⛱ ${ROOFS[k].name}`, ROOFS[k].price, rig.roof === k, () => { rig.roof = k; })),
+      { label: `🦺 Life vest (${rig.vests} of ${MAX_VESTS})`, price: bnd(VEST_PRICE), off: rig.vests >= MAX_VESTS || game.score < VEST_PRICE, act: () => { if (pay(VEST_PRICE)) rig.vests++; } },
+      ...(Object.keys(ENGINES) as EngineKey[]).map((k) => part(k, `⚙ ${ENGINES[k].name}${spec(ENGINES[k])}`, ENGINES[k].price, rig.engine === k, () => { rig.engine = k; })),
+    ],
+  };
+}
+
+function updatePanel() {
+  panel = currentPanel();
   // Rebuilt only when it changes, so a tap never lands on a button being replaced.
-  const key = list.length ? `${free}|${list.map((c) => c.id)}` : '';
-  if (key === pickerKey) return;
-  pickerKey = key;
-  picker.hidden = !key;
-  document.body.classList.toggle('picking', !!key);
-  pickerSeats.textContent = free ? `${free} seat${free > 1 ? 's' : ''} free` : 'boat full';
-  pickerList.replaceChildren(...list.map((c, i) => {
+  const key = panel ? JSON.stringify(panel) : '';
+  if (key === panelKey) return;
+  panelKey = key;
+  picker.hidden = !panel;
+  document.body.classList.toggle('picking', !!panel);
+  if (!panel) return;
+  pickerTitle.textContent = panel.title;
+  pickerNote.textContent = panel.note ?? '';
+  pickerList.replaceChildren(...panel.buttons.map((p, i) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.disabled = !free;
-    const [to, fare] = [document.createElement('span'), document.createElement('b')];
-    to.textContent = `${isTouch ? '' : `${i + 1}. `}${docks[c.to].name}`;
-    fare.textContent = bnd(quoteFor(c, docks));
-    b.append(to, fare);
+    b.disabled = !!p.off;
+    const [what, price] = [document.createElement('span'), document.createElement('b')];
+    what.textContent = `${isTouch ? '' : `${i + 1}. `}${p.label}`;
+    price.textContent = p.price ?? '';
+    b.append(what, price);
     b.addEventListener('click', () => {
-      board(game, c.id, t);
+      panel?.buttons[i]?.act();
       canvas.focus();
     });
     return b;
@@ -573,13 +879,23 @@ function updatePicker() {
 }
 addEventListener('keydown', (e) => {
   if (promptOpen || e.repeat || document.activeElement?.tagName === 'INPUT') return;
-  const c = choices(game)[Number(/^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1]) - 1];
-  if (c) board(game, c.id, t);
+  const b = panel?.buttons[Number(/^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1]) - 1];
+  if (b && !b.off) b.act();
 });
+
+const gaugeBars = { fuel: document.getElementById('fuel-bar'), hull: document.getElementById('hull-bar') };
+function gauge(which: keyof typeof gaugeBars, k: number) {
+  const bar = gaugeBars[which];
+  const text = `${Math.round(k * 100)}%`;
+  if (!bar || bar.style.width === text) return;
+  bar.style.width = text;
+  bar.classList.toggle('low', k < (which === 'hull' ? HOLED / 100 : 0.25));
+  bar.parentElement!.setAttribute('aria-valuenow', String(Math.round(k * 100)));
+}
 
 function updateHud(prompt: string) {
   drawMinimap();
-  updatePicker();
+  updatePanel();
   if (!hud.score) return;
   const away = (i: number) => {
     const b = berthPoint(docks[i]);
@@ -588,18 +904,47 @@ function updateHud(prompt: string) {
   const nearest = (ids: number[]) => ids.reduce((a, b) => (away(b) < away(a) ? b : a));
   const metres = (i: number) => `${Math.max(10, Math.round(away(i) / 10) * 10)} m`;
   let objective = 'Cruise';
-  let tgt = -1;
-  if (game.aboard.length) {
+  /** What the guide arrow points at. */
+  let aim: { x: number; z: number; label: string; look: '' | 'pickup' | 'race' | 'sos' | 'mine' } | null = null;
+  const far = (x: number, z: number) => `${Math.max(10, Math.round(Math.hypot(boat.pos[0] - x, boat.pos[2] - z) / 10) * 10)} m`;
+  const toDock = (i: number, look: '' | 'pickup') => {
+    const b = berthPoint(docks[i]);
+    aim = { x: b[0], z: b[2], label: `${docks[i].name} · ${metres(i)}`, look };
+  };
+  const [swimmer, sight] = [game.overboard[0], sights()[0]];
+  const me = race?.racers[0];
+  const gate = race && me ? race.course.gates[Math.min(me.gate, race.course.gates.length - 1)] : null;
+  if (race && me && gate) {
+    const place = standings(race).indexOf(me);
+    objective = race.t < 0 ? `${race.course.name}: get ready` : `${ORDINAL[place]} of ${race.racers.length} · gate ${Math.min(me.gate + 1, race.course.gates.length)}/${race.course.gates.length} · ${race.t.toFixed(0)}s`;
+    aim = { x: gate.x, z: gate.z, label: `Gate ${me.gate + 1} · ${Math.round(Math.hypot(boat.pos[0] - gate.x, boat.pos[2] - gate.z))} m`, look: 'race' };
+  } else if (rescue || traffic.tow) {
+    objective = traffic.tow?.phase === 'towing' ? `Under tow to ${traffic.tow.to.name} · ${far(...alongside(traffic.tow.to))}` : traffic.tow?.phase === 'done' ? `At ${traffic.tow.to.name}` : `River assistance is on the way${traffic.tow ? ` · ${far(...traffic.tow.v.at)}` : ''}`;
+  } else if (swimmer) {
+    const { x, z, at } = swimmer.fell!;
+    objective = `Passenger overboard! Come alongside slowly · ${Math.max(0, Math.ceil(SWIM_TIME - (t - at)))}s`;
+    aim = { x, z, label: `Overboard · ${Math.round(Math.hypot(boat.pos[0] - x, boat.pos[2] - z))} m`, look: 'sos' };
+  } else if (sight) {
+    objective = `Show them ${sight.name} · ${far(sight.x, sight.z)}`;
+    aim = { x: sight.x, z: sight.z, label: `📷 ${far(sight.x, sight.z)}`, look: '' };
+  } else if (game.aboard.length) {
     const to = nearest(game.aboard.map((c) => c.to));
-    tgt = to;
+    toDock(to, '');
     objective = `Deliver to ${docks[to].name} · ${metres(to)}`;
   } else if (game.waiting.length) {
     const from = nearest(game.waiting.map((c) => c.from));
-    tgt = from;
+    toDock(from, 'pickup');
     const oldest = Math.min(...game.waiting.filter((c) => c.from === from).map((c) => c.waitSince));
     objective = `Pick up at ${docks[from].name} · ${metres(from)} · leaves in ${Math.max(0, Math.ceil(WAIT_TIMEOUT - (t - oldest)))}s`;
   }
-  if (!prompt) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
+  // The player's own waypoint takes the arrow; the job stays written up top.
+  const [mine] = waypoints;
+  if (mine && !race && !swimmer && !rescue && !traffic.tow) aim = { ...mine, label: `📍 ${mine.name} · ${far(mine.x, mine.z)}`, look: 'mine' };
+  if (!prompt && !race) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
+  if (!prompt && !rescue && !traffic.tow && rig.fuel < TANK * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
+  else if (!prompt && !race && !rescue && !traffic.tow && rig.hull < HOLED) prompt = `🔧 Damaged hull. ${slowed()}. Free tow: phone > Rescue`;
+  gauge('fuel', rig.fuel / TANK);
+  gauge('hull', rig.hull / 100);
   const status = !net ? '' : connected ? ` · online${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}` : ' · connecting…';
   const key = `${myName}|${game.score}|${game.delivered}|${Math.floor(game.elapsed)}|${objective}|${prompt}|${status}`;
   // Speed changes every frame, so it updates outside the change gate; the rest
@@ -608,14 +953,13 @@ function updateHud(prompt: string) {
   // Guide arrow: points at the target relative to the camera, so "where to go" is
   // always on screen; yellow to deliver, green to pick up.
   if (hud.guide) {
-    hud.guide.style.display = tgt < 0 ? 'none' : 'flex';
-    if (tgt >= 0) {
-      const b = berthPoint(docks[tgt]);
+    hud.guide.style.display = aim ? 'flex' : 'none';
+    if (aim) {
       camera.getWorldDirection(camDir);
-      const rel = Math.atan2(b[0] - boat.pos[0], b[2] - boat.pos[2]) - Math.atan2(camDir.x, camDir.z);
-      hud.guide.classList.toggle('pickup', !game.aboard.length);
+      const rel = Math.atan2(aim.x - boat.pos[0], aim.z - boat.pos[2]) - Math.atan2(camDir.x, camDir.z);
+      hud.guide.className = aim.look;
       hud.guideArrow!.style.transform = `rotate(${-rel}rad)`;
-      hud.guideText!.textContent = `${docks[tgt].name} · ${metres(tgt)}`;
+      hud.guideText!.textContent = aim.label;
     }
   }
   if (key === lastHud) return;
@@ -629,18 +973,244 @@ function updateHud(prompt: string) {
 }
 
 let prompt = '';
+/** Say something under the objective for a few seconds. */
+function say(text: string, seconds = 3) {
+  prompt = text;
+  setTimeout(() => {
+    if (prompt === text) prompt = '';
+  }, seconds * 1000);
+}
+let myFares = 0; // sen earned from passengers this session, for the taxi table
 function applyEvents(events: GameEvent[]) {
   for (const e of events) {
-    if (e.type === 'pickup') prompt = `${docks[e.customer.from].name}: "Saya mahu pergi ke ${docks[e.customer.to].name}." · ${bnd(quoteFor(e.customer, docks))}`;
-    else if (e.type === 'delivery') prompt = `"Terima kasih!" +${bnd(e.fare)}`;
-    else prompt = `A passenger at ${docks[e.customer.from].name} gave up waiting`;
+    const { customer: c } = e;
+    if (e.type === 'pickup') say(c.tour !== undefined ? `"The ${TOURS[c.tour].name.toLowerCase()}, please!" · ${bnd(quoteFor(c, docks))}` : `${docks[c.from].name}: "${c.tourist ? 'Can you take us to' : 'Saya mahu pergi ke'} ${docks[c.to].name}${c.tourist ? '?' : '.'}" · ${bnd(quoteFor(c, docks))}`);
+    else if (e.type === 'delivery') {
+      myFares += e.fare;
+      say(`"${c.soaked ? 'I am soaked!' : 'Terima kasih!'}" +${bnd(e.fare)}`);
+      saveCareer();
+    } else if (e.type === 'sight') say(`📷 Look: ${e.name}! ${e.left ? `${e.left} more to see` : `Now back to ${docks[c.to].name}`}`, 5);
+    else if (e.type === 'rescued') say('Got them! Wet, cross, and paying half', 4);
+    else if (e.type === 'lost') {
+      game.score -= LOST_FINE;
+      say(`The river patrol pulled your passenger out. Fined ${bnd(LOST_FINE)}`, 6);
+    } else say(`A passenger at ${docks[c.from].name} gave up waiting`);
   }
-  if (!events.length) return;
-  const shown = prompt;
-  setTimeout(() => {
-    if (prompt === shown) prompt = '';
-  }, 3000);
 }
+
+// --- The boat's keep -----------------------------------------------------------
+// Fuel, hull and parts (shared/rig.ts), and the money, remembered on this device.
+const CAREER_KEY = 'water-taxi:career';
+const career = (() => {
+  try {
+    return (JSON.parse(localStorage.getItem(CAREER_KEY) ?? 'null') ?? {}) as { rig?: unknown; money?: unknown };
+  } catch {
+    return {};
+  }
+})();
+const rig = readRig(career.rig);
+/** Sen in a new boatman's pocket. */
+const FLOAT = 3000;
+game.score = typeof career.money === 'number' && Number.isFinite(career.money) ? Math.round(career.money) : FLOAT;
+function saveCareer() {
+  try {
+    localStorage.setItem(CAREER_KEY, JSON.stringify({ rig, money: game.score }));
+  } catch { /* best-effort */ }
+}
+function fitRig() {
+  if (taxi.options.engine !== rig.engine) taxi.fit('engine', rig.engine);
+  if (taxi.options.canopy !== rig.roof) taxi.fit('canopy', rig.roof);
+  game.roof = rig.roof !== 'none';
+}
+fitRig();
+
+const SERVICE_ICON: Record<Service['kind'], string> = { fuel: '⛽', workshop: '🔧', shop: '🛒' };
+/** Places the player has marked on the map: the guide arrow takes them in order. */
+let waypoints: { name: string; x: number; z: number }[] = [];
+const MAX_WAYPOINTS = 9;
+
+/** Someone falls in, unless one just has. */
+let spilledAt = -9;
+function overboard(why: string) {
+  if (t - spilledAt < 5) return;
+  // Over the stern quarter, clear of the hull.
+  const back = new THREE.Vector3(1.6, 0, -5).applyQuaternion(boatGroup.quaternion).add(boatGroup.position);
+  if (!spill(game, back.x, back.z, t)) return;
+  spilledAt = t;
+  say(why, 4);
+}
+/** The hull hits something at `impact` m/s. */
+function crash(impact: number, what: string) {
+  const loss = knock(rig, impact);
+  if (loss < 0.5) return;
+  thud(impact);
+  say(`${what} Hull -${Math.ceil(loss)}%`);
+  if (impact > 3.5) overboard(`${what} Someone went over the side!`);
+}
+let turning = 0; // seconds spent in a turn too hard to sit through
+function feelTurn(dt: number) {
+  const pull = Math.abs(boat.omega[1]) * horizontalSpeed(boat);
+  turning = pull > 6.5 && game.aboard.length ? turning + dt : Math.max(0, turning - dt);
+  if (turning > 0.7 && turning < 0.7 + dt * 1.5) say('Too sharp! They are losing their grip');
+  if (turning > 2) {
+    turning = 0;
+    overboard('Turned too hard: someone went over the side!');
+  }
+}
+
+/** Help on its way without a launch to watch (online, or nowhere to sail one): when it lands. */
+let rescue: { at: number; kind: 'fuel' | 'workshop' } | null = null;
+/** What a damaged hull is doing to the boat, in words. */
+const slowed = () => `Engine power down ${Math.round((1 - soundness(rig.hull)) * 100)}%`;
+function callForHelp(kind: 'fuel' | 'workshop') {
+  endRace();
+  if (!net && callTow(traffic, [boat.pos[0], boat.pos[2]], kind)) return say('River assistance is on the way', 5);
+  rescue = { at: t + (kind === 'fuel' ? 20 : 12), kind };
+  say('River assistance is on the way', 5);
+}
+function towed({ kind, name }: Service) {
+  const fee = kind === 'fuel' ? TOW_FEE : 0;
+  game.score -= fee;
+  saveCareer();
+  say(`Towed to ${name}. ${fee ? `-${bnd(fee)}` : 'No charge'}`, 6);
+}
+/** Behind the launch: pulled along by the rope, bow to it. True while the rope is on. */
+function haul(): boolean {
+  const was = traffic.tow?.phase;
+  const to = stepTow(traffic, boat, STEP);
+  if (was === 'towing' && traffic.tow?.phase === 'done') towed(traffic.tow.to);
+  if (!to || !traffic.tow) return false;
+  // Carried along on the level: dragged through the water sideways she would roll over.
+  const yaw = Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] ** 2 + boat.q[0] ** 2));
+  const off = Math.atan2(traffic.tow.v.at[0] - boat.pos[0], traffic.tow.v.at[1] - boat.pos[2]) - yaw;
+  const turned = yaw + Math.atan2(Math.sin(off), Math.cos(off)) * Math.min(1, 1.5 * STEP);
+  boat.vel = [(to[0] - boat.pos[0]) / STEP, 0, (to[1] - boat.pos[2]) / STEP];
+  boat.pos = [to[0], boat.pos[1] + (boatWater(to[0], to[1], sea).height * 0.85 - boat.pos[1]) * Math.min(1, 5 * STEP), to[1]];
+  boat.q = [0, Math.sin(turned / 2), 0, Math.cos(turned / 2)];
+  boat.omega = [0, 0, 0];
+  return true;
+}
+
+// Rain comes and goes by itself, unless the phone says otherwise. Local, like the clock.
+const RAIN_KEY = 'water-taxi:rain';
+type RainMode = 'auto' | 'dry' | 'rain';
+const RAIN_MODES: RainMode[] = ['auto', 'dry', 'rain'];
+let rainMode: RainMode = RAIN_MODES.find((m) => m === localStorage.getItem(RAIN_KEY)) ?? 'auto';
+let shower = false;
+let turnsAt = 200 + Math.random() * 240;
+let wetness = 0;
+function stepWeather(dt: number) {
+  if (t > turnsAt) {
+    shower = !shower;
+    turnsAt = t + (shower ? 90 + Math.random() * 90 : 240 + Math.random() * 240);
+    if (rainMode === 'auto') say(shower ? (game.roof ? '🌧 Rain! They will be glad of your roof' : '🌧 Rain! Nobody boards a boat without a roof') : 'The rain has passed', 5);
+  }
+  const want = rainMode === 'rain' || (rainMode === 'auto' && shower) ? 1 : 0;
+  wetness += Math.max(-dt / 8, Math.min(dt / 8, want - wetness));
+  setRain(Math.round(wetness * 20) / 20); // in steps: each one redraws the shadows
+  game.rain = wetness > 0.4;
+}
+
+// --- The other boats -----------------------------------------------------------
+// shared/traffic.ts moves them; offline only, as the server owns every boat online.
+const traffic = createTraffic(docks, navGrid({ pillars: pillarColliders, walls: stairWalls }));
+const fleet: { v: Vessel; craft: Craft; tag: THREE.Sprite | null; wake: Wake | null }[] = [];
+function launch(kind: CraftKind, i: number, v: Vessel, named: boolean) {
+  const craft = buildCraft(kind, i);
+  scene.add(craft.root);
+  fleet.push({ v, craft, tag: named ? makeNameTag() : null, wake: kind === 'fisher' ? null : createWake() });
+  return craft;
+}
+const taxiCrafts = traffic.taxis.map((x, i) => launch('taxi', i, x.v, true));
+traffic.fishers.forEach((v, i) => launch('fisher', i, v, false));
+traffic.police.forEach((v, i) => launch('police', i, v, false));
+const launchCraft = buildCraft('launch', 0);
+const launchWake = createWake();
+const rope = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: '#e8dcb8' }));
+rope.frustumCulled = false;
+const ship = buildShip(traffic.ship.name);
+const shipWake = createWake();
+scene.add(launchCraft.root, rope, ship);
+/** The rivals sitting at each start line, waiting for someone to race. */
+const waitingRacers = COURSES.flatMap((course, k) => RIVALS.map((r, i) => {
+  const s = gridSlot(course, i + 1);
+  const craft = buildCraft('racer', k + i);
+  scene.add(craft.root);
+  const tag = makeNameTag();
+  setNameTag(tag, r.name);
+  return { course, craft, tag, v: { body: createBoat([s.x, 0, s.z], s.yaw), yaw: s.yaw } };
+}));
+/** Boats further off than this are lost in the haze. */
+const SIGHT = 380;
+
+/** Bumping into the others; the ship does not give way. */
+function meetTraffic() {
+  collideWalls(boat, [shipWall(traffic)]);
+  const near = (b: Body) => Math.abs(b.pos[0] - boat.pos[0]) < 10 && Math.abs(b.pos[2] - boat.pos[2]) < 10;
+  for (const v of smallBoats(traffic)) if (near(v.body) && collideBoat(boat, v.body)) shoved(v);
+  if (!race) for (const w of waitingRacers) if (near(w.v.body)) {
+    const [pos, q] = [[...w.v.body.pos] as Body['pos'], w.v.body.q];
+    collideBoat(boat, w.v.body);
+    Object.assign(w.v.body, { pos, q, vel: [0, 0, 0], omega: [0, 0, 0] }); // anchored
+  }
+}
+
+let ticket = 0;
+/** A police boat close by looks for life vests. */
+function meetPolice() {
+  if (t < ticket || !traffic.police.some((p) => Math.hypot(p.at[0] - boat.pos[0], p.at[1] - boat.pos[2]) < 24)) return;
+  const fine = inspect(game.aboard);
+  if (!fine) return;
+  ticket = t + 5;
+  game.score -= fine;
+  saveCareer();
+  say(`🚓 Polis Marin: ${fine / VEST_FINE} without a life vest. Fined ${bnd(fine)}`, 6);
+}
+
+function drawTraffic() {
+  const show = !net;
+  const at = (v: Pick<Vessel, 'body'>) => waterAt(v.body.pos[0], v.body.pos[2], sea, wake, 0);
+  const seen = (v: Pick<Vessel, 'body'>, reach = SIGHT) => show && Math.hypot(v.body.pos[0] - camera.position.x, v.body.pos[2] - camera.position.z) < reach;
+  const flash = Math.floor(performance.now() / 260) % 2 === 0;
+  for (const { v, craft, tag, wake: trail } of fleet) {
+    craft.root.visible = seen(v);
+    if (tag) {
+      tag.visible = seen(v, 130);
+      setNameTag(tag, v.name);
+      tag.position.set(v.body.pos[0], v.body.pos[1] + 2.9, v.body.pos[2]);
+    }
+    if (craft.beacon) craft.beacon.visible = flash;
+    if (craft.root.visible) float(craft.root, v, at(v));
+    if (trail && show) emitWake(trail, v.at[0], v.at[1], v.speed, sea);
+  }
+  for (const w of waitingRacers) {
+    w.craft.root.visible = seen(w.v) && race?.course !== w.course;
+    w.tag.visible = w.craft.root.visible && seen(w.v, 90);
+    if (!w.craft.root.visible) continue;
+    float(w.craft.root, w.v, at(w.v));
+    w.tag.position.set(w.v.body.pos[0], w.v.body.pos[1] + 2.4, w.v.body.pos[2]);
+  }
+  ship.visible = show;
+  if (show) {
+    float(ship, traffic.ship, { height: at(traffic.ship).height * 0.2, nx: 0, ny: 1, nz: 0 });
+    const { ship: s } = traffic;
+    emitWake(shipWake, s.at[0] - Math.sin(s.yaw) * 14, s.at[1] - Math.cos(s.yaw) * 14, s.speed * 2, sea);
+  }
+  const { tow } = traffic;
+  launchCraft.root.visible = show && !!tow;
+  rope.visible = show && tow?.phase === 'towing';
+  if (tow) {
+    float(launchCraft.root, tow.v, at(tow.v));
+    launchCraft.beacon!.visible = flash;
+    emitWake(launchWake, tow.v.at[0], tow.v.at[1], tow.v.speed, sea);
+    if (rope.visible) {
+      const p = rope.geometry.attributes.position as THREE.BufferAttribute;
+      [new THREE.Vector3(0, 0.45, -4).applyMatrix4(launchCraft.root.matrixWorld), new THREE.Vector3(0, 0.9, 3.9).applyMatrix4(boatGroup.matrixWorld)].forEach((v, i) => p.setXYZ(i, v.x, v.y, v.z));
+      p.needsUpdate = true;
+    }
+  }
+}
+const trafficWakes = () => (net ? [] : [...fleet.flatMap((f) => (f.wake ? [f.wake] : [])), shipWake, ...(traffic.tow ? [launchWake] : [])]);
 
 // Drag to orbit, wheel or pinch to zoom, double-click to reset. Shared with the
 // Storybook stories via client/ocean.ts.
@@ -690,12 +1260,16 @@ function makeRemoteBoat(id: number): RemoteBoat {
 function dropRemote(id: number) {
   const remote = remoteBoats.get(id);
   if (!remote) return;
+  removeBoat(remote);
+  remoteBoats.delete(id);
+}
+
+function removeBoat(remote: RemoteBoat) {
   remote.group.removeFromParent();
   remote.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
   remote.tag.removeFromParent();
   remote.tag.material.map?.dispose();
   remote.tag.material.dispose();
-  remoteBoats.delete(id);
 }
 
 function onSnapshot(snap: WireSnapshot) {
@@ -738,6 +1312,96 @@ function updateRemoteBoats() {
     setNameTag(remote.tag, name);
     emitWake(remote.wake, p.pos[0], p.pos[2], Math.hypot(p.vel[0], p.vel[2]), sea);
   }
+}
+
+// --- Racing ------------------------------------------------------------------
+// Against AI boatmen (shared/race.ts), offline: online the server owns every boat.
+const ORDINAL = ['1st', '2nd', '3rd', '4th'];
+let race: Race | null = null;
+let rivals: RemoteBoat[] = [];
+let raceNews = '';
+const BEST_KEY = 'water-taxi:best';
+const bestTimes: Record<string, number> = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(BEST_KEY) ?? '{}') as Record<string, number>;
+  } catch {
+    return {};
+  }
+})();
+const clockTime = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+
+/** Why a race cannot start now, or ''. */
+function raceBlocked(): string {
+  if (game.aboard.length || game.moving.some((c) => c.phase === 'boarding')) return 'Drop your passengers off first.';
+  return '';
+}
+
+function startRace(course: Course) {
+  if (net || raceBlocked()) return;
+  endRace();
+  place(gridSlot(course, 0));
+  camHeading = course.start.yaw;
+  Object.assign(orbit, { yaw: 0 });
+  // They bring an engine to match yours.
+  race = createRace(course, boat, myName || 'You', traffic.grid, Math.max(1, ENGINES[rig.engine].power));
+  raceNews = '';
+  rivals = race.racers.slice(1).map((r, i) => {
+    const b = makeRemoteBoat(i + 1);
+    setNameTag(b.tag, r.name);
+    b.tag.visible = true;
+    return b;
+  });
+  openPhone(null);
+}
+
+function endRace() {
+  race = null;
+  for (const b of rivals) removeBoat(b);
+  rivals = [];
+}
+
+/** One step of the race on the water: the rivals' boats and wakes, and who has finished. */
+function stepRivals(r: Race) {
+  const done = stepRace(r, STEP, sea, (i) => (x, z, time) => waterAt(x, z, time, rivals[i - 1].wake, 1), { pillars: pillarColliders, walls: [...stairWalls, shipWall(traffic)] });
+  r.racers.slice(1).forEach(({ boat: b }, i) => emitWake(rivals[i].wake, b.pos[0], b.pos[2], horizontalSpeed(b), sea));
+  if (!done.includes(r.racers[0])) return;
+  const spot = standings(r).indexOf(r.racers[0]);
+  const prize = PRIZES[spot] ?? 0;
+  const time = r.racers[0].finished!;
+  const best = bestTimes[r.course.name];
+  game.score += prize;
+  saveCareer();
+  raceNews = `${r.course.name}: ${ORDINAL[spot]} in ${clockTime(time)}${prize ? `, +${bnd(prize)}` : ''}${best && time >= best ? '' : ' · best time!'}`;
+  if (!best || time < best) {
+    bestTimes[r.course.name] = time;
+    try { localStorage.setItem(BEST_KEY, JSON.stringify(bestTimes)); } catch { /* best-effort */ }
+  }
+  setTimeout(() => {
+    if (race === r) endRace();
+  }, 3500);
+}
+
+/** Hoops over the next gate and the one after, square to the way through. */
+function gateHoops(r: Race): Hoop[] {
+  const at = r.racers[0].gate;
+  return r.course.gates.slice(at, at + 2).map((g, k) => {
+    const from = r.course.gates[at + k - 1] ?? r.course.start;
+    return { ...g, yaw: Math.atan2(g.x - from.x, g.z - from.z), kind: k ? 'later' : 'next' };
+  });
+}
+
+const raceCount = document.getElementById('race-count')!;
+function drawRivals() {
+  const n = race ? Math.ceil(-race.t) : 0;
+  const word = !race || race.t > 1 ? '' : race.t >= 0 ? 'Go!' : n > 3 ? 'Ready' : String(n);
+  if (raceCount.textContent !== word) raceCount.textContent = word;
+  race?.racers.slice(1).forEach(({ boat: b }, i) => {
+    const v = rivals[i];
+    v.pose = { t: sea, pos: b.pos, q: b.q, vel: b.vel };
+    v.group.position.set(...b.pos);
+    v.group.quaternion.set(...b.q);
+    v.tag.position.set(b.pos[0], b.pos[1] + 2.2, b.pos[2]);
+  });
 }
 
 function setConnected(next: boolean) {
@@ -806,8 +1470,8 @@ function place(p: SpawnPose) {
   net?.sendSpawn(p, (at) => predictor.reset(at));
 }
 place(savedPose() ?? CENTER);
-addEventListener('beforeunload', savePose);
-setInterval(savePose, 3000);
+addEventListener('beforeunload', () => { savePose(); saveCareer(); });
+setInterval(() => { savePose(); saveCareer(); }, 3000);
 
 // --- Player name -----------------------------------------------------------
 // The name is shown in the top-left HUD for this player and above every other
@@ -862,11 +1526,8 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 const namePrompt = document.getElementById('name-prompt');
 const nameInput = document.getElementById('name-input') as HTMLInputElement | null;
 const nameGo = document.getElementById('name-go');
-const settingsBtn = document.getElementById('settings-btn');
-const settingsMenu = document.getElementById('settings-menu');
 const settingsName = document.getElementById('settings-name') as HTMLInputElement | null;
 const settingsSave = document.getElementById('settings-save');
-const settingsClose = document.getElementById('settings-close');
 
 /** Set the player's name everywhere: memory, storage, the server and the tag. */
 function applyName(raw: string): void {
@@ -901,22 +1562,242 @@ nameInput?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') submitPrompt();
 });
 
-// Settings: open a small menu to change the display name at any time.
-function toggleSettings(open: boolean): void {
-  if (open && settingsName) settingsName.value = myName;
-  settingsMenu?.classList.toggle('visible', open);
-  if (open && !isTouch) settingsName?.focus(); // on a phone that throws the keyboard up
+// The phone: everything that is not driving lives in it, one page per app. null is put away.
+type Page = 'home' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue';
+let phonePage: Page | null = null;
+const phone = document.getElementById('phone')!;
+const phoneTitle = document.getElementById('phone-title')!;
+const TITLES: Record<Page, string> = { home: '', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue' };
+function openPhone(page: Page | null): void {
+  phonePage = page;
+  phone.hidden = !page;
+  if (!page) {
+    canvas.focus();
+    return;
+  }
+  phoneTitle.textContent = TITLES[page];
+  phone.dataset.on = page;
+  for (const p of phone.querySelectorAll<HTMLElement>('[data-page]')) p.hidden = p.dataset.page !== page;
+  if (page === 'settings' && settingsName) settingsName.value = myName;
+  if (page === 'race') paintRaces();
+  if (page === 'rescue') paintRescue();
+  if (page === 'ranks') paintRanks();
+  mapDrawn = 0;
 }
-settingsBtn?.addEventListener('click', () => toggleSettings(!settingsMenu?.classList.contains('visible')));
-settingsClose?.addEventListener('click', () => toggleSettings(false));
+document.getElementById('phone-btn')?.addEventListener('click', () => openPhone(phonePage ? null : 'home'));
+document.getElementById('phone-close')?.addEventListener('click', () => openPhone(null));
+document.getElementById('phone-back')?.addEventListener('click', () => openPhone(phonePage === 'report' ? 'feedback' : 'home'));
+document.getElementById('phone-home')?.addEventListener('click', () => openPhone(phonePage === 'home' ? null : 'home'));
+for (const b of phone.querySelectorAll<HTMLElement>('[data-app]')) b.addEventListener('click', () => openPhone(b.dataset.app as Page));
+
+// Feedback: a form on the phone, posted to GitHub by a Worker (server/feedback.ts) so nobody needs an account.
+// Without one (VITE_FEEDBACK empty, as in dev) the buttons stay links to GitHub's own forms.
+const FEEDBACK: string = import.meta.env.VITE_FEEDBACK ?? '';
+const report = document.getElementById('report') as HTMLFormElement;
+let reporting: FormKind | null = null;
+if (!FEEDBACK) document.getElementById('feedback-hint')!.textContent = 'These open a form on GitHub, where you need a free account. What you post is public.';
+for (const a of document.querySelectorAll<HTMLAnchorElement>('[data-form]')) a.addEventListener('click', (e) => {
+  if (!FEEDBACK) return;
+  e.preventDefault();
+  if (reporting !== a.dataset.form) buildReport(a.dataset.form as FormKind, a.href); // else keep what was written
+  openPhone('report');
+});
+report.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }); // typing is not driving
+function buildReport(kind: FormKind, onGitHub: string): void {
+  reporting = kind;
+  const note = document.createElement('div');
+  note.setAttribute('role', 'status');
+  const rows = FORMS[kind].fields.map((f) => {
+    const label = document.createElement('label');
+    label.textContent = f.label + (f.optional ? ' (optional)' : '');
+    const box = document.createElement(f.options ? 'select' : f.short ? 'input' : 'textarea');
+    box.name = f.id;
+    box.required = !f.optional;
+    if (box instanceof HTMLSelectElement) box.append(new Option('Choose…', ''), ...f.options!.map((o) => new Option(o)));
+    else box.maxLength = lengthOf(f);
+    label.append(box);
+    return label;
+  });
+  const trap = document.createElement('input'); // hidden from people, not from bots
+  trap.name = 'website';
+  trap.className = 'trap';
+  trap.tabIndex = -1;
+  trap.autocomplete = 'off';
+  trap.setAttribute('aria-hidden', 'true');
+  const send = document.createElement('button');
+  send.textContent = 'Send';
+  report.replaceChildren(...rows, trap, send, note);
+  report.onsubmit = async (e) => {
+    e.preventDefault();
+    const { website, ...answers } = Object.fromEntries(new FormData(report));
+    const agent = (re: RegExp) => re.exec(navigator.userAgent)?.[0] ?? 'other';
+    const device = `${agent(/Android|iPhone|iPad|Windows|Mac OS|Linux/)}, ${agent(/Firefox|SamsungBrowser|Edg|OPR|CriOS|Chrome|Safari/)}, ${innerWidth}x${innerHeight}, graphics ${gfx}, ${net ? 'online' : 'offline'}`;
+    send.disabled = true;
+    note.textContent = 'Sending…';
+    const status = await fetch(FEEDBACK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, answers, device, website }), signal: AbortSignal.timeout(15_000) }).then((r) => r.status, () => 0);
+    send.disabled = false;
+    if (status === 200) {
+      reporting = null;
+      note.textContent = 'Thank you! Your message was sent.';
+      report.replaceChildren(note);
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = onGitHub;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'post it on GitHub';
+    note.replaceChildren(status === 429 ? 'Too many messages just now. Try again in a minute, or ' : 'That did not send. Your words are still here: try again later, or ', link, '.');
+    note.scrollIntoView({ block: 'end' });
+  };
+}
+
+/** Point the guide arrow at a place, and put the phone away. */
+function guideTo(name: string, x: number, z: number): void {
+  setWaypoints([{ name, x, z }, ...waypoints.filter((w) => w.name !== name)].slice(0, MAX_WAYPOINTS));
+  openPhone(null);
+}
+/** Change the marked places, and the list of them under the map. */
+function setWaypoints(list: typeof waypoints): void {
+  waypoints = list;
+  mapDrawn = 0;
+  document.getElementById('waypoint-hint')!.textContent = list.length ? 'The arrow takes them in order. Tap one to remove it.' : 'Tap the map to set a waypoint.';
+  document.getElementById('waypoint-list')!.replaceChildren(...list.map((w, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ghost';
+    b.textContent = `${i + 1}. ${w.name}  ✕`;
+    b.setAttribute('aria-label', `Remove waypoint ${i + 1}, ${w.name}`);
+    b.addEventListener('click', () => setWaypoints(waypoints.filter((o) => o !== w)));
+    return b;
+  }));
+  document.getElementById('waypoint-clear')!.hidden = list.length < 2;
+}
+document.getElementById('waypoint-clear')?.addEventListener('click', () => setWaypoints([]));
+/** A tap on the map: take away the waypoint there, or mark the place, by name if it has one. */
+function markMap(e: MouseEvent): void {
+  if (!bigCanvas) return;
+  const box = bigCanvas.getBoundingClientRect();
+  const scale = bigCanvas.width / box.width;
+  const [x, z] = mapPoint((e.clientX - box.left) * scale, (e.clientY - box.top) * scale);
+  const [x1] = mapPoint((e.clientX - box.left + 16) * scale, 0);
+  const reach = x1 - x; // a fingertip, in metres
+  const near = <T extends { x: number; z: number }>(list: T[]): T | undefined =>
+    list.map((q) => ({ q, d: Math.hypot(q.x - x, q.z - z) })).filter((o) => o.d < reach).sort((a, b) => a.d - b.d)[0]?.q;
+  const old = near(waypoints);
+  if (old) return setWaypoints(waypoints.filter((w) => w !== old));
+  if (waypoints.length >= MAX_WAYPOINTS) return;
+  const known = near([
+    ...docks.map((d) => ({ name: d.name, x: berthPoint(d)[0], z: berthPoint(d)[2] })),
+    ...SERVICES.map((v) => ({ name: v.name, x: alongside(v)[0], z: alongside(v)[1] })),
+    ...(net ? [] : COURSES.map((c) => ({ name: c.name, x: c.start.x, z: c.start.z }))),
+  ]);
+  setWaypoints([...waypoints, known ?? { name: 'Marked place', x, z }]);
+}
+for (const b of phone.querySelectorAll<HTMLElement>('[data-go]')) {
+  b.addEventListener('click', () => {
+    const s = nearestService(b.dataset.go as Service['kind'], boat.pos[0], boat.pos[2]);
+    guideTo(s.name, ...alongside(s));
+  });
+}
+
+/** River assistance: free to the workshop for a damaged boat, for a fee to fuel for an empty one. */
+function paintRescue(): void {
+  const [busy, dry, holed] = [!!rescue || (!!traffic.tow && traffic.tow.phase !== 'done'), rig.fuel <= 0, rig.hull < HOLED];
+  document.getElementById('rescue-note')!.textContent = busy ? 'River assistance is already with you.' : dry ? 'Your tank is empty: get fuel first.' : holed ? `Hull at ${Math.round(rig.hull)}%. ${slowed()}. Wait for the launch and it tows you in, faster than you can limp there.` : `Hull at ${Math.round(rig.hull)}%: sound enough for full speed. They tow boats under ${HOLED}%.`;
+  (document.getElementById('rescue-workshop') as HTMLButtonElement).disabled = busy || dry || !holed;
+  const fuel = document.getElementById('rescue-fuel') as HTMLButtonElement;
+  fuel.disabled = busy || !dry;
+  fuel.textContent = `⛽ Tow to fuel · ${bnd(TOW_FEE)}`;
+}
+for (const kind of ['workshop', 'fuel'] as const) document.getElementById(`rescue-${kind}`)!.addEventListener('click', () => {
+  callForHelp(kind);
+  openPhone(null);
+});
+function paintRaces(): void {
+  document.getElementById('race-note')!.textContent = net ? 'Races are offline for now: switch Multiplayer off in Settings.' : 'Three boats wait at each start, between chequered flags. Sail up to join them.';
+  document.getElementById('race-list')!.replaceChildren(...COURSES.map((c) => {
+    const card = document.createElement('div');
+    card.className = 'race-card';
+    const [name, about, go] = [document.createElement('b'), document.createElement('span'), document.createElement('button')];
+    name.textContent = c.name;
+    about.textContent = `${c.about}${bestTimes[c.name] ? ` · best ${clockTime(bestTimes[c.name])}` : ''}`;
+    go.type = 'button';
+    go.textContent = 'Guide me';
+    go.disabled = !!net || !!race;
+    go.addEventListener('click', () => guideTo(c.name, c.start.x, c.start.z));
+    card.append(name, about, go);
+    return card;
+  }));
+  document.getElementById('race-quit')!.hidden = !race;
+}
+function paintRanks(): void {
+  const rows = [{ name: `${myName || 'You'} (you)`, trips: game.delivered, sen: myFares }, ...(net ? [] : traffic.taxis.map((x) => ({ name: x.v.name, trips: x.trips, sen: x.earned })))];
+  document.getElementById('rank-list')!.replaceChildren(...rows.sort((a, b) => b.sen - a.sen).map((r, i) => {
+    const row = document.createElement('div');
+    row.className = 'race-card';
+    const [name, trips, sen] = [document.createElement('b'), document.createElement('span'), document.createElement('strong')];
+    name.textContent = `${i + 1}. ${r.name}`;
+    trips.textContent = `${r.trips} trip${r.trips === 1 ? '' : 's'}`;
+    sen.textContent = bnd(r.sen);
+    row.append(name, trips, sen);
+    return row;
+  }));
+}
+document.getElementById('race-quit')?.addEventListener('click', () => {
+  endRace();
+  paintRaces();
+});
+
+// Time of day: the clock on this device, unless the player picks an hour. Remembered.
+const HOUR_KEY = 'water-taxi:hour';
+const storedHour = localStorage.getItem(HOUR_KEY);
+let fixedHour: number | null = storedHour === null || !Number.isFinite(Number(storedHour)) ? null : Math.min(24, Math.max(0, Number(storedHour)));
+const hourNow = () => {
+  const d = new Date();
+  return fixedHour ?? d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+};
+const hourSlider = document.getElementById('time-slider') as HTMLInputElement;
+function paintTime(): void {
+  const h = hourNow();
+  setHour(h);
+  const text = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
+  for (const e of document.querySelectorAll('.game-clock')) e.textContent = text;
+  document.getElementById('phone-date')!.textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  document.getElementById('time-mode')!.textContent = fixedHour === null ? 'Following the real time' : 'Held at the hour you picked';
+  document.getElementById('time-real')!.classList.toggle('ghost', fixedHour !== null);
+  hourSlider.value = String(h);
+}
+function pickHour(h: number | null): void {
+  fixedHour = h;
+  if (h === null) localStorage.removeItem(HOUR_KEY);
+  else localStorage.setItem(HOUR_KEY, String(h));
+  paintTime();
+}
+hourSlider.addEventListener('input', () => pickHour(Number(hourSlider.value)));
+document.getElementById('time-real')?.addEventListener('click', () => pickHour(null));
+for (const b of phone.querySelectorAll<HTMLElement>('[data-hour]')) b.addEventListener('click', () => pickHour(Number(b.dataset.hour)));
+paintTime();
+setInterval(paintTime, 15_000);
+const rainBtn = document.getElementById('time-rain');
+const paintRain = () => {
+  if (rainBtn) rainBtn.textContent = `Rain: ${{ auto: 'comes and goes', dry: 'never', rain: 'always' }[rainMode]}`;
+};
+paintRain();
+rainBtn?.addEventListener('click', () => {
+  rainMode = RAIN_MODES[(RAIN_MODES.indexOf(rainMode) + 1) % RAIN_MODES.length];
+  localStorage.setItem(RAIN_KEY, rainMode);
+  paintRain();
+});
+
 settingsSave?.addEventListener('click', () => {
   applyName(settingsName?.value ?? '');
-  toggleSettings(false);
+  openPhone(null);
 });
 settingsName?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     applyName(settingsName.value);
-    toggleSettings(false);
+    openPhone(null);
   }
 });
 
@@ -926,7 +1807,7 @@ const resetPosBtn = document.getElementById('settings-reset-pos');
 resetPosBtn?.addEventListener('click', () => {
   try { localStorage.removeItem(POSE_KEY); } catch { /* best-effort */ }
   place(CENTER);
-  toggleSettings(false);
+  openPhone(null);
 });
 
 // Reset rotation: level the boat in place, keeping its x/z and its heading, for
@@ -935,17 +1816,19 @@ const resetRotBtn = document.getElementById('settings-reset-rot');
 resetRotBtn?.addEventListener('click', () => {
   const yaw = Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] * boat.q[1] + boat.q[0] * boat.q[0]));
   place({ x: boat.pos[0], z: boat.pos[2], yaw });
-  toggleSettings(false);
+  openPhone(null);
 });
 
-// Big map: M, a tap on the minimap, or Settings. Closes the same ways.
-function toggleBigMap(open = !bigMap?.classList.contains('visible')): void {
-  bigMap?.classList.toggle('visible', open);
-  toggleSettings(false);
-}
-mini?.addEventListener('click', () => toggleBigMap());
-bigMap?.addEventListener('click', () => toggleBigMap(false));
-document.getElementById('settings-map')?.addEventListener('click', () => toggleBigMap(true));
+// The map: M, or a tap on the minimap, opens it on the phone; a tap on it marks a waypoint.
+const toggleMap = () => openPhone(phonePage === 'map' ? null : 'map');
+mini?.addEventListener('click', toggleMap);
+bigCanvas?.addEventListener('click', markMap);
+const zoomBtn = document.getElementById('map-zoom');
+zoomBtn?.addEventListener('click', () => {
+  mapZoomed = !mapZoomed;
+  zoomBtn.textContent = mapZoomed ? '🔍 Whole map' : '🔍 Zoom in';
+  mapDrawn = 0;
+});
 const rotBtn = document.getElementById('settings-maprot');
 const paintRot = () => {
   if (rotBtn) rotBtn.textContent = `Minimap: ${mapRotates ? 'follows boat' : 'north up'}`;
@@ -964,6 +1847,10 @@ function setOnline(on: boolean): void {
   savePose(); // the server places the boat from the saved pose, so it stays put
   net?.dispose();
   setConnected(false);
+  if (on) {
+    endRace();
+    traffic.tow = null;
+  }
   net = on ? goOnline() : null;
   if (onlineBtn) onlineBtn.textContent = `Multiplayer: ${on ? 'on' : 'off'}`;
 }
@@ -991,14 +1878,6 @@ gfxBtn?.addEventListener('click', () => {
   localStorage.setItem(GFX_KEY, gfx);
   paintGfx();
   setGraphics(gfx);
-});
-
-// How to play: the first-visit card, reopened on demand with the name prefilled.
-document.getElementById('settings-howto')?.addEventListener('click', () => {
-  toggleSettings(false);
-  promptOpen = true;
-  if (nameInput) nameInput.value = myName;
-  namePrompt?.classList.add('visible');
 });
 
 // Engine sound: a filtered sawtooth following throttle and speed, plus water
@@ -1044,6 +1923,20 @@ function startAudio(): void {
   noise.start();
   audio = { ctx, osc, gain, wash, filter };
 }
+/** A bump against the hull. */
+function thud(force: number): void {
+  if (!audio) return;
+  const { ctx } = audio;
+  const [o, g] = [ctx.createOscillator(), ctx.createGain()];
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(110, ctx.currentTime);
+  o.frequency.exponentialRampToValueAtTime(38, ctx.currentTime + 0.25);
+  g.gain.setValueAtTime(Math.min(0.5, 0.1 + force * 0.05), ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+  o.connect(g).connect(ctx.destination);
+  o.start();
+  o.stop(ctx.currentTime + 0.32);
+}
 function updateAudio(throttle: number, speed: number): void {
   if (!audio) return;
   const now = audio.ctx.currentTime;
@@ -1051,7 +1944,7 @@ function updateAudio(throttle: number, speed: number): void {
   audio.osc.frequency.setTargetAtTime(38 + load * 22 + speed * 3, now, 0.1);
   audio.filter.frequency.setTargetAtTime(250 + speed * 60 + load * 200, now, 0.1);
   audio.gain.gain.setTargetAtTime(0.05 + load * 0.07, now, 0.1);
-  audio.wash.gain.setTargetAtTime(Math.min(0.12, speed * 0.012), now, 0.2);
+  audio.wash.gain.setTargetAtTime(Math.min(0.12, speed * 0.012) + wetness * 0.09, now, 0.2);
 }
 muteBtn?.addEventListener('click', () => {
   muted = !muted;
@@ -1068,10 +1961,10 @@ document.addEventListener('visibilitychange', () => {
 });
 
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    toggleSettings(false);
-    toggleBigMap(false);
-  } else if ((e.key === 'm' || e.key === 'M') && !promptOpen && document.activeElement?.tagName !== 'INPUT') toggleBigMap();
+  if (e.key === 'Escape') openPhone(null);
+  else if (promptOpen || document.activeElement?.tagName === 'INPUT') return;
+  else if (e.code === 'KeyM') toggleMap();
+  else if (e.code === 'KeyP') openPhone(phonePage ? null : 'home');
 });
 
 // Input is only pushed when it changes; the server holds the last value between
@@ -1102,14 +1995,27 @@ if (import.meta.env.DEV) {
   (window as unknown as Record<string, unknown>).__taxi = {
     game,
     boat,
-    fastForward(sec: number) {
-      for (let i = 0; i < sec / STEP; i++, t += STEP, sea += STEP) applyEvents(stepGame(game, dockedAt(boat, docks, game.docked), docks, layouts, t, STEP));
+    fastForward(sec: number, throttle = 0, steer = 0) {
+      for (let i = 0; i < sec / STEP; i++) tick(helm(throttle, steer));
     },
     look(eye: [number, number, number] | null, at: [number, number, number] = [0, 0, 0]) {
       devEye = eye && [eye, at];
     },
     renderer,
     scene,
+    startRace: (i: number) => startRace(COURSES[i]),
+    race: () => race,
+    pickHour,
+    rig,
+    traffic,
+    rain(k: number) {
+      rainMode = k ? 'rain' : 'dry';
+      wetness = k;
+    },
+    crash,
+    overboard,
+    waypoints: () => waypoints,
+    orbit,
     /** Put the boat at (x, z) facing `yaw` radians, and frame it. */
     teleport(x: number, z: number, yaw = 0, view?: { yaw?: number; pitch?: number; distance?: number }) {
       place({ x, z, yaw });
@@ -1123,6 +2029,61 @@ let last = performance.now() / 1000;
 const boatWater = (x: number, z: number, time: number) => waterAt(x, z, time, wake, 1);
 const debrisWater = (x: number, z: number, time: number) => waterAt(x, z, time, wake, 0);
 
+/** What the engine makes of the levers: nothing on a dry tank or under tow, less with a holed hull. */
+function helm(throttle: number, steer: number): BoatInput {
+  const dead = rig.fuel <= 0 || traffic.tow?.phase === 'towing';
+  // ponytail: online every boat runs the standard engine; upgrade path is power in the input message.
+  return { throttle: dead ? 0 : throttle * soundness(rig.hull), steer, power: net ? undefined : ENGINES[rig.engine].power };
+}
+
+/** One step of everything on the water. */
+function tick(input: BoatInput) {
+  const onRope = !net && haul();
+  if (!onRope) stepBoat(boat, STEP, sea, input, boatWater);
+  burn(rig, input.throttle, STEP);
+  const [vx, , vz] = boat.vel;
+  if (!onRope) {
+    collidePillars(boat, pillarColliders);
+    collideWalls(boat, stairWalls);
+    if (!net) meetTraffic();
+    const hit = Math.hypot(boat.vel[0] - vx, boat.vel[2] - vz) / 1.3;
+    if (hit > 1) crash(hit, 'Crash!');
+    feelTurn(STEP);
+  }
+  if (!race) holdStair(boat, docks, input.throttle, STEP);
+  containBoat(boat);
+  emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
+  for (const d of debris) {
+    stepBody(d.spec, d.body, STEP, sea, debrisWater);
+    if (!pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2) || onRope || t - d.hitAt < 2) continue; // the launch looks after her
+    d.hitAt = t;
+    // Driftwood does harm, a coconut does not.
+    crash(horizontalSpeed(boat) * Math.min(0.35, d.spec.mass / 300), `Hit a ${d.type.name}!`);
+  }
+  if (!net) {
+    stepTraffic(traffic, game, docks, layouts, boat, t, STEP);
+    meetPolice();
+  }
+  const { pos } = boat;
+  applyEvents([...stepTours(game, pos[0], pos[2]), ...stepOverboard(game, pos[0], pos[2], horizontalSpeed(boat), t)]);
+  if (rescue && t > rescue.at) {
+    const s = nearestService(rescue.kind, pos[0], pos[2]);
+    rescue = null;
+    const [x, z] = alongside(s);
+    place({ x, z, yaw: 0 });
+    towed(s);
+  }
+  const [next] = waypoints;
+  if (next && Math.hypot(pos[0] - next.x, pos[2] - next.z) < 18) {
+    say(`📍 ${next.name} reached`);
+    setWaypoints(waypoints.slice(1));
+  }
+  if (race) stepRivals(race);
+  applyEvents(stepGame(game, race ? null : dockedAt(boat, docks, game.docked), docks, layouts, t, STEP));
+  t += STEP;
+  sea += STEP;
+}
+
 function frame() {
   const now = performance.now() / 1000;
   const dt = Math.min(now - last, 0.1);
@@ -1133,33 +2094,26 @@ function frame() {
   const keySteer = held.has('KeyA') || held.has('ArrowLeft') ? -1 : held.has('KeyD') || held.has('ArrowRight') ? 1 : 0;
   // Keyboard wins when used; otherwise the touch sliders drive. Reverse is
   // capped at BOAT.reverse, matching the keyboard's S key.
-  const throttle = keyThrottle !== 0 ? keyThrottle : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
+  const waiting = race !== null && race.t < 0; // for the starting signal
+  const throttle = waiting ? 0 : keyThrottle !== 0 ? keyThrottle : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
   const steer = keySteer !== 0 ? keySteer : touchInput.steer;
-  pumpInput({ throttle, steer });
-  updateAudio(throttle, horizontalSpeed(boat));
+  const input = helm(throttle, steer);
+  pumpInput({ throttle: input.throttle, steer });
+  updateAudio(input.throttle, horizontalSpeed(boat));
 
   // The boat is always simulated here, so it answers the helm at once. Online, the server
   // runs the same simulation with the authority, and its snapshots correct this one.
   while (acc >= STEP) {
-    stepBoat(boat, STEP, sea, { throttle, steer }, boatWater);
-    collidePillars(boat, pillarColliders);
-    collideWalls(boat, stairWalls);
-    holdStair(boat, docks, throttle, STEP);
-    containBoat(boat);
-    emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
-    for (const d of debris) {
-      stepBody(d.spec, d.body, STEP, sea, debrisWater);
-      pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2);
-    }
-    applyEvents(stepGame(game, dockedAt(boat, docks, game.docked), docks, layouts, t, STEP));
-    t += STEP;
-    sea += STEP;
+    tick(input);
     acc -= STEP;
     if (connected) predictor.record(sea, boat);
   }
 
+  stepWeather(dt);
   updateRemoteBoats();
-  updateOcean(sea, boat.pos[0], boat.pos[2], [wake, ...[...remoteBoats.values()].map((r) => r.wake)]);
+  drawRivals();
+  drawTraffic();
+  updateOcean(sea, boat.pos[0], boat.pos[2], [wake, ...[...remoteBoats.values(), ...rivals].map((r) => r.wake), ...trafficWakes()]);
 
   boatGroup.position.set(boat.pos[0], boat.pos[1], boat.pos[2]);
   boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
@@ -1182,10 +2136,13 @@ function frame() {
   const target = new THREE.Vector3(boat.pos[0], boat.pos[1] + 1, boat.pos[2]);
   orbitCamera(camera, target, camHeading + orbit.yaw, orbit.pitch, orbit.distance);
 
+  const day = skyAt(hourNow()).day;
+  drawBirds(sea, boat.pos[0], boat.pos[2], day);
   if (devEye) {
     camera.position.set(...devEye[0]);
     camera.lookAt(...devEye[1]);
   }
+  drawRain(t, camera.position, wetness, day);
 
   render();
 }

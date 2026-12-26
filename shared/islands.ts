@@ -12,8 +12,8 @@ export const ISLANDS: Collider[] = [
   { x: -200, z: 150, r: 14 },
   { x: -60, z: 120, r: 20 },
   { x: 200, z: 100, r: 18 },
-  { x: 350, z: -60, r: 18 },
-  { x: 420, z: -170, r: 22 },
+  { x: 340, z: -60, r: 14 },
+  { x: 500, z: -230, r: 22 },
   { x: 440, z: 330, r: 16 },
 ];
 
@@ -37,10 +37,17 @@ export const RIPAS_PIERS: Collider[] = [
 export const WORLD_CENTER: [number, number] = [150, 20];
 export const WORLD_RADIUS = 480;
 
+/** The city's river wall along x, facing +x, with flat ground behind it (shared/city.ts). */
+export const QUAY = { x: -300, z0: -200, z1: 215, back: -520 };
+/** Sungai Kianggeh: a canal running inland from the river wall to x1. */
+export const CANAL = { z0: -125, z1: -95, x1: -440 };
+
 /** Keep the boat inside the world: pull it onto the rim and cancel outward speed. */
 export function containBoat(boat: Body): boolean {
   const dx = boat.pos[0] - WORLD_CENTER[0];
   const dz = boat.pos[2] - WORLD_CENTER[1];
+  // Up the Kianggeh the banks do the containing.
+  if (boat.pos[0] < QUAY.x + 5 && boat.pos[0] > CANAL.x1 && boat.pos[2] > CANAL.z0 && boat.pos[2] < CANAL.z1) return false;
   const d = Math.hypot(dx, dz);
   const max = WORLD_RADIUS - HULL_RADIUS;
   if (d <= max) return false;

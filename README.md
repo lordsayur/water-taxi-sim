@@ -66,6 +66,17 @@ so the Multiplayer switch is hidden. To turn it on once a backend exists:
 
 `VITE_SERVER` left undefined (dev, `npm run build`) means "the server that served this page".
 
+### Feedback
+
+Players send bugs and ideas from the phone without a GitHub account. `server/feedback.ts`, a
+Cloudflare Worker, posts them as issues. The same workflow deploys it and builds its address into
+the game, given two repository secrets (Settings > Secrets and variables > Actions):
+
+- `CLOUDFLARE_API_TOKEN`: made from Cloudflare's "Edit Cloudflare Workers" template.
+- `FEEDBACK_GITHUB_TOKEN`: fine-grained, this repository only, Issues: read and write.
+
+Without them the buttons link to GitHub's own forms.
+
 ## Commands
 
 | Command | Purpose |

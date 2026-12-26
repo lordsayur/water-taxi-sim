@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Solid, place, type V } from './solid';
+import { Solid, baked, place, type V } from './solid';
 
 // The water taxi, built from parts. A real Kampong Ayer boat is a long narrow plank hull
 // with varnished gunwales, painted side bands, flat ply thwarts and one big outboard; the
@@ -162,7 +162,7 @@ function foredeck(p: BoatPaint, o: BoatOptions): THREE.Object3D {
 }
 
 /** Flat lettering on a canvas, dark on nothing. No DOM (tests): an empty group. */
-function lettering(text: string, w: number, h: number, color = '#1c1a17'): THREE.Object3D {
+export function lettering(text: string, w: number, h: number, color = '#1c1a17'): THREE.Object3D {
   if (typeof document === 'undefined') return new THREE.Group();
   const c = document.createElement('canvas');
   [c.width, c.height] = [512, Math.round((512 * h) / w)];
@@ -197,10 +197,9 @@ function thwarts(p: BoatPaint): Solid {
   return s;
 }
 
-/** A 60 hp outboard. The group's origin is its swivel, so steering is `rotation.y`. */
-function outboard(p: BoatPaint, big: boolean): THREE.Object3D {
+/** An outboard, `k` times the size of a 60, with its horsepower on the cowl. The group's origin is its swivel, so steering is `rotation.y`. */
+function outboard(p: BoatPaint, k: number, hp: string): THREE.Object3D {
   const s = new Solid();
-  const k = big ? 1 : 0.78;
   const steel = '#53575c';
   s.box([0, -0.04, 0.06], [0.24 * k, 0.34, 0.1], steel); // clamp
   s.rod([0, -0.62, -0.16], [0, 0.12, -0.16], 0.1 * k, 0.12 * k, steel, 8); // leg
@@ -218,10 +217,10 @@ function outboard(p: BoatPaint, big: boolean): THREE.Object3D {
   s.rod([0.04, 0.26, 0.6], [0.05, 0.27, 0.76], 0.035, 0.035, '#111', 8);
   const g = new THREE.Group();
   g.add(s.mesh());
-  if (big) {
+  if (hp) {
     for (const side of [-1, 1]) {
-      const n = lettering('60', 0.2, 0.09, '#eee');
-      n.position.set(side * 0.2, 0.335, -0.17);
+      const n = lettering(hp, 0.2 * k, 0.09 * k, '#eee');
+      n.position.set(side * 0.203 * k, 0.335, -0.17);
       n.rotation.y = (side * Math.PI) / 2;
       g.add(n);
     }
@@ -290,8 +289,10 @@ export const PARTS = {
     },
   },
   engine: {
-    outboard60: (p) => outboard(p, true),
-    outboard25: (p) => outboard(p, false),
+    outboard60: (p) => outboard(p, 1, '60'),
+    outboard25: (p) => outboard(p, 0.78, ''),
+    outboard90: (p) => outboard({ ...p, cowl: '#20242a', flash: '#e2b22c' }, 1.16, '90'),
+    outboard150: (p) => outboard({ ...p, cowl: '#e9ecee', flash: '#c4242b' }, 1.36, '150'),
     longtail,
   },
   extras: {
@@ -400,7 +401,7 @@ export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: 
 
 /** An invisible lid over the open hull: it writes depth only, so the river (drawn after
  * it) does not show inside the boat. */
-function waterMask(): THREE.Mesh {
+export function waterMask(): THREE.Mesh {
   const pts: number[] = [];
   for (let i = 0; i < T; i++) {
     const [a, c] = [section(i / T, 0.03), section((i + 1) / T, 0.03)];
@@ -420,11 +421,5 @@ function waterMask(): THREE.Mesh {
 export function boatGeometry(paint: Partial<BoatPaint>, fit: Partial<Fit> = {}): THREE.BufferGeometry {
   const b = buildBoat({ ...fit, paint, name: '' });
   b.engine.rotation.x = 0; // running gear stays down: it is half hidden by the river anyway
-  b.root.updateMatrixWorld(true);
-  const s = new Solid();
-  const parts: THREE.BufferGeometry[] = [];
-  b.root.traverse((o) => {
-    if (o instanceof THREE.Mesh && o.geometry.attributes.color) parts.push(o.geometry.clone().applyMatrix4(o.matrixWorld));
-  });
-  return s.join(parts);
+  return baked(b.root);
 }

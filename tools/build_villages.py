@@ -1,13 +1,14 @@
 """Build the four village organisms from tools/village_layout.json.
 
-Run:  blender --background --factory-startup --python tools/build_villages.py
+Run:  blender --background --factory-startup --python tools/build_villages.py [-- 4 5]
+(village numbers after `--` rebuild only those)
 
 The JSON comes from `node --import tsx tools/design_villages.ts`. Each
 assets/blender/organisms/village_<i>.blend is written from scratch: one mesh object per
 placed thing, its mesh data File->Linked from the atom or molecule (so editing an atom
 still shows through everywhere), plus the DOCK_/BUILDING_/BRIDGE_/MOORED_ empties that
 tools/export_world.py turns into the collision and gameplay manifest. The game-scene
-template links these files by collection name, so it needs no change.
+template links these files by collection name, and one it lacks is added to it.
 
 Afterwards: `npm run assets:world assets:scenes`.
 """
@@ -34,7 +35,30 @@ LIFT = -WATER - DECK * SCALE  # model foot -> world height, so every deck sits a
 def offsets():
     """Each organism's translation in the game-scene template."""
     bpy.ops.wm.open_mainfile(filepath=SCENE)
-    return {v["v"]: bpy.data.objects[f"Organism_Village{v['v']}"].matrix_world.translation.copy() for v in LAYOUT}
+    objs = bpy.data.objects
+    return {v["v"]: o.matrix_world.translation.copy() if (o := objs.get(f"Organism_Village{v['v']}")) else Vector() for v in LAYOUT}
+
+
+def add_to_scene():
+    """Instance any village the game-scene template does not have yet."""
+    bpy.ops.wm.open_mainfile(filepath=SCENE)
+    names = [f"Organism_Village{v['v']}" for v in LAYOUT]
+    missing = [n for n in names if n not in bpy.data.objects]
+    if not missing:
+        return
+    home = bpy.data.objects[names[0]].users_collection[0]
+    for n in missing:
+        path = os.path.join(ORG, f"village_{n[len('Organism_Village'):]}.blend")
+        with bpy.data.libraries.load(path, link=True) as (_, dt):
+            dt.collections = [n]
+        e = bpy.data.objects.new(n, None)
+        e.instance_type = "COLLECTION"
+        e.instance_collection = dt.collections[0]
+        home.objects.link(e)
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.file.make_paths_relative()
+    bpy.ops.wm.save_mainfile(filepath=SCENE)
+    print("added to the scene:", *missing, flush=True)
 
 
 def build(plan, off):
@@ -126,8 +150,11 @@ def build(plan, off):
 def main():
     os.makedirs(ORG, exist_ok=True)
     off = offsets()
+    only = [int(a) for a in sys.argv[sys.argv.index("--") + 1 :]] if "--" in sys.argv else None
     for plan in LAYOUT:
-        build(plan, off[plan["v"]])
+        if only is None or plan["v"] in only:
+            build(plan, off[plan["v"]])
+    add_to_scene()
 
 
 if __name__ == "__main__":

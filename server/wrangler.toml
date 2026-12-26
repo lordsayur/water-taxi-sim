@@ -1,0 +1,18 @@
+# The feedback Worker (server/feedback.ts). Deployed by .github/workflows/pages.yml.
+name = "water-taxi-feedback"
+main = "feedback.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[observability]
+enabled = true
+
+[[ratelimits]]
+name = "EACH"
+namespace_id = "7101"
+simple = { limit = 3, period = 60 }
+
+[[ratelimits]]
+name = "ALL"
+namespace_id = "7102"
+simple = { limit = 15, period = 60 }

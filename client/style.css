@@ -211,109 +211,307 @@ body.touch #steer .knob {
   user-select: none;
 }
 
-/* Settings: a button top-right that opens a small menu to change the name. */
-#settings-btn {
+/* The phone: a button top-right, and the handset it brings up. */
+#phone-btn {
   position: fixed;
-  top: 1rem;
-  right: calc(1rem + env(safe-area-inset-right));
+  top: 0.8rem;
+  right: calc(0.9rem + env(safe-area-inset-right));
   z-index: 15;
   display: grid;
   place-items: center;
-  width: 2.4rem;
-  height: 2.4rem;
+  width: 2.8rem;
+  height: 2.8rem;
   border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 50%;
-  background: rgba(10, 25, 40, 0.5);
+  border-radius: 0.8rem;
+  background: rgba(10, 25, 40, 0.55);
   color: #eef4f8;
   cursor: pointer;
   backdrop-filter: blur(4px);
 }
 
-#settings-btn:hover {
-  background: rgba(20, 40, 60, 0.7);
-}
-
-#settings-menu {
+/* A handset: metal rim, black glass, side keys, camera in the status bar. */
+#phone {
+  --page: #0d1720;
   position: fixed;
-  top: 3.8rem;
-  right: calc(1rem + env(safe-area-inset-right));
-  box-sizing: border-box;
-  max-height: calc(100dvh - 4.6rem);
-  overflow-y: auto;
-  z-index: 15;
-  display: none;
-  flex-direction: column;
-  gap: 0.5rem;
-  width: min(16rem, 80vw);
-  padding: 1rem;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 0.75rem;
-  background: rgba(10, 25, 40, 0.92);
-  color: #eef4f8;
-  font: 14px/1.5 system-ui, sans-serif;
-  backdrop-filter: blur(6px);
-}
-
-#settings-menu.visible {
+  top: 50%;
+  right: max(1rem, env(safe-area-inset-right));
+  transform: translateY(-50%);
+  z-index: 18;
   display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(21rem, calc(100vw - 1.6rem), calc((100dvh - 1.2rem) * 0.52));
+  height: min(43rem, calc(100dvh - 1.2rem), calc((100vw - 1.6rem) * 2.06));
+  padding: 0.2rem 0.25rem 0;
+  border: 9px solid #06080a;
+  border-radius: 3.1rem;
+  background: var(--page) padding-box;
+  box-shadow: 0 0 0 2px #2b3036, 0 0 0 4px #9aa3ab, 0 0 0 5px #4b5259, 0 22px 60px rgba(0, 0, 0, 0.6);
+  color: #eef4f8;
+  font: 14px/1.45 system-ui, sans-serif;
 }
 
-.settings-title {
+/* Volume keys and the power key. */
+#phone::before,
+#phone::after {
+  content: '';
+  position: absolute;
+  top: 7rem;
+  left: -17px;
+  z-index: -1;
+  width: 4px;
+  height: 2.6rem;
+  border-radius: 2px 0 0 2px;
+  background: #7d868e;
+  box-shadow: 0 3.3rem 0 #7d868e;
+}
+
+#phone::after {
+  top: 8.2rem;
+  left: auto;
+  right: -17px;
+  height: 4rem;
+  border-radius: 0 2px 2px 0;
+  box-shadow: none;
+}
+
+/* Wallpaper: dusk over the river. */
+#phone[data-on='home'] {
+  background: radial-gradient(circle at 50% 66%, #ffe2a6 0 5%, transparent 5.6%) padding-box, linear-gradient(#14284e 0%, #56527f 34%, #d9785c 57%, #f3b566 67%, #1d4a58 67.3%, #0c2531 100%) padding-box;
+}
+
+.phone-status {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 2.1rem;
+  padding: 0 1.1rem;
   font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-weight: 650;
+}
+
+.phone-status svg {
+  justify-self: end;
+}
+
+.phone-camera {
+  width: 5.2rem;
+  height: 1.45rem;
+  border-radius: 1rem;
+  background: radial-gradient(circle at 84% 50%, #22344d 0 3px, #0b0e12 4px 6px, #000 7px);
+}
+
+#phone[hidden],
+#phone [hidden] {
+  display: none !important;
+}
+
+.phone-bar {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr 3.2rem;
+  align-items: center;
+  padding: 0 0.4rem;
+  text-align: center;
+  font-size: 16px;
+}
+
+#phone[data-on='home'] #phone-back {
+  visibility: hidden;
+}
+
+#phone-back {
+  width: 2.75rem;
+  height: 2.5rem;
+  border: 0;
+  background: none;
+  color: #ffd24a;
+  font-size: 30px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#phone-close {
+  justify-self: end;
+  width: 2.75rem;
+  height: 2.5rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.phone-screen {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.2rem 0.7rem 0.4rem;
+  scrollbar-width: none;
+}
+
+#phone [data-page='home'] {
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+}
+
+#phone-date {
+  text-align: center;
+}
+
+.phone-screen > div {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.phone-time {
+  margin: 0.6rem 0 0.2rem;
+  font-size: 3.2rem;
+  font-weight: 300;
+  line-height: 1;
+  text-align: center;
+}
+
+.apps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  align-content: start;
+  gap: 1rem 0.3rem;
+  margin-top: 0.8rem;
+}
+
+.apps.dock {
+  grid-template-columns: repeat(3, 1fr);
+  margin: 0;
+  padding: 0.7rem 0.4rem 0.5rem;
+  border-radius: 1.7rem;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.apps button {
+  display: grid;
+  justify-items: center;
+  gap: 0.3rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.apps i {
+  display: grid;
+  place-items: center;
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 0.95rem;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.22), transparent 60%) !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  font-size: 1.6rem;
+  font-style: normal;
+}
+
+#phone .hint,
+#phone label {
+  font-size: 12.5px;
   opacity: 0.75;
 }
 
-#settings-menu label {
-  font-size: 12px;
-  opacity: 0.7;
+#time-mode {
+  text-align: center;
 }
 
-#settings-menu input {
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+#phone .phone-screen button:not([data-app]) {
+  min-height: 44px;
+  padding: 0 0.8rem;
+  border: 0;
+  border-radius: 0.7rem;
+  background: #ffd24a;
+  color: #10202f;
+  font: 600 14px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+#phone .phone-screen button.ghost:not([data-app]) {
+  background: rgba(255, 255, 255, 0.13);
+  color: #eef4f8;
+}
+
+#phone button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+#settings-name {
+  min-width: 0;
   padding: 0.5rem 0.7rem;
   border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 0.5rem;
+  border-radius: 0.7rem;
   background: rgba(5, 15, 25, 0.9);
   color: inherit;
   font: inherit;
 }
 
-.settings-actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.2rem;
+#time-slider {
+  width: 100%;
+  height: 2.75rem;
+  margin: 0;
+  accent-color: #ffd24a;
 }
 
-#settings-menu button {
-  flex: 1;
-  padding: 0.5rem 0.9rem;
+#race-list {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.race-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.1rem 0.7rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.race-card span {
+  grid-column: 1;
+  font-size: 12.5px;
+  opacity: 0.8;
+}
+
+.race-card button {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
+}
+
+#phone-home {
+  align-self: center;
+  width: 9rem;
+  height: 1.7rem;
   border: 0;
-  border-radius: 0.5rem;
-  background: #ffd24a;
-  color: #10202f;
-  font: 600 14px/1 system-ui, sans-serif;
+  background: linear-gradient(#eef4f8, #eef4f8) center / 7rem 4px no-repeat;
+  opacity: 0.8;
   cursor: pointer;
 }
 
-#settings-menu button.ghost {
-  background: rgba(255, 255, 255, 0.12);
-  color: #eef4f8;
-}
-
-.settings-hint {
-  font-size: 11px;
-  line-height: 1.4;
-  opacity: 0.6;
-}
-
-/* A second title row inside the settings menu (e.g. "Boat"). */
-#settings-menu .settings-title + .settings-actions {
-  margin-top: 0;
-}
-
-#settings-menu .settings-title:not(:first-child) {
-  margin-top: 0.6rem;
+#race-count {
+  position: fixed;
+  top: 28%;
+  left: 0;
+  right: 0;
+  z-index: 11;
+  color: #ffd24a;
+  font: 800 5rem/1 system-ui, sans-serif;
+  text-align: center;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
 }
 
 /* Top-down map of the whole sailable world, bottom-left. */
@@ -330,19 +528,19 @@ body.touch #steer .knob {
   cursor: pointer;
 }
 
-#howto {
+.howto {
   max-width: min(26rem, 88vw);
   margin-top: 0.4rem;
   font-size: 13px;
   opacity: 0.9;
 }
 
-#howto ul {
+.howto ul {
   margin: 0.3rem 0 0;
   padding-left: 1.1rem;
 }
 
-#howto kbd {
+.howto kbd {
   padding: 0 4px;
   border: 1px solid rgba(255, 255, 255, 0.4);
   border-radius: 3px;
@@ -386,28 +584,23 @@ body.touch #minimap {
   height: 28px;
 }
 
-#bigmap {
-  position: fixed;
-  inset: 0;
-  z-index: 18;
-  display: none;
-  place-content: center;
-  justify-items: center;
-  gap: 0.5rem;
-  background: rgba(5, 15, 25, 0.7);
-  color: #eef4f8;
-  font: 13px/1.4 system-ui, sans-serif;
-}
-
-#bigmap.visible {
-  display: grid;
-}
-
 #bigmap-canvas {
-  width: min(86vmin, 760px);
-  height: min(86vmin, 760px);
-  border-radius: 50%;
-  box-shadow: 0 0 0 2px rgba(238, 244, 248, 0.5);
+  width: 100%;
+  justify-self: center;
+  aspect-ratio: 1;
+  border-radius: 1rem;
+  cursor: crosshair;
+}
+
+#guide.sos {
+  color: #ff6b5e;
+}
+#guide.mine {
+  color: #ffffff;
+}
+
+#guide.race {
+  color: #ff9a5c;
 }
 
 /* Up until the first frame: the village is downloading and its shaders compiling. */
@@ -423,7 +616,7 @@ body.touch #minimap {
 
 /* iOS zooms the page in on any focused field with text under 16px, and stays there. */
 #name-prompt input,
-#settings-menu input {
+#settings-name {
   font-size: 16px;
 }
 
@@ -459,6 +652,45 @@ body.picking #guide {
 #picker-list {
   display: grid;
   gap: 0.4rem;
+  max-height: min(15rem, 42dvh);
+  overflow-y: auto;
+}
+#picker-note {
+  text-align: right;
+}
+/* Fuel and hull. */
+.gauges {
+  align-items: center;
+  margin-top: 0.2rem;
+}
+.gauges i {
+  width: 4.2rem;
+  height: 7px;
+  margin-right: 0.6rem;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(5, 15, 25, 0.6);
+  box-shadow: 0 0 0 1px rgba(238, 244, 248, 0.35);
+}
+.gauges b {
+  display: block;
+  height: 100%;
+  background: #6ee27a;
+}
+.gauges b.low {
+  background: #ff5a4d;
+}
+.pair.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+#rank-list {
+  display: grid;
+  gap: 0.6rem;
+}
+.race-card strong {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
 }
 
 #picker button {
@@ -515,5 +747,120 @@ body.touch #picker {
   body.touch #hud-objective,
   body.touch #hud-prompt {
     max-width: calc(100vw - 110px - 2.8rem);
+  }
+}
+
+.map-side {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+}
+
+#waypoint-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+#waypoint-list:empty {
+  display: none;
+}
+
+/* Links out to GitHub, as rows. */
+#phone .link {
+  display: grid;
+  padding: 0.7rem 0.9rem;
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.09);
+  color: inherit;
+  text-decoration: none;
+}
+
+#report:not([hidden]) {
+  display: grid;
+  gap: 0.8rem;
+}
+
+#report label {
+  display: grid;
+  gap: 0.3rem;
+}
+
+#report :is(input, select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 0.7rem;
+  background: #16232e;
+  color: inherit;
+  font: 16px/1.35 system-ui, sans-serif;
+}
+
+#report textarea {
+  min-height: 5.5rem;
+  resize: vertical;
+}
+
+#report .trap {
+  position: absolute;
+  left: -100vw;
+}
+
+#report a {
+  color: #ffd24a;
+}
+
+#phone .link span {
+  font-size: 12.5px;
+  opacity: 0.75;
+}
+
+/* Held sideways, the handset turns too. */
+@media (max-height: 520px) and (min-width: 560px) {
+  #phone {
+    width: min(42rem, calc(100vw - 2.4rem));
+    height: calc(100dvh - 1.4rem);
+    border-radius: 2.4rem;
+  }
+
+  #phone::before,
+  #phone::after {
+    display: none;
+  }
+
+  .phone-status {
+    height: 1.6rem;
+  }
+
+  .phone-camera {
+    height: 1.1rem;
+  }
+
+  .phone-bar {
+    margin-top: -0.4rem;
+  }
+
+  #phone [data-page='home'] {
+    grid-template: 'time apps' 1fr 'time dock' auto / 1fr 1.5fr;
+    align-items: center;
+  }
+
+  .apps:not(.dock) {
+    grid-template-columns: repeat(5, 1fr);
+  }
+
+  #phone [data-page='home'] > :first-child {
+    grid-area: time;
+  }
+
+  #phone [data-page='map'] {
+    grid-template-columns: auto 1fr;
+    gap: 0.9rem;
+  }
+
+  #bigmap-canvas {
+    width: calc(100dvh - 9.4rem);
   }
 }

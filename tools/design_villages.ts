@@ -1,4 +1,4 @@
-// Lays out the four villages the way Kampong Ayer is built: long straight walkways with
+// Lays out the villages the way Kampong Ayer is built: long straight walkways with
 // houses packed along both sides, each reached by its own gangway, boat lanes cutting
 // across, a timber footbridge humped over every lane and a concrete flyover over the wide
 // ones. Then the things that make it a place: railings wherever nothing joins, power poles
@@ -18,7 +18,7 @@ type Pt = [number, number];
 interface Rect { x0: number; x1: number; z0: number; z1: number }
 interface Run { from: Pt; to: Pt; sides: (1 | -1)[]; cap?: string }
 interface Lane extends Rect { wide?: boolean }
-interface Spec { v: number; seed: number; special: string[]; runs: Run[]; lanes: Lane[]; docks?: { at: Pt; east: boolean }[] }
+interface Spec { v: number; seed: number; special: string[]; runs: Run[]; lanes: Lane[]; docks?: { at: Pt; yaw: number; name?: string }[] }
 
 const SPAN = 5.1; // one flat bridge piece, metres
 const HALF_W = 1.275; // half the deck width
@@ -80,10 +80,10 @@ const SPECS: Spec[] = [
   { // compact grid: three trunks, two spines, four Tambings at the trunk ends
     v: 3, seed: 9, special: ['masjid', 'kedai', 'restaurant', 'bomba'],
     docks: [
-      { at: [-45, 170], east: false },
-      { at: [115, 170], east: true },
-      { at: [-45, 170 + 2 * S], east: false },
-      { at: [115, 170 + 2 * S], east: true },
+      { at: [-45, 170], yaw: -90 },
+      { at: [115, 170], yaw: 90 },
+      { at: [-45, 170 + 2 * S], yaw: -90 },
+      { at: [115, 170 + 2 * S], yaw: 90 },
     ],
     runs: [
       { from: [-45, 170], to: [115, 170], sides: [1, -1] },
@@ -95,6 +95,38 @@ const SPECS: Spec[] = [
     lanes: [
       { x0: -70, x1: 140, z0: 170 + S / 2 - WIDE / 2, z1: 170 + S / 2 + WIDE / 2, wide: true },
       { x0: -70, x1: 140, z0: 170 + S * 1.5 - 4, z1: 170 + S * 1.5 + 4 },
+    ],
+  },
+  { // the long canal, east of the RIPAS bridge: two trunks either side, three flyovers across
+    v: 4, seed: 21, special: ['masjid', 'kedai', 'restaurant', 'school'],
+    docks: [
+      { at: [400, -130], yaw: 180, name: 'Kg Saba' },
+      { at: [400 + S, 130], yaw: 0, name: 'Kg Peramu' },
+    ],
+    runs: [
+      { from: [400, -130], to: [400, 128], sides: [1, -1], cap: 'pondok' },
+      { from: [400 + S, 130], to: [400 + S, -128], sides: [1, -1], cap: 'tower' },
+      ...[-84, 0, 84].map((z): Run => ({ from: [400, z], to: [400 + S, z], sides: [] })),
+    ],
+    lanes: [
+      { x0: 400 + S / 2 - WIDE / 2, x1: 400 + S / 2 + WIDE / 2, z0: -170, z1: 170, wide: true },
+      { x0: 340, x1: 520, z0: 38, z1: 46 },
+    ],
+  },
+  { // the south canal: the longest, four flyovers
+    v: 5, seed: 34, special: ['kedai', 'bomba', 'restaurant', 'masjid'],
+    docks: [
+      { at: [-30, 372], yaw: -90, name: 'Kg Pandai Besi' },
+      { at: [240, 372 + S], yaw: 90, name: 'Kg Burong Pingai' },
+    ],
+    runs: [
+      { from: [-30, 372], to: [238, 372], sides: [1, -1], cap: 'pondok' },
+      { from: [240, 372 + S], to: [-28, 372 + S], sides: [1, -1], cap: 'billboard' },
+      ...[14, 74, 142, 202].map((x): Run => ({ from: [x, 372], to: [x, 372 + S], sides: [] })),
+    ],
+    lanes: [
+      { x0: -80, x1: 290, z0: 372 + S / 2 - WIDE / 2, z1: 372 + S / 2 + WIDE / 2, wide: true },
+      { x0: 104, x1: 112, z0: 320, z1: 470 },
     ],
   },
 ];
@@ -159,6 +191,7 @@ interface Out {
   moored: Piece[];
 }
 const out: Out[] = [];
+let newDocks = VILLAGE_MANIFEST.docks.length;
 let failed = false;
 
 for (const spec of SPECS) {
@@ -173,10 +206,11 @@ for (const spec of SPECS) {
 
   // Tambings: village 3's move to the trunk ends; the rest stay.
   const docks = VILLAGE_MANIFEST.docks.flatMap((d, index) => (d.village === spec.v ? [{ index, name: d.name, berth: [0, BERTH_Z], x: d.x, z: d.z, yaw: d.yaw }] : []));
-  spec.docks?.forEach(({ at, east }, k) => {
-    docks[k].yaw = east ? 90 : -90;
-    docks[k].x = r4(at[0] + (east ? -LANDING : LANDING));
-    docks[k].z = at[1];
+  spec.docks?.forEach(({ at, yaw, name }, k) => {
+    // A Tambing the last export did not know yet takes the next index.
+    docks[k] ??= { index: newDocks++, name: name!, berth: [0, BERTH_Z], x: 0, z: 0, yaw };
+    const a = (yaw * Math.PI) / 180;
+    Object.assign(docks[k], { yaw, x: r4(at[0] - Math.sin(a) * LANDING), z: r4(at[1] - Math.cos(a) * LANDING) });
   });
   const dockFeet = docks.map((d) => footprint('tambing', d.x, d.z, d.yaw));
 
@@ -247,6 +281,8 @@ for (const spec of SPECS) {
     for (const a of arches) {
       const b = footprint(a.model, a.x, a.z, a.yaw);
       if (overlap(f, b, 1.1) || inFootprint(b, x, z, 3) || inFootprint(f, a.x, a.z, 3)) return null;
+      // The sampling above can step over the ramp's own corners.
+      for (const i of [-1, 1]) for (const j of [-1, 1]) if (inFootprint(f, b.x + i * b.hx * b.cos + j * b.hz * b.sin, b.z - i * b.hx * b.sin + j * b.hz * b.cos, 1.05)) return null;
     }
     return f;
   };
@@ -400,7 +436,7 @@ const proto: VillageManifest = JSON.parse(JSON.stringify(VILLAGE_MANIFEST));
 proto.buildings = [];
 proto.instances = [];
 proto.moored = [];
-for (const o of out) for (const dk of o.docks) Object.assign(proto.docks[dk.index], { x: dk.x, z: dk.z, yaw: dk.yaw });
+for (const o of out) for (const dk of o.docks) proto.docks[dk.index] = { name: dk.name, berth: [0, BERTH_Z], village: o.v, x: dk.x, z: dk.z, yaw: dk.yaw };
 for (const d of proto.docks) proto.instances.push({ model: 'tambing', x: d.x, z: d.z, yaw: d.yaw });
 for (const o of out) {
   for (const h of o.houses) {
