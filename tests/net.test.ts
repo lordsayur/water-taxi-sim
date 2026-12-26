@@ -7,11 +7,12 @@ import * as THREE from 'three';
 import { attachMultiplayer } from '../server/multiplayer';
 import { farIndex } from '../client/solid';
 import { collidePillars, createBoat, stepBoat } from '../shared/boat';
-import { NEAR, packBoat, snapshotFor, unpackBoat, type WireSnapshot } from '../shared/net';
+import { NEAR, packBoat, readMessage, snapshotFor, unpackBoat, type WireSnapshot } from '../shared/net';
 import { Predictor, sample, type Pose } from '../shared/predict';
 import type { Look } from '../shared/rig';
 import { WAKE, createWake, emitWake, packWakes, waterAt } from '../shared/waves';
 import { World } from '../shared/world';
+import { Room } from '../shared/room';
 
 test('pillars at any distance or heading still stop the hull', () => {
   // The quick distance check must never skip a pillar the hull touches: bow and stern reach furthest.
@@ -143,4 +144,31 @@ test('a real server: join, drive, be seen, be allowed in from the game site, lea
   const left = new Promise<void>((r) => b.on('left', (m) => m.id === id && r()));
   a.disconnect();
   await left;
+});
+
+test('a room: full is full, leaving frees the seat, junk is ignored', () => {
+  const room = new Room(2);
+  const heard: [string, unknown][][] = [[], [], []];
+  const join = (i: number) => room.join((type, data) => heard[i].push([type, data]));
+  const [a, b] = [join(0)!, join(1)!];
+  assert.equal(join(2), null);
+  assert.deepEqual(heard[2], [['busy', undefined]]);
+  for (const junk of [null, undefined, 7, 'x', [], { x: NaN }, { throttle: 'full' }]) for (const type of ['input', 'name', 'look', 'spawn', 'sync', 'nonsense', null]) a.receive(type, junk);
+  for (let i = 0; i < 12; i++) room.world.step(1 / 120, new Map());
+  assert.ok(room.world.players.get(a.id)!.boat.pos.every(Number.isFinite));
+  a.leave();
+  a.leave();
+  assert.deepEqual(heard[1].filter(([type]) => type === 'left'), [['left', { id: a.id }]]);
+  a.receive('spawn', { x: 0, z: 0, yaw: 0 });
+  assert.ok(join(2) && b.id !== a.id);
+});
+
+test('a host is only another player: guests take well formed messages alone', () => {
+  const boat = [1, 0, 0, 0, 0, 0, 0, 10000, 0, 0, 0];
+  assert.deepEqual(readMessage('snapshot', { t: 1, full: true, boats: [boat] }), ['snapshot', { t: 1, full: true, boats: [boat] }]);
+  for (const boats of [null, [[1, 2]], [boat.map(() => null)], Array(99).fill(boat)]) assert.equal(readMessage('snapshot', { t: 1, boats }), null);
+  assert.equal(readMessage('welcome', null), null);
+  assert.equal(readMessage('constructor', {}), null);
+  assert.deepEqual(readMessage('names', [[1, 'x'.repeat(99)], 'junk']), ['names', [[1, 'x'.repeat(16)]]]);
+  assert.equal((readMessage('looks', [[1, { boat: 'ghost' }]]) as ['looks', [number, Look][]])[1][0][1].boat, 'plank');
 });

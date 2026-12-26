@@ -221,8 +221,10 @@ first `docker compose -f .devcontainer/blender-compose.yml config` then delete
 the `deploy.resources` block.
 
 Multiplayer is server-authoritative: `shared/world.ts` holds the `World` (every
-player's boat + passenger game) and `server/multiplayer.ts` steps it at 120 Hz
-and emits snapshots at 20 Hz (`SNAPSHOT_HZ`). `client/net.ts` sends input and receives
+player's boat + passenger game) and `shared/room.ts` steps it at 120 Hz
+and emits snapshots at 20 Hz (`SNAPSHOT_HZ`). `server/multiplayer.ts` carries a room over socket.io;
+`client/peer.ts` carries one from a player's browser over PeerJS (phone > Friends, up to 8 boats, also on
+GitHub Pages). Friends' devices need a direct line: a network that blocks it needs a TURN relay, not set up yet. `client/net.ts` sends input and receives
 snapshots; the client simulates its own boat, corrected by them, and draws the others from them,
 interpolated, and falls back to local simulation when offline.
 

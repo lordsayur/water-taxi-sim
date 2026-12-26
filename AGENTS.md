@@ -28,7 +28,8 @@ Anything to do here and now is a button from `currentPanel()` in `client/main.ts
 **Time of day** follows the device clock unless overridden (`client/daylight.ts`, `setHour`;
 `lightAtNight` for anything that glows). The game is **offline by default**;
 **online multiplayer** is a Settings switch, hidden when `VITE_SERVER` is empty (GitHub Pages,
-`.github/workflows/pages.yml`). Online, the
+`.github/workflows/pages.yml`). **Friends** on the phone needs no server: `client/peer.ts` runs the same
+`Room` (`shared/room.ts`, every multiplayer rule) in the host's browser over PeerJS, joined by code or `?room=CODE`. Online, the
 server owns the world and broadcasts boat snapshots; players share the water
 and see each other's boats (passengers and score stay per-player).
 
@@ -53,6 +54,7 @@ comments.
   middleware in development
 - socket.io — the multiplayer server broadcasts world snapshots over the same
   HTTP server and port
+- PeerJS (loaded on demand) — friends' rooms over WebRTC, no server of ours
 - Vite 6 client — source root `client/`, builds to `dist/`
 - three.js for rendering
 - Physics and world modules in `shared/` are **pure code with no renderer
@@ -125,7 +127,8 @@ dependencies on the host machine — add them to the devcontainer instead.
 - `strict` TypeScript. `npm run typecheck` must stay clean.
 - `shared/net.ts` is the network contract (socket.io message names/payloads).
   Define it before the files that consume it and keep both sides in sync.
-- Multiplayer rule: the server is authoritative and owns `shared/world.ts`;
+- Multiplayer rule: the server (or a friends' room host) is authoritative and owns `shared/world.ts`
+  through `shared/room.ts`;
   the client sends only input and renders snapshots. Never let the client be
   the authority for another player's boat.
 - Default branch is `main`.

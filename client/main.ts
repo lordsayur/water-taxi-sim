@@ -43,7 +43,8 @@ import { VILLAGE_MANIFEST, archLift } from '../shared/villageManifest';
 import { worldCollision, worldDocks, worldLayouts } from '../shared/city';
 import { COURSES, PRIZES, RIVALS, createRace, gridSlot, navGrid, standings, stepRace, type Course, type Race } from '../shared/race';
 import { addMoored, prepareVillage } from './villageScene';
-import { SERVER, connect, type Net } from './net';
+import { SERVER, connect, type Net, type NetHandlers } from './net';
+import { hostRoom, joinRoom, readCode, type RoomHandlers } from './peer';
 import type { SpawnPose } from '../shared/world';
 import { INPUT_HZ, SNAPSHOT_HZ, unpackBoat, type WireSnapshot } from '../shared/net';
 import { Predictor, sample, type Pose } from '../shared/predict';
@@ -1327,7 +1328,8 @@ let camHeading = 0;
 
 // --- Multiplayer -----------------------------------------------------------
 // Offline by default: the boat is simulated right here. Settings switches to online play
-// when the build has a server. Then the server owns the world: this client sends only its input; every boat,
+// when the build has a server, and Friends on the phone opens or joins a room that runs in one
+// player's browser (client/peer.ts), the "server" of everything below. Then the server owns the world: this client sends only its input; every boat,
 // including this player's, is drawn from the snapshots the server broadcasts,
 // interpolated between the SNAPSHOT_HZ updates so motion reads smoothly. Passengers
 // and score stay local (players just share the water). While the server cannot be
@@ -1533,7 +1535,7 @@ function setConnected(next: boolean) {
   }
 }
 
-const goOnline = () => connect({
+const netHandlers: NetHandlers = {
   onWelcome: (id) => {
     myId = id;
     lastInput = ''; // the server has not heard the held throttle yet
@@ -1562,7 +1564,7 @@ const goOnline = () => connect({
     if (onlineBtn) onlineBtn.textContent = 'Multiplayer: server full, try later';
   },
   onStatus: setConnected,
-});
+};
 
 // --- Saved position --------------------------------------------------------
 // The boat's last pose is remembered in localStorage and restored on join, so a
@@ -1699,11 +1701,11 @@ nameInput?.addEventListener('keydown', (e) => {
 });
 
 // The phone: everything that is not driving lives in it, one page per app. null is put away.
-type Page = 'home' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat';
+type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat';
 let phonePage: Page | null = null;
 const phone = document.getElementById('phone')!;
 const phoneTitle = document.getElementById('phone-title')!;
-const TITLES: Record<Page, string> = { home: '', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop' };
+const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop' };
 function openPhone(page: Page | null): void {
   if ((page === 'boat') !== (phonePage === 'boat')) visitYard(page === 'boat');
   phonePage = page;
@@ -1718,6 +1720,7 @@ function openPhone(page: Page | null): void {
   if (page === 'settings' && settingsName) settingsName.value = myName;
   if (page === 'boat') paintYard();
   if (page === 'race') paintRaces();
+  if (page === 'friends') paintFriends();
   if (page === 'rescue') paintRescue();
   if (page === 'ranks') paintRanks();
   mapDrawn = 0;
@@ -2012,7 +2015,7 @@ for (const kind of ['right', 'workshop', 'fuel'] as const) document.getElementBy
   openPhone(null);
 });
 function paintRaces(): void {
-  document.getElementById('race-note')!.textContent = net ? 'Races are offline for now: switch Multiplayer off in Settings.' : 'Three boats wait at each start, between chequered flags. Sail up to join them.';
+  document.getElementById('race-note')!.textContent = net ? `Races are offline for now: ${inRoom ? 'leave the room in Friends' : 'switch Multiplayer off in Settings'}.` : 'Three boats wait at each start, between chequered flags. Sail up to join them.';
   document.getElementById('race-list')!.replaceChildren(...COURSES.map((c) => {
     const card = document.createElement('div');
     card.className = 'race-card';
@@ -2136,25 +2139,102 @@ rotBtn?.addEventListener('click', () => {
 // Multiplayer switch, shown only when this build has a server. The choice is remembered.
 const ONLINE_KEY = 'water-taxi:online';
 const onlineBtn = document.getElementById('settings-online');
-function setOnline(on: boolean): void {
+/** Whether `net` is a friends' room rather than the server. */
+let inRoom = false;
+/** Leave whatever we are on, and go on with `start` (null = offline). */
+function switchNet(start: (() => Net) | null): void {
   savePose(); // the server places the boat from the saved pose, so it stays put
   net?.dispose();
   setConnected(false);
-  if (on) {
+  inRoom = false;
+  if (start) {
     endRace();
     traffic.tow = null;
   }
-  net = on ? goOnline() : null;
+  net = start?.() ?? null;
+}
+function setOnline(on: boolean): void {
+  switchNet(on ? () => connect(netHandlers) : null);
+  roomCode = friendsNote = '';
+  paintFriends();
   if (onlineBtn) onlineBtn.textContent = `Multiplayer: ${on ? 'on' : 'off'}`;
 }
 if (SERVER && onlineBtn) {
   onlineBtn.hidden = false;
   onlineBtn.addEventListener('click', () => {
-    localStorage.setItem(ONLINE_KEY, net ? '0' : '1');
-    setOnline(!net);
+    const on = !net || inRoom;
+    localStorage.setItem(ONLINE_KEY, on ? '1' : '0');
+    setOnline(on);
   });
-  if (localStorage.getItem(ONLINE_KEY) === '1') setOnline(true);
 }
+
+// Friends: a room without a server (client/peer.ts). An invitation is this page with ?room=CODE.
+const friends = (id: string) => document.getElementById(`friends-${id}`)!;
+const codeInput = friends('code') as HTMLInputElement;
+const invited = readCode(new URLSearchParams(location.search).get('room') ?? '');
+let roomCode = '';
+let friendsNote = '';
+function paintFriends(): void {
+  friends('out').hidden = inRoom;
+  friends('in').hidden = !inRoom;
+  friends('invite').hidden = !roomCode;
+  friends('room').textContent = roomCode;
+  friends('leave').textContent = roomCode ? 'Leave the room' : 'Cancel';
+  friends('note').textContent = friendsNote || (inRoom ? (roomCode ? 'Tell your friends this code, or send them the link.' : 'Connecting…') : 'Share the river with friends. One of you opens a room, the others join with its code.');
+}
+function leaveRoom(why = ''): void {
+  setOnline(false);
+  friendsNote = why;
+  paintFriends();
+  history.replaceState(null, '', location.pathname); // so a reload does not go back in
+}
+function enterRoom(open: (h: RoomHandlers) => Net): void {
+  setOnline(false);
+  const end = (why: string) => {
+    leaveRoom(why);
+    say(why, 6);
+  };
+  switchNet(() => open({
+    ...netHandlers,
+    onBusy: () => end('That room is full.'),
+    onEnd: end,
+    onOpen: (code) => {
+      roomCode = code;
+      paintFriends();
+    },
+  }));
+  inRoom = true;
+  paintFriends();
+}
+friends('host').addEventListener('click', () => enterRoom(hostRoom));
+friends('leave').addEventListener('click', () => leaveRoom());
+friends('join').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const code = readCode(codeInput.value);
+  if (code) enterRoom((h) => joinRoom(code, h));
+  else {
+    friendsNote = 'A room code is 5 letters and numbers.';
+    paintFriends();
+  }
+});
+friends('invite').addEventListener('click', async () => {
+  const url = `${location.origin}${location.pathname}?room=${roomCode}`;
+  try {
+    if (navigator.share) await navigator.share({ title: 'Water taxi', text: `Join my river, room ${roomCode}`, url });
+    else {
+      await navigator.clipboard.writeText(url);
+      friendsNote = 'Link copied. Paste it to your friends.';
+    }
+  } catch (e) {
+    if ((e as Error).name !== 'AbortError') friendsNote = `Could not share the link. Give them the code instead.`;
+  }
+  paintFriends();
+});
+if (invited) {
+  codeInput.value = invited;
+  enterRoom((h) => joinRoom(invited, h));
+} else if (SERVER && localStorage.getItem(ONLINE_KEY) === '1') setOnline(true);
+else paintFriends();
 
 // Graphics: auto, high or low, remembered.
 const GFX_KEY = 'water-taxi:graphics';

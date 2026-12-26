@@ -110,6 +110,7 @@
             <button type="button" data-app="ranks"><i style="background: #8a4fb0">🏆</i>Taxis</button>
             <button type="button" data-app="time"><i style="background: #3a5fb0">🌗</i>Time</button>
             <button type="button" data-app="help"><i style="background: #b5862a">❔</i>Help</button>
+            <button type="button" data-app="friends"><i style="background: #1f8fa8">👥</i>Friends</button>
             <button type="button" data-app="rescue"><i style="background: #c8372d">🛟</i>Rescue</button>
           </div>
           <div class="apps dock">
@@ -174,6 +175,23 @@
             <button id="settings-reset-rot" type="button" class="ghost">Level the boat</button>
           </div>
           <div id="settings-offline" class="hint" role="status"></div>
+        </div>
+        <div data-page="friends" hidden>
+          <div id="friends-note" class="hint" role="status"></div>
+          <div id="friends-out">
+            <button id="friends-host" type="button">🛶 Open a room</button>
+            <label for="friends-code">Or join a friend's room</label>
+            <form id="friends-join" class="pair">
+              <input id="friends-code" type="text" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Room code" />
+              <button type="submit">Join</button>
+            </form>
+          </div>
+          <div id="friends-in" hidden>
+            <output id="friends-room" aria-label="Room code"></output>
+            <button id="friends-invite" type="button">🔗 Invite with a link</button>
+            <button id="friends-leave" type="button" class="ghost">Leave the room</button>
+          </div>
+          <div class="hint">Up to 8 boats. The room runs on the device of whoever opened it: if they leave, it closes. Friends' devices connect to each other, so they can see each other's internet address.</div>
         </div>
         <div data-page="rescue" hidden>
           <div id="rescue-note" class="hint"></div>

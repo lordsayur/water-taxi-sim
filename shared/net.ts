@@ -1,7 +1,7 @@
 import type { PlayerSnapshot, SpawnPose, WorldSnapshot } from './world';
 import type { BoatInput, Q, V3 } from './boat';
 import type { Pose } from './predict';
-import type { Look } from './rig';
+import { readLook, type Look } from './rig';
 
 // The wire contract between client and server. Kept tiny and JSON-only so both
 // sides import the same names and can never disagree about a message shape.
@@ -80,6 +80,29 @@ export interface ServerMessages {
   left: { id: number };
   /** No room; the server closes the connection after this. */
   busy: undefined;
+}
+
+/** Boats in a friends' room (client/peer.ts), the host's included: all simulated on the host's device. */
+export const MAX_FRIENDS = 8;
+
+type Message = { [K in keyof ServerMessages]: [K, ServerMessages[K]] }[keyof ServerMessages];
+
+/** A message from a host, who is another player and not our server: only what is well formed. */
+export function readMessage(type: unknown, data: unknown): Message | null {
+  const d = (data ?? {}) as Record<string, unknown>;
+  const pairs = Array.isArray(data) ? data.filter((p): p is [number, unknown] => Array.isArray(p) && Number.isFinite(p[0])).slice(0, MAX_FRIENDS) : [];
+  switch (type) {
+    case 'busy': return ['busy', undefined];
+    case 'welcome':
+    case 'left': return Number.isFinite(d.id) ? [type, { id: d.id as number }] : null;
+    case 'names': return ['names', pairs.map(([id, name]) => [id, String(name).slice(0, 16)])];
+    case 'looks': return ['looks', pairs.map(([id, look]) => [id, readLook(look)])];
+    case 'snapshot': {
+      const ok = Number.isFinite(d.t) && Array.isArray(d.boats) && d.boats.length <= MAX_FRIENDS && d.boats.every((b) => Array.isArray(b) && b.length === 11 && b.every(Number.isFinite));
+      return ok ? ['snapshot', { t: d.t, full: d.full === true, boats: d.boats } as WireSnapshot] : null;
+    }
+  }
+  return null;
 }
 
 export type { WorldSnapshot, BoatInput, SpawnPose };

@@ -40,38 +40,54 @@ export interface Net {
   dispose: () => void;
 }
 
+/** Hand one message from the world's owner to its handler. */
+export function deliver<K extends keyof ServerMessages>(h: NetHandlers, type: K, data: ServerMessages[K]): void {
+  const to: { [T in keyof ServerMessages]: (data: ServerMessages[T]) => void } = {
+    welcome: (m) => h.onWelcome(m.id),
+    snapshot: h.onSnapshot,
+    names: h.onNames,
+    looks: h.onLooks,
+    left: (m) => h.onLeft(m.id),
+    busy: h.onBusy,
+  };
+  to[type](data);
+}
+
+/** Sends one message to the world's owner; `ack` gets the answer. */
+export type Emit = <K extends keyof ClientMessages>(type: K, data: ClientMessages[K], ack?: (value: number) => void) => void;
+
+/** A Net over any line, timing its round trip once a second while `live`. */
+export function netOver(emit: Emit, live: () => boolean, close: () => void): Net {
+  let rtt = -1;
+  const timer = setInterval(() => {
+    if (!live()) return;
+    const sent = performance.now();
+    emit('sync', undefined, () => {
+      const now = (performance.now() - sent) / 1000;
+      rtt = rtt < 0 ? now : rtt + (now - rtt) * 0.2;
+    });
+  }, 1000);
+  return {
+    sendInput: (input) => emit('input', input),
+    sendName: (name) => emit('name', name),
+    sendLook: (look) => emit('look', look),
+    sendSpawn: (pose, done) => emit('spawn', pose, done),
+    rtt: () => Math.max(0, rtt),
+    dispose: () => {
+      clearInterval(timer);
+      close();
+    },
+  };
+}
+
 export function connect(handlers: NetHandlers): Net {
   const socket: Socket = io(SERVER);
   socket.on('connect', () => handlers.onStatus(true));
   socket.on('disconnect', () => handlers.onStatus(false));
-  socket.on('welcome' satisfies keyof ServerMessages, (msg) => handlers.onWelcome(msg.id));
-  socket.on('snapshot' satisfies keyof ServerMessages, (snap) => handlers.onSnapshot(snap));
-  socket.on('names' satisfies keyof ServerMessages, (names) => handlers.onNames(names));
-  socket.on('looks' satisfies keyof ServerMessages, (looks) => handlers.onLooks(looks));
-  socket.on('left' satisfies keyof ServerMessages, (msg) => handlers.onLeft(msg.id));
-  socket.on('busy' satisfies keyof ServerMessages, () => handlers.onBusy());
-
-  let rtt = -1;
-  const measure = () => {
-    if (!socket.connected) return;
-    const sent = performance.now();
-    socket.emit('sync' satisfies keyof ClientMessages, () => {
-      const now = (performance.now() - sent) / 1000;
-      rtt = rtt < 0 ? now : rtt + (now - rtt) * 0.2;
-    });
+  for (const type of ['welcome', 'snapshot', 'names', 'looks', 'left', 'busy'] as const) socket.on(type, (data) => deliver(handlers, type, data));
+  const emit: Emit = (type, data, ack) => {
+    const args = data === undefined ? [] : [data];
+    socket.emit(type, ...args, ...(ack ? [ack] : []));
   };
-  socket.on('connect', measure);
-  const timer = setInterval(measure, 1000);
-
-  return {
-    sendInput: (input) => socket.emit('input' satisfies keyof ClientMessages, input),
-    sendName: (name) => socket.emit('name' satisfies keyof ClientMessages, name),
-    sendLook: (look) => socket.emit('look' satisfies keyof ClientMessages, look),
-    sendSpawn: (pose, done) => socket.emit('spawn' satisfies keyof ClientMessages, pose, done),
-    rtt: () => Math.max(0, rtt),
-    dispose: () => {
-      clearInterval(timer);
-      socket.disconnect();
-    },
-  };
+  return netOver(emit, () => socket.connected, () => socket.disconnect());
 }

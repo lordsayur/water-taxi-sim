@@ -596,7 +596,8 @@ input:focus-visible {
   cursor: default;
 }
 
-#settings-name {
+#settings-name,
+#friends-code {
   min-width: 0;
   padding: 0.5rem 0.7rem;
   border: 1px solid rgba(255, 255, 255, 0.25);
@@ -848,8 +849,26 @@ body.touch #minimap {
 }
 /* iOS zooms the page in on any focused field with text under 16px, and stays there. */
 #name-prompt input,
-#settings-name {
+#settings-name,
+#friends-code {
   font-size: 16px;
+}
+
+/* Friends: the room's code, big enough to read out. */
+:is(#friends-out, #friends-in):not([hidden]) {
+  display: contents;
+}
+#friends-code {
+  text-transform: uppercase;
+}
+#friends-room {
+  font: 750 2.4rem/1.2 var(--type);
+  letter-spacing: 0.18em;
+  text-align: center;
+  user-select: text;
+}
+#friends-room:empty {
+  display: none;
 }
 
 /* Who to take, at the stairs: between the sliders, in place of the guide arrow. */
