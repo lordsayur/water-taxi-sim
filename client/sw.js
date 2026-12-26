@@ -6,7 +6,7 @@ const FILES = ['__FILES__'];
 const known = new Set(FILES.map((f) => new URL(f, self.registration.scope).href));
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'no-cache' })))) /* not the copy the browser may still hold of the last version */.then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -23,7 +23,7 @@ self.addEventListener('fetch', (e) => {
     // The newest page if it comes soon, else the one kept here.
     const kept = () => caches.match('./', { cacheName: CACHE });
     const late = new Promise((r) => setTimeout(r, 4000)).then(kept);
-    const fresh = fetch(request).then((r) => (r.ok ? r : kept().then((k) => k ?? r)), kept);
+    const fresh = fetch(request, { cache: 'no-cache' }).then((r) => (r.ok ? r : kept().then((k) => k ?? r)), kept);
     e.respondWith(Promise.race([fresh, late]).then((r) => r ?? fresh).then((r) => r ?? Response.error()));
     return;
   }

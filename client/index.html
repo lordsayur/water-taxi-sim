@@ -37,7 +37,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Water Taxi" />
-    <link rel="stylesheet" href="./style.css?v=15" />
+    <link rel="stylesheet" href="./style.css?v=17" />
   </head>
   <body>
     <canvas id="app"></canvas>
@@ -63,6 +63,12 @@
       <button id="view-btn" type="button" aria-label="First-person view" aria-pressed="false" title="First-person view (V)">👁️</button>
       <button id="horn-btn" type="button" aria-label="Horn" title="Horn (H)">📣</button>
     </div>
+    <button id="banner" type="button" hidden><i aria-hidden="true"></i><span><b>Water Taxi</b><span id="banner-text"></span></span></button>
+    <dialog id="leave" aria-labelledby="leave-ask">
+      <p id="leave-ask">Open <b id="leave-where"></b> in a new tab?</p>
+      <a id="leave-go" target="_blank" rel="noopener noreferrer">Open</a>
+      <button id="leave-stay" type="button">Stay in the game</button>
+    </dialog>
     <div id="turn" role="status" hidden>🔄 Turn your phone sideways for the best view</div>
     <div id="race-count" aria-live="assertive"></div>
     <div id="loading" role="status">
@@ -92,6 +98,7 @@
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
           <li>After dark, by the real clock (7 pm to 5:30 am), fewer people travel but fares are 1.8 times as much: 🌙 marks them.</li>
+          <li>On foot, the left joystick walks and the right one looks round (keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, and drag to look).</li>
           <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>
           <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
           <li>Your progress is kept on this device only. <b>Backup</b> on the phone shows how to install the game, and copies your progress to carry to another phone.</li>
@@ -123,6 +130,7 @@
           </div>
           <div class="apps dock">
             <button type="button" data-app="map"><i style="background: #2f8f6b">🗺️</i>Map</button>
+            <button type="button" data-app="inbox"><i style="background: #b8433a">🔔</i>Inbox</button>
             <button type="button" data-app="feedback"><i style="background: #24292f">🐞</i>Feedback</button>
             <button type="button" data-app="settings"><i style="background: #66727c">⚙️</i>Settings</button>
           </div>
@@ -187,7 +195,19 @@
             <button id="settings-reset-pos" type="button" class="ghost">Reset position</button>
             <button id="settings-reset-rot" type="button" class="ghost">Level the boat</button>
           </div>
+          <button id="settings-update" type="button" class="ghost">🔄 Get the latest version</button>
+          <div id="settings-version" class="hint" role="status"></div>
           <div id="settings-offline" class="hint" role="status"></div>
+        </div>
+        <div data-page="inbox" hidden>
+          <div id="inbox-list"></div>
+        </div>
+        <div data-page="notice" hidden>
+          <div id="notice-body"></div>
+          <button id="notice-go" type="button" hidden></button>
+        </div>
+        <div data-page="ad" hidden>
+          <div id="ad-body"></div>
         </div>
         <div data-page="keep" hidden>
           <div id="keep-note" class="hint" role="status"></div>
@@ -246,6 +266,7 @@
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
           <li>After dark, by the real clock (7 pm to 5:30 am), fewer people travel but fares are 1.8 times as much: 🌙 marks them.</li>
+          <li>On foot, the left joystick walks and the right one looks round (keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, and drag to look).</li>
           <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>
           <li><kbd>H</kbd> or 📣 sounds the horn. With a speaker on board, <kbd>N</kbd> or 🎵 changes the tune.</li>
           <li>Your progress is kept on this device only. <b>Backup</b> on the phone shows how to install the game, and copies your progress to carry to another phone.</li>
@@ -264,6 +285,8 @@
       <div id="steer" class="thumb" aria-label="Steer">
         <div class="knob"></div>
       </div>
+      <div id="walk-stick" class="stick" aria-label="Walk"><i class="knob"></i><span aria-hidden="true">🚶</span></div>
+      <div id="look-stick" class="stick" aria-label="Look round"><i class="knob"></i><span aria-hidden="true">👀</span></div>
     </div>
     <script type="module" src="./main.ts"></script>
   </body>

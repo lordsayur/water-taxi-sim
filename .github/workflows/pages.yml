@@ -73,3 +73,22 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+  # A release for every push that went live. Its notes are the newest entry of client/releases.json,
+  # which players read in the Inbox too; a push that adds no entry gets its commits listed instead.
+  release:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          tag="v$(jq -r '.[0].version' client/releases.json)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag-build.$GITHUB_RUN_NUMBER" --target "$GITHUB_SHA" --generate-notes
+          else
+            jq -r '.[0].notes[] | "- " + .' client/releases.json > notes.md
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag: $(jq -r '.[0].title' client/releases.json)" --notes-file notes.md
+          fi

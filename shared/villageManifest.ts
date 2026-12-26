@@ -4,7 +4,7 @@ import type { Dock } from './docks';
 import type { Village } from './village';
 import { DECK_Y, measure, modelToWorld, pillarColliders, scaleFor, stairFor, stairWall, type Collider, type Wall, type WorldStair } from './prefabs';
 import type { BuildingPoint, DockLayout } from './game';
-import { ISLANDS, JONG_BATU_ROCKS, RIPAS_PIERS } from './islands';
+import { BILLBOARDS, ISLANDS, JONG_BATU_ROCKS, RIPAS_PIERS, boardPosts } from './islands';
 import { receiverFor } from './receivers';
 
 // The baked village: assets/blender/organisms/village_<i>.blend is the source of truth,
@@ -89,7 +89,7 @@ export function villageCollision(m: VillageManifest = VILLAGE_MANIFEST): {
   walls: Wall[];
   stairs: (WorldStair | null)[];
 } {
-  const colliders: Collider[] = [...ISLANDS, ...RIPAS_PIERS, ...JONG_BATU_ROCKS];
+  const colliders: Collider[] = [...ISLANDS, ...RIPAS_PIERS, ...JONG_BATU_ROCKS, ...BILLBOARDS.flatMap(boardPosts)];
   const walls: Wall[] = [];
   for (const inst of m.instances) {
     colliders.push(...pillarColliders(inst.model, inst.x, inst.z, inst.yaw));

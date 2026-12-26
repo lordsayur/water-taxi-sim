@@ -50,6 +50,19 @@ export const RIPAS_PIERS: Collider[] = [
   ),
 ];
 
+/** Billboards: `yaw` is the way one face looks, the other looks back. `land` ones stand on the promenade. */
+export interface Billboard { x: number; z: number; yaw: number; land?: boolean }
+export const BILLBOARDS: Billboard[] = [
+  { x: -307, z: 187, yaw: 1.2, land: true },
+  { x: -58, z: -168, yaw: -0.75 },
+  { x: 246, z: 44, yaw: -1.1 },
+];
+/** The picture, and how high its lower edge stands, metres. */
+export const BOARD = { width: 18, height: 9, foot: 5 };
+/** The two posts of a board, as a hull meets them. */
+export const boardPosts = ({ x, z, yaw }: Billboard): Collider[] =>
+  [-0.32, 0.32].map((k) => ({ x: x + Math.cos(yaw) * BOARD.width * k, z: z - Math.sin(yaw) * BOARD.width * k, r: 0.8 }));
+
 /** The sailable circle: the boat is turned back at its rim. */
 export const WORLD_CENTER: [number, number] = [150, 20];
 export const WORLD_RADIUS = 480;

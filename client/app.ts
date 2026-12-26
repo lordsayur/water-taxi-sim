@@ -1,4 +1,5 @@
 import { STEPS, deviceOf } from './keep';
+import { VERSION } from './news';
 
 // The game as an app: kept on the device by client/sw.js so it plays with no signal, put on the
 // home screen from Backup on the phone, and turned sideways on a phone.
@@ -15,6 +16,9 @@ let offer: InstallPrompt | null = null;
 /** Whether it is worth asking the player to install: not when they have, nor on a computer that cannot. */
 export const installable = (): boolean => device !== 'app' && (device !== 'desktop' || !!offer);
 
+/** Whether the game runs from the home screen. */
+export const installed = device === 'app';
+
 /** Fill in how safe the progress is here, and how to install the game on this device. */
 export async function paintInstall(): Promise<void> {
   const steps = offer ? [] : STEPS[device];
@@ -27,14 +31,72 @@ export async function paintInstall(): Promise<void> {
     : `⚠️ Your money and boats are kept only in this browser. Clearing its data deletes them${device === 'apple' ? ', and so can a week without playing' : ''}. Installing the game keeps them safer.`;
 }
 
-export function setUpApp(): void {
+/** A newer version than the one running is on this device, waiting for a reload. */
+export let updateReady = false;
+/** Whether the version kept by the worker is not the one this page is made of. */
+async function outdated(): Promise<boolean> {
+  const mine = [...document.querySelectorAll<HTMLScriptElement | HTMLLinkElement>('script[src], link[rel="stylesheet"]')].map((e) => ('src' in e ? e.src : e.href));
+  const [kept] = (await caches.keys()).filter((k) => k.startsWith('water-taxi-')).slice(-1);
+  if (!kept) return false;
+  const cache = await caches.open(kept);
+  return (await Promise.all(mine.map((u) => cache.match(u, { ignoreVary: true })))).some((r) => !r);
+}
+/** Look for a new version when the game comes back into sight, and now and then: an installed app may stay open for days. */
+const LOOK_EVERY = 30 * 60e3;
+function watchForUpdates(reg: ServiceWorkerRegistration, onUpdate: () => void): void {
+  let looked = Date.now();
+  const look = () => {
+    if (document.hidden || Date.now() - looked < 60e3) return;
+    looked = Date.now();
+    void reg.update().catch(() => {}); // no signal: another time
+  };
+  document.addEventListener('visibilitychange', look);
+  setInterval(look, LOOK_EVERY);
+  navigator.serviceWorker.addEventListener('controllerchange', async () => {
+    if (updateReady || !(await outdated())) return;
+    updateReady = true;
+    paintUpdate();
+    onUpdate();
+  });
+}
+function paintUpdate(): void {
+  document.body.classList.toggle('update', updateReady);
+  el('settings-update').textContent = updateReady ? '✨ Update to the new version' : '🔄 Get the latest version';
+  el('settings-version').textContent = `Version ${VERSION} (${/-([\w-]+)\.js/.exec(import.meta.url)?.[1] ?? 'in development'})`;
+}
+/** Throw away the kept copy of the game and fetch it all again. The player's progress is not in there. */
+export async function forceUpdate(): Promise<void> {
+  const button = el('settings-update') as HTMLButtonElement;
+  const note = el('settings-version');
+  button.disabled = true;
+  note.textContent = 'Fetching the latest version…';
+  try {
+    // First make sure there is something to fetch it from: without a signal the kept copy is all there is.
+    if (!(await fetch('./sw.js', { cache: 'no-store', signal: AbortSignal.timeout(8000) })).ok) throw new Error('no answer');
+  } catch {
+    button.disabled = false;
+    note.textContent = 'No internet just now. The game you have still works: try again later.';
+    return;
+  }
+  try {
+    await (await navigator.serviceWorker?.getRegistration())?.unregister();
+    if ('caches' in window) await Promise.all((await caches.keys()).filter((k) => k.startsWith('water-taxi-')).map((k) => caches.delete(k)));
+    await fetch('./', { cache: 'reload' }); // past the browser's own copy of the page
+  } catch { /* the reload asks for the newest page all the same */ }
+  location.reload();
+}
+
+/** `onUpdate` is called once, when a new version is ready. */
+export function setUpApp(onUpdate: () => void): void {
+  paintUpdate();
+  el('settings-update').addEventListener('click', () => void (updateReady ? location.reload() : forceUpdate()));
   // Ask the browser not to clear us out when space runs short. Firefox would put up a question, so there it waits for a tap.
   const persist = () => void navigator.storage?.persist?.().then(paintInstall, () => {});
   if (!/Firefox/.test(navigator.userAgent)) persist();
 
   const store = el('settings-offline');
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => { store.textContent = 'This browser cannot keep the game for offline play.'; });
+    navigator.serviceWorker.register('./sw.js').then((reg) => watchForUpdates(reg, onUpdate), () => { store.textContent = 'This browser cannot keep the game for offline play.'; });
     store.textContent = 'Saving the game for offline play…';
     void navigator.serviceWorker.ready.then(() => { store.textContent = '✓ Saved on this device: it plays without internet.'; });
   }

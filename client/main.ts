@@ -27,7 +27,10 @@ import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
 import { BASE_BOAT, HELM, LAMP, LIVERIES, SPOT, aboard, buildBoat, facing, lines, optionsOf, seatsOf, setBeam, type Boat } from './boatModel';
 import { buildHome } from './home';
 import { HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, toWorld, walk, type Walker } from '../shared/home';
-import { installable, paintInstall, setUpApp } from './app';
+import { installable, installed, paintInstall, setUpApp, updateReady } from './app';
+import { addBillboards, type Ad } from './billboards';
+import { INSTALL_ID, isRead, loadNotices, markRead, type Notice } from './news';
+import { setUpLeaving, showHtml } from './pane';
 import { packSave, readSave } from './keep';
 import { TUNES, honk, makeRadio } from './radio';
 import { makeSplash } from './splash';
@@ -105,6 +108,7 @@ async function loadVillage(): Promise<void> {
 }
 addLandmarks(scene);
 addServices(scene);
+const billboards = addBillboards(scene);
 const home = buildHome(scene);
 const setHoops = makeHoops(scene);
 const showStarts = makeStarts(scene, COURSES.map((c) => c.start));
@@ -362,6 +366,8 @@ addEventListener('keyup', (e) => held.delete(e.code));
 // blended into the throttle/steer the frame loop already computes.
 const isTouch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
 const touchInput = { throttle: 0, steer: 0 };
+/** The joysticks used on foot, -1 to 1: x right, y down. */
+const sticks = { walk: { x: 0, y: 0 }, look: { x: 0, y: 0 } };
 const DEADZONE = 0.12;
 if (isTouch) {
   document.body.classList.add('touch');
@@ -412,6 +418,39 @@ if (isTouch) {
 
   slider('throttle', 'y');
   slider('steer', 'x');
+
+  // On foot: a joystick for each thumb.
+  for (const [id, out] of [['walk-stick', sticks.walk], ['look-stick', sticks.look]] as const) {
+    const pad = document.getElementById(id)!;
+    const knob = pad.querySelector<HTMLElement>('.knob')!;
+    let pointer: number | null = null;
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      const box = pad.getBoundingClientRect();
+      const reach = (box.width - knob.offsetWidth) / 2;
+      const [dx, dy] = [(e.clientX - box.left - box.width / 2) / reach, (e.clientY - box.top - box.height / 2) / reach];
+      const far = Math.hypot(dx, dy);
+      const k = far > 1 ? 1 / far : 1;
+      knob.style.transform = `translate(${dx * k * reach}px, ${dy * k * reach}px)`;
+      const push = Math.max(0, (Math.min(1, far) - DEADZONE) / (1 - DEADZONE)); // from nothing at the edge of the dead zone
+      Object.assign(out, far ? { x: (dx / far) * push, y: (dy / far) * push } : { x: 0, y: 0 });
+    };
+    const release = () => {
+      pointer = null;
+      knob.style.transform = '';
+      Object.assign(out, { x: 0, y: 0 });
+    };
+    pad.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (pointer !== null) return;
+      pointer = e.pointerId;
+      pad.setPointerCapture(pointer);
+      move(e);
+    });
+    pad.addEventListener('pointermove', move);
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pad.addEventListener(ev, (e) => { if (e.pointerId === pointer) release(); });
+    pad.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
 }
 
 const layouts = worldLayouts();
@@ -862,6 +901,9 @@ function currentPanel(): Panel | null {
   const vests = vestButton();
   if (!vests.length) waved.delete('vests');
   if (vests.length && game.docked === null && !waved.has('vests')) return { title: 'Passengers without a vest', note: 'The river police fine for it', buttons: [...vests, { label: 'Not now', act: () => void waved.add('vests') }] };
+  if (updateReady && speed < 3 && !game.aboard.length && !net && !waved.has('update')) {
+    return { title: '✨ New version ready', note: 'It takes a few seconds. Your boats and money stay', buttons: [{ label: 'Update now', act: () => location.reload() }, { label: 'Later', act: () => void waved.add('update') }] };
+  }
   if (speed < 3 && !game.aboard.length && nudging()) {
     return { title: '📲 Keep your boats and money safe', note: 'They are kept only in this browser. Install the game so they are not cleared', buttons: [{ label: 'Show me how', act: () => { nudged(); openPhone('keep'); } }, { label: 'Not now', act: nudged }] };
   }
@@ -1792,11 +1834,11 @@ nameInput?.addEventListener('keydown', (e) => {
 });
 
 // The phone: everything that is not driving lives in it, one page per app. null is put away.
-type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat' | 'garage' | 'keep';
+type Page = 'home' | 'friends' | 'map' | 'race' | 'ranks' | 'time' | 'settings' | 'help' | 'feedback' | 'report' | 'rescue' | 'boat' | 'garage' | 'keep' | 'inbox' | 'notice' | 'ad';
 let phonePage: Page | null = null;
 const phone = document.getElementById('phone')!;
 const phoneTitle = document.getElementById('phone-title')!;
-const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop', garage: 'My boats', keep: 'Keep my progress' };
+const TITLES: Record<Page, string> = { home: '', friends: 'Play with friends', map: 'Map', race: 'Boat races', ranks: 'Taxis today', time: 'Time and weather', settings: 'Settings', help: 'How to play', feedback: 'Feedback', report: 'Your message', rescue: 'River rescue', boat: 'Workshop', garage: 'My boats', keep: 'Keep my progress', inbox: 'Inbox', notice: 'Message', ad: 'Advertisement' };
 function openPhone(page: Page | null): void {
   if ((page === 'boat') !== (phonePage === 'boat')) visitYard(page === 'boat');
   phonePage = page;
@@ -1815,6 +1857,7 @@ function openPhone(page: Page | null): void {
     keepSay('');
     void paintInstall();
   }
+  if (page === 'inbox') paintInbox();
   if (page === 'race') paintRaces();
   if (page === 'friends') paintFriends();
   if (page === 'rescue') paintRescue();
@@ -1823,9 +1866,78 @@ function openPhone(page: Page | null): void {
 }
 document.getElementById('phone-btn')?.addEventListener('click', () => openPhone(phonePage ? null : 'home'));
 document.getElementById('phone-close')?.addEventListener('click', () => openPhone(null));
-document.getElementById('phone-back')?.addEventListener('click', () => openPhone(phonePage === 'report' ? 'feedback' : phonePage === 'boat' ? null : 'home'));
+document.getElementById('phone-back')?.addEventListener('click', () => openPhone(phonePage === 'report' ? 'feedback' : phonePage === 'notice' ? 'inbox' : phonePage === 'boat' || phonePage === 'ad' ? null : 'home'));
 document.getElementById('phone-home')?.addEventListener('click', () => openPhone(phonePage === 'home' ? null : 'home'));
 for (const b of phone.querySelectorAll<HTMLElement>('[data-app]')) b.addEventListener('click', () => openPhone(b.dataset.app as Page));
+
+// Billboards: a tap on one, as against a drag to look round, opens it on the phone.
+setUpLeaving();
+const adBody = document.getElementById('ad-body')!;
+function openAd(ad: Ad): void {
+  showHtml(adBody, ad.html);
+  openPhone('ad');
+  phoneTitle.textContent = ad.title;
+  adBody.closest('.phone-screen')!.scrollTop = 0;
+}
+const pointing = new THREE.Raycaster();
+let pressed: { id: number; x: number; y: number; at: number } | null = null;
+canvas.addEventListener('pointerdown', (e) => { pressed = pressed ? null : { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp }; }); // two fingers are a pinch
+canvas.addEventListener('pointercancel', () => { pressed = null; });
+canvas.addEventListener('pointerup', (e) => {
+  const p = pressed;
+  pressed = null;
+  if (!p || p.id !== e.pointerId || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10 || e.timeStamp - p.at > 500) return;
+  pointing.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
+  const ad = billboards.hit(pointing);
+  if (ad) openAd(ad);
+});
+
+// The inbox (client/news.ts), and the banner that drops in for the newest message not read yet.
+let notices: Notice[] = [];
+const banner = document.getElementById('banner')!;
+const markUnread = () => document.body.classList.toggle('unread', notices.some((n) => !isRead(n)));
+function paintInbox(): void {
+  document.getElementById('inbox-list')!.replaceChildren(...notices.map((n) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `ghost mail${isRead(n) ? '' : ' new'}`;
+    const [icon, title, date] = [document.createElement('i'), document.createElement('b'), document.createElement('span')];
+    icon.textContent = n.icon;
+    title.textContent = n.title;
+    date.textContent = `${isRead(n) ? '' : 'New · '}${new Date(`${n.date}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+    b.append(icon, title, date);
+    b.addEventListener('click', () => openNotice(n));
+    return b;
+  }));
+}
+function openNotice(n: Notice): void {
+  banner.hidden = true;
+  markRead(n.id);
+  markUnread();
+  showHtml(document.getElementById('notice-body')!, `<h2></h2>${n.html}`);
+  document.getElementById('notice-body')!.shadowRoot!.querySelector('h2')!.textContent = n.title;
+  const go = document.getElementById('notice-go')!;
+  go.hidden = !n.go;
+  go.textContent = n.go?.label ?? '';
+  go.onclick = () => openPhone(n.go!.page);
+  openPhone('notice');
+  phone.querySelector('.phone-screen')!.scrollTop = 0;
+}
+async function setUpInbox(): Promise<void> {
+  notices = (await loadNotices().catch(() => [])).filter((n) => !(installed && n.id === INSTALL_ID));
+  markUnread();
+  const fresh = notices.find((n) => !isRead(n));
+  if (!fresh) return;
+  banner.querySelector('i')!.textContent = fresh.icon;
+  document.getElementById('banner-text')!.textContent = fresh.title;
+  banner.onclick = () => openNotice(fresh);
+  const drop = () => {
+    if (promptOpen || phonePage) return void setTimeout(drop, 1500); // not over the welcome or the phone
+    banner.hidden = false;
+    setTimeout(() => { banner.hidden = true; }, 9000);
+  };
+  setTimeout(drop, 2500);
+}
 
 // Feedback: a form on the phone, posted to GitHub by a Worker (server/feedback.ts) so nobody needs an account.
 // Without one (VITE_FEEDBACK empty, as in dev) the buttons stay links to GitHub's own forms.
@@ -2785,7 +2897,7 @@ function moor(): void {
   ashore = { w, yaw: Math.PI, gone: 0, y: w.y };
   setWaypoints(waypoints.filter((q) => q.name !== 'Home'));
   goAshore(true);
-  say(isTouch ? 'Left slider walks, right slider turns, drag to look' : 'W and S walk, A and D turn, drag to look', 6);
+  say(isTouch ? 'Left joystick walks, right one looks round' : 'W and S walk, A and D turn, drag to look', 6);
 }
 /** Set off from the jetty, in this boat or another of hers. */
 function castOff(key: HullKey = rig.boat): void {
@@ -2810,8 +2922,21 @@ function goAshore(on: boolean): void {
   document.body.classList.toggle('ashore', on);
 }
 function stepAshore(a: Ashore, dt: number, throttle: number, steer: number): void {
+  const { walk: go, look: turn } = sticks;
+  orbit.yaw -= turn.x * dt * 2.6;
+  orbit.pitch = Math.min(orbitControl.limits.maxPitch, Math.max(orbitControl.limits.minPitch, orbit.pitch + turn.y * dt * 1.6));
+  const push = Math.hypot(go.x, go.y);
+  if (push > 0) {
+    // Walk where the stick points on the screen: turn that way, and leave the view where it is.
+    const off = orbit.yaw - Math.atan2(go.x, -go.y);
+    const k = Math.atan2(Math.sin(off), Math.cos(off)) * (1 - Math.exp(-dt * 12));
+    a.yaw += k;
+    orbit.yaw -= k;
+    throttle = push;
+    steer = 0;
+  } else if (turn.x || turn.y) steer = 0;
   a.yaw -= steer * dt * 2.1;
-  if (throttle > 0) {
+  if (throttle > 0 && !push) {
     // One walks the way one looks.
     const k = Math.atan2(Math.sin(orbit.yaw), Math.cos(orbit.yaw)) * (1 - Math.exp(-dt * 3));
     a.yaw += k;
@@ -2940,10 +3065,11 @@ async function start(): Promise<void> {
   await Promise.race([compile(), new Promise((r) => setTimeout(r, 15_000))]);
   last = performance.now() / 1000;
   renderer.setAnimationLoop(frame);
+  void setUpInbox();
   const splash = document.getElementById('loading')!;
   loadBar.style.scale = '1 1';
   splash.classList.add('gone');
   setTimeout(() => splash.remove(), 700);
 }
-setUpApp();
+setUpApp(() => say('✨ A new version is ready: stop to update, or see Settings', 6));
 void start();

@@ -1,0 +1,33 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import releases from '../client/releases.json' with { type: 'json' };
+import { loadNotices } from '../client/news';
+import { BILLBOARDS, BOARD, ISLANDS, boardPosts } from '../shared/islands';
+import { worldCollision, worldDocks } from '../shared/city';
+import { COURSES } from '../shared/race';
+import { HOME_GATE } from '../shared/home';
+
+test('releases are in order, and each is a message of its own', async () => {
+  const number = (v: string) => v.split('.').map(Number).reduce((a, n) => a * 1000 + n, 0);
+  for (const [i, r] of releases.entries()) {
+    assert.match(r.version, /^\d+\.\d+\.\d+$/);
+    assert.match(r.date, /^\d{4}-\d\d-\d\d$/);
+    assert.ok(r.title && r.notes.length);
+    if (i) assert.ok(number(releases[i - 1].version) > number(r.version), 'newest first');
+  }
+  const notices = await loadNotices();
+  assert.equal(new Set(notices.map((n) => n.id)).size, notices.length);
+});
+
+test('billboards stand clear of docks, races, islands and everything built', () => {
+  const { colliders } = worldCollision();
+  for (const b of BILLBOARDS) {
+    const posts = boardPosts(b);
+    const off = (x: number, z: number) => Math.hypot(x - b.x, z - b.z);
+    for (const c of colliders) if (!posts.some((p) => p.x === c.x && p.z === c.z)) assert.ok(off(c.x, c.z) > c.r + BOARD.width / 2 + (b.land ? 0 : 8), `board at ${b.x}, ${b.z} is by ${c.x.toFixed(0)}, ${c.z.toFixed(0)}`);
+    for (const i of ISLANDS) assert.ok(off(i.x, i.z) > i.r + 14);
+    for (const d of worldDocks()) assert.ok(off(d.pos[0], d.pos[2]) > 25, d.name);
+    for (const c of COURSES) for (const g of [c.start, ...c.gates]) assert.ok(off(g.x, g.z) > 28, c.name);
+    assert.ok(off(HOME_GATE.x, HOME_GATE.z) > 40);
+  }
+});

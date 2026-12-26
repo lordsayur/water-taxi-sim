@@ -11,7 +11,7 @@ const offline = (): Plugin => ({
   apply: 'build',
   enforce: 'post',
   generateBundle(_, bundle) {
-    const extra = readdirSync(resolve(root, 'public')).filter((f) => /^icon-|webmanifest$/.test(f));
+    const extra = readdirSync(resolve(root, 'public')).filter((f) => /^(icon|ad)-|webmanifest$/.test(f));
     const files = [...Object.keys(bundle).filter((f) => !/\.(html|map)$/.test(f)), ...extra];
     const hash = createHash('sha256');
     for (const f of Object.values(bundle)) hash.update(f.fileName).update(f.type === 'asset' ? f.source : f.code);

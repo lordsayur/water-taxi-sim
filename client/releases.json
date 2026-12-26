@@ -1,0 +1,26 @@
+[
+  {
+    "version": "1.1.0",
+    "date": "2026-12-26",
+    "title": "Joysticks, billboards and messages",
+    "notes": [
+      "On foot, two joysticks: the left one walks, the right one looks round.",
+      "Billboards by the river. Tap one to see it on your phone.",
+      "Inbox on the phone: messages, and what is new in each version.",
+      "The game tells you when a new version is ready. Settings has a button to get it at once.",
+      "Upright phones: the speed is no longer hidden behind the buttons."
+    ]
+  },
+  {
+    "version": "1.0.0",
+    "date": "2026-12-26",
+    "title": "A home and more boats",
+    "notes": [
+      "A house on your own island: moor, step ashore and look round. The map has a Go home button.",
+      "New boats, up to a regatta perahu with a crew of paddlers. Those you do not use wait at your jetty.",
+      "See through your own eyes with 👁️.",
+      "Darker nights, with fewer customers who pay more.",
+      "Backup on the phone carries your progress to another phone or to the installed app."
+    ]
+  }
+]
