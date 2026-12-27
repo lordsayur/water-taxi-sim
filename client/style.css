@@ -1638,6 +1638,10 @@ body.touch.ashore #toots {
 #leave p {
   margin: 0 0 0.9rem;
 }
+#leave-note {
+  font-size: 14px;
+  opacity: 0.85;
+}
 #leave :is(a, button) {
   display: block;
   box-sizing: border-box;
@@ -2010,6 +2014,36 @@ body.yard #yard-view {
   width: min(3.1rem, 100%);
   height: auto;
   aspect-ratio: 1;
+}
+#phone-title button {
+  min-height: 2.5rem;
+  padding: 0 0.8rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+#phone #waktu:not([hidden]) {
+  height: 100%;
+}
+#waktu iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0.9rem;
+}
+/* Too low a frame and the site leaves out the day's times: show it smaller on a phone. */
+@media (max-height: 480px) {
+  #waktu {
+    overflow: hidden;
+  }
+  #waktu iframe {
+    width: calc(100% / 0.72);
+    height: calc(100% / 0.72);
+    transform: scale(0.72);
+    transform-origin: 0 0;
+  }
 }
 /* Messages. */
 #phone [data-page='chat'] {

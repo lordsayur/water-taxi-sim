@@ -97,6 +97,45 @@ export function makeRadio(ctx: AudioContext): { play: (tune: Tune | null) => voi
   };
 }
 
+/** A siren, the police's or the assistance launch's. Call `play` every frame with how loud, 0 (off) to 1: it wails for a while, then
+ * yelps for a while, through the small hard horn on her roof, and comes back off the far bank. */
+export function makeSiren(ctx: AudioContext): { play: (loud: number) => void } {
+  const [voice, twin] = [note(ctx, 'sawtooth', 960), note(ctx, 'square', 960)];
+  twin.detune.value = 9;
+  // The tone rides up and down on a slow or a fast wave.
+  const [sway, reach] = [note(ctx, 'triangle', 0.25), ctx.createGain()];
+  reach.gain.value = 420;
+  sway.connect(reach);
+  const [horn, air, volume, echo, far] = [ctx.createBiquadFilter(), ctx.createBiquadFilter(), ctx.createGain(), ctx.createDelay(1), ctx.createGain()];
+  Object.assign(horn, { type: 'bandpass' });
+  horn.frequency.value = 1500;
+  horn.Q.value = 0.9;
+  air.type = 'lowpass';
+  air.frequency.value = 3400;
+  volume.gain.value = 0;
+  echo.delayTime.value = 0.34;
+  far.gain.value = 0.22;
+  for (const o of [voice, twin]) {
+    reach.connect(o.frequency);
+    o.connect(horn);
+    o.start();
+  }
+  sway.start();
+  horn.connect(air).connect(volume).connect(ctx.destination);
+  volume.connect(echo).connect(far).connect(ctx.destination);
+  let since: number | null = null;
+  return {
+    play(loud) {
+      const now = ctx.currentTime;
+      since = loud > 0 ? since ?? now : null;
+      volume.gain.setTargetAtTime(loud * 0.15, now, 0.05);
+      if (since === null) return;
+      const yelp = (now - since) % 12 > 8;
+      sway.frequency.setTargetAtTime(yelp ? 3.2 : 0.25, now, 0.02);
+    },
+  };
+}
+
 /** Two trumpets on the bow. */
 export function honk(ctx: AudioContext): void {
   const [f, g, now] = [ctx.createBiquadFilter(), ctx.createGain(), ctx.currentTime];

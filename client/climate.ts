@@ -50,6 +50,51 @@ export function makeRain(scene: THREE.Scene): (t: number, eye: THREE.Vector3, am
   };
 }
 
+/** A brahminy kite, the red-brown and white one over the river, for the player to be. `flap` beats her wings: -1 to 1. */
+export function buildKite(): { root: THREE.Group; flap: (k: number) => void } {
+  const [RED, DARK, WHITE] = ['#a04e22', '#3a2016', '#f6f2ea'];
+  const root = new THREE.Group();
+  root.rotation.order = 'YXZ';
+  const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
+  const s = new Solid();
+  s.ball([0, 0, -0.05], 0.17, RED, [0.9, 0.85, 2.3], 12);
+  s.ball([0, 0.03, 0.27], 0.14, WHITE, [0.95, 0.9, 1.5], 12);
+  s.ball([0, 0.08, 0.47], 0.105, WHITE, [0.95, 0.95, 1.15], 12);
+  s.rod([0, 0.075, 0.56], [0, 0.03, 0.68], 0.036, 0.006, '#d9b84a', 8);
+  for (const e of [-1, 1]) {
+    s.ball([e * 0.075, 0.11, 0.53], 0.018, '#14100c', [1, 1, 1], 6);
+    s.rod([e * 0.06, -0.12, -0.15], [e * 0.06, -0.15, -0.36], 0.02, 0.014, '#d9b84a', 5);
+  }
+  for (let i = -2; i <= 2; i++) s.quad([i * 0.035 - 0.05, 0.01, -0.36], [i * 0.035 + 0.05, 0.01, -0.36], [i * 0.1 + 0.055, 0, -0.84 + Math.abs(i) * 0.04], [i * 0.1 - 0.055, 0, -0.84 + Math.abs(i) * 0.04], i % 2 ? '#b8622e' : RED);
+  root.add(s.mesh(paint));
+  const wings = [-1, 1].map((e) => {
+    const inner = new THREE.Group();
+    const outer = new THREE.Group();
+    inner.position.set(e * 0.08, 0.05, 0);
+    outer.position.x = e * 0.6;
+    const [a, b] = [new Solid(), new Solid()];
+    a.quad([0, 0, 0.22], [0, 0, -0.26], [e * 0.6, 0, -0.32], [e * 0.6, 0.02, 0.27], RED);
+    a.rod([0, 0, 0.2], [e * 0.6, 0.01, 0.26], 0.04, 0.03, RED, 6);
+    b.quad([0, 0.02, 0.27], [0, 0, -0.32], [e * 0.4, 0, -0.2], [e * 0.42, 0.01, 0.2], '#b8622e');
+    b.rod([0, 0.01, 0.26], [e * 0.42, 0.01, 0.19], 0.03, 0.015, RED, 6);
+    // Fingers: the dark quills at the tip.
+    for (let i = 0; i < 5; i++) b.quad([e * 0.38, 0.004, 0.19 - i * 0.08], [e * 0.38, 0.004, 0.11 - i * 0.08], [e * (0.86 - i * 0.05), 0, -0.02 - i * 0.1], [e * (0.87 - i * 0.05), 0, 0.04 - i * 0.1], DARK);
+    outer.add(b.mesh(paint));
+    inner.add(a.mesh(paint), outer);
+    root.add(inner);
+    return { e, inner, outer };
+  });
+  return {
+    root,
+    flap(k) {
+      for (const { e, inner, outer } of wings) {
+        inner.rotation.z = e * (0.12 + k * 0.5);
+        outer.rotation.z = e * (-0.1 + k * 0.4);
+      }
+    },
+  };
+}
+
 /** Egrets in loose flocks and a pair of brown kites, circling wherever the boat goes. */
 export function makeBirds(scene: THREE.Scene): (t: number, x: number, z: number, day: number) => void {
   const s = new Solid();

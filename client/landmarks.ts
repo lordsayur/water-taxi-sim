@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { addCity, cityPalms, floodlit } from './city';
-import { YAYASAN } from '../shared/city';
+import { addCity, floodlit } from './city';
+import { MOSQUE, cityPalms } from '../shared/city';
 import { ISLANDS, QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
 import { buildJongBatu } from './jongBatu';
 import { HOME_TREES, ISLET, ISLET_PROFILE, isletY, YARD, toWorld } from '../shared/home';
+import { DECK_Y } from '../shared/prefabs';
 import { Solid, type V } from './solid';
 import { leafy } from './weather';
 
@@ -155,7 +156,6 @@ function plant(scene: THREE.Scene, make: (far?: boolean) => THREE.BufferGeometry
 
 const BANK = WORLD_RADIUS + 14; // where the shore starts, from the world's centre
 /** The city side: the mosque's direction from the world's centre, where hills give way. */
-export const MOSQUE = { x: -440, z: YAYASAN.z };
 const cityAngle = Math.atan2(MOSQUE.z - WORLD_CENTER[1], MOSQUE.x - WORLD_CENTER[0]);
 const cityness = (a: number) => Math.exp(-((Math.atan2(Math.sin(a - cityAngle), Math.cos(a - cityAngle)) / 0.26) ** 2));
 
@@ -169,6 +169,14 @@ function hillHeight(a: number, d: number): number {
 
 /** Whether the city's flat ground (client/city.ts) covers a point, `inset` metres in from its sides. */
 const inCity = (x: number, z: number, inset = 0) => x < QUAY.x + 20 && x > QUAY.back + inset * 2 && z > QUAY.z0 + inset && z < QUAY.z1 - inset;
+
+/** How high the land stands, 0 over the river: for whoever flies there. */
+export function landHeight(x: number, z: number): number {
+  if (inCity(x, z)) return x < QUAY.x ? DECK_Y : 0;
+  const [dx, dz] = [x - WORLD_CENTER[0], z - WORLD_CENTER[1]];
+  const d = Math.hypot(dx, dz) - BANK;
+  return d < 0 ? 0 : hillHeight(Math.atan2(dz, dx), d) * (d > 200 ? 0.5 : 1);
+}
 
 function land(scene: THREE.Scene, trees: Trees): void {
   const [N, rows] = [260, [-10, 0, 8, 26, 50, 80, 115, 150, 200, 300]];

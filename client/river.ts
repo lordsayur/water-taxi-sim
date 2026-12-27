@@ -7,7 +7,8 @@ import { SHIP } from '../shared/traffic';
 import { DECK_Y } from '../shared/prefabs';
 import { WORLD_CENTER } from '../shared/islands';
 import { HULLS } from '../shared/rig';
-import { HELM, helmOf, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
+import { aboard, helmOf, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
+import { POLICE, assistance, onDuty, type Beacon } from './patrol';
 import { buildPerson } from './people';
 import { PAINT, Solid, baked, place, type V } from './solid';
 import { lightAtNight } from './weather';
@@ -18,18 +19,19 @@ import { lightAtNight } from './weather';
 export type CraftKind = 'taxi' | 'fisher' | 'police' | 'launch' | 'racer' | 'regatta' | 'jetski';
 export interface Craft {
   root: THREE.Group;
-  /** Turns the blue or orange light, if she has one. */
-  beacon: THREE.Mesh | null;
+  /** Works her blue or orange lamps, if she has any. */
+  beacon: Beacon | null;
   /** Paddles, for a rowed boat (see Boat.stroke). */
   stroke?: Boat['stroke'];
 }
 
 const WHITE: Partial<BoatPaint> = { strake: '#f2f4f5', stripe: '#f2f4f5', inside: '#cfd6da', seat: '#9aa5ad' };
-const LOOKS: Record<CraftKind, { fit: Partial<Fit>; paint?: Partial<BoatPaint>; beacon?: string }> = {
+const LOOKS: Record<CraftKind, { fit: Partial<Fit>; paint?: Partial<BoatPaint> }> = {
   taxi: { fit: { canopy: 'awning' } },
   fisher: { fit: { engine: 'longtail' } },
-  police: { fit: { canopy: 'temuai', engine: 'outboard150' }, paint: { ...WHITE, band: '#1c3f94', canopy: '#1c3f94', wood: '#dfe4e8' }, beacon: '#2f6bff' },
-  launch: { fit: { canopy: 'temuai', engine: 'outboard90' }, paint: { ...WHITE, band: '#f07a1c', canopy: '#f07a1c', wood: '#dfe4e8' }, beacon: '#ff9a1f' },
+  police: { fit: fitOf(POLICE.boat, POLICE.engine, POLICE.roof), paint: POLICE.style.paint },
+  // ponytail: drawn on the speedboat's hull but sails as a plank boat, 6 % longer; give Tow.v that shape if it ever shows.
+  launch: { fit: fitOf('speed', 'outboard150', 'none'), paint: { strake: '#f2600c', stripe: '#f4f6f8', band: '#23272c', inside: '#cfd6da', seat: '#4a5563', wood: '#dfe4e8', cowl: '#1b1e23' } },
   racer: { fit: { engine: 'outboard90', extras: 'none' } },
   regatta: { fit: fitOf('regatta', 'outboard60', 'none'), paint: { ...HULLS.regatta.paint, strake: '#b3261e', band: '#f0c22e' } },
   jetski: { fit: fitOf('jetski', 'outboard60', 'none') },
@@ -38,7 +40,7 @@ const SKI_PAINTS: Partial<BoatPaint>[] = [{ strake: '#e23b2a', band: '#15171b', 
 
 /** A crewed boat, all but its lamp in one mesh. */
 export function buildCraft(kind: CraftKind, i: number): Craft {
-  const { fit, paint, beacon } = LOOKS[kind];
+  const { fit, paint } = LOOKS[kind];
   if (kind === 'regatta') { // her crew moves, so she is not one mesh
     const { root, stroke } = buildBoat({ ...fit, paint, name: '' });
     const mask = waterMask();
@@ -57,7 +59,7 @@ export function buildCraft(kind: CraftKind, i: number): Craft {
   const whole = new THREE.Group();
   whole.add(new THREE.Mesh(boatGeometry(paint ?? LIVERIES[(i + 1) % LIVERIES.length], fit), PAINT));
   const helm = buildPerson('boatman', ['#e8e4da', '#3b6ea5', '#b5483a'][i % 3], { sit: true, seed: i }).root;
-  helm.position.set(...HELM);
+  helm.position.set(...helmOf(fit.hull ?? 'plank'));
   whole.add(helm);
   if (kind === 'fisher') {
     const man = buildPerson('tourist', ['#5d7f58', '#a56a3a', '#4c6a8a'][i % 3], { sit: true, seed: i }).root;
@@ -75,20 +77,11 @@ export function buildCraft(kind: CraftKind, i: number): Craft {
   const hull = new THREE.Mesh(baked(whole), PAINT);
   hull.receiveShadow = true;
   whole.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
-  root.add(hull, waterMask(), beam(LAMP, 1.5, 9, 0.075));
-  let light: THREE.Mesh | null = null;
-  if (beacon) {
-    light = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.16), new THREE.MeshBasicMaterial({ color: beacon }));
-    light.position.set(0, 1.95, -0.4);
-    root.add(light);
-    for (const side of [-1, 1]) {
-      const n = lettering(kind === 'police' ? 'POLIS MARIN' : 'RIVER ASSISTANCE', 2, 0.17, '#10202f');
-      n.position.set(side * 0.83, 1.75, -0.2);
-      n.rotation.set(0, (side * Math.PI) / 2, 0);
-      root.add(n);
-    }
-  }
-  return { root, beacon: light };
+  const mask = waterMask();
+  const { beam: wide, length } = HULLS[fit.hull ?? 'plank'].shape;
+  mask.scale.set(wide, 1, length);
+  root.add(hull, mask, beam(aboard(LAMP, fit.hull ?? 'plank'), 1.5, 9, 0.075));
+  return { root, beacon: kind === 'police' ? onDuty(root) : kind === 'launch' ? assistance(root) : null };
 }
 
 const up = new THREE.Vector3(0, 1, 0);

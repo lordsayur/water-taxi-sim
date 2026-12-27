@@ -58,9 +58,12 @@ export function showHtml(host: HTMLElement, html: string): void {
 }
 
 /** Ask before opening a page outside the game. The answer is a real link, so no browser takes it for a pop-up. */
-function askToLeave(url: URL): void {
+export function askToLeave(url: URL, note = ''): void {
   const box = document.getElementById('leave') as HTMLDialogElement;
   document.getElementById('leave-where')!.textContent = url.hostname;
+  const more = document.getElementById('leave-note')!;
+  more.textContent = note;
+  more.hidden = !note;
   (document.getElementById('leave-go') as HTMLAnchorElement).href = url.href;
   box.showModal();
 }

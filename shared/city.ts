@@ -23,6 +23,42 @@ export const SHOPS = [-62, -38, -14, 34, 58];
  * landing rules (shared/docks.ts) hold for both. */
 export const STAIR = { hi: 1.24, lo: 4.03, hiY: 2.4 };
 const HALF_PI = Math.PI / 2;
+/** Omar Ali Saifuddien Mosque, on Yayasan's axis, and its lagoon towards the river. */
+export const MOSQUE = { x: -440, z: YAYASAN.z };
+/** Downtown behind the Waterfront: x, z, width, depth, height, colour. */
+export const OFFICES: [number, number, number, number, number, string][] = [
+  [-368, -70, 24, 22, 34, '#d8dcda'], [-366, -34, 20, 26, 24, '#e6dcc8'], [-372, 2, 26, 20, 42, '#c7d2d6'], [-366, 36, 20, 24, 20, '#ead9c0'],
+  [-404, -58, 24, 28, 27, '#e2ded2'], [-408, -14, 26, 24, 50, '#d3d8d6'], [-404, 28, 22, 26, 30, '#e9dfca'], [-448, -40, 30, 30, 36, '#cfd6d8'], [-452, 14, 28, 30, 24, '#e6dfd0'],
+  [-460, 180, 30, 26, 20, '#e6dcc8'], [-400, 186, 34, 24, 16, '#dfe2dd'], [-470, -160, 30, 30, 24, '#d9d3c4'], [-350, 188, 30, 20, 13, '#ead9c0'],
+];
+/** The road bridge at the canal's mouth and the footbridge by the market: middle, width, headroom, ramp. */
+export const SPANS = [{ x: -307, w: 9, clear: 5.2, ramp: 24 }, { x: -421, w: 3, clear: 4.8, ramp: 15 }];
+/** Height of a bridge's roadway at z: a gentle arc, down a ramp at each bank. */
+export function spanY({ clear, ramp }: (typeof SPANS)[number], z: number): number {
+  const [z0, z1] = [CANAL.z0 - 1, CANAL.z1 + 1];
+  const zm = (z0 + z1) / 2;
+  const out = Math.max(0, Math.abs(z - zm) - (z1 - z0) / 2);
+  return DECK_Y + (clear + 0.9 - DECK_Y) * Math.max(0, 1 - out / ramp) + 0.5 * Math.max(0, 1 - ((z - zm) / (z1 - z0)) ** 2 * 4) + 0.06;
+}
+const offBridges = (x: number) => SPANS.every((b) => Math.abs(x - b.x) > b.w / 2 + 1.7);
+/** Tamu Kianggeh's two halls, from x to x, and the stalls in them (`i` along the hall, `e` metres in). */
+export const HALLS: [number, number][] = [[TAMU.x0, -359], [-371, TAMU.x1]];
+export const STALLS = HALLS.flatMap(([a, b]) => Array.from({ length: Math.ceil((a - b - 4.1) / 4.1) }, (_, i) => ({ i, x: a - 2.6 - i * 4.1 })))
+  .filter(({ x }) => offBridges(x)).flatMap(({ i, x }) => [2, 7.5, 12.6].map((e) => ({ i, e, x, z: TAMU.z - e })));
+/** The older market: umbrellas and mats along both banks. */
+export const UMBRELLAS = Array.from({ length: 22 }, (_, i) => ({ i, x: -334 - Math.floor(i / 2) * 9.2, z: i % 2 ? CANAL.z1 + 4 : CANAL.z0 - 3.6 })).filter(({ i, x }) => i % 2 || Math.abs(x + 365) >= 7);
+/** The urns of Yayasan's court, and the huts behind every other pair. */
+export const URNS = Array.from({ length: 6 }, (_, i) => ({ i, x: YAYASAN.x0 - 3 - i * 11 })).filter(({ x }) => x > YAYASAN.x1);
+/** Royal and coconut palms in the gaps. */
+export function cityPalms(): { x: number; y: number; z: number; s: number; r: number }[] {
+  const out: { x: number; y: number; z: number; s: number; r: number }[] = [];
+  const put = (x: number, z: number, s = 1) => out.push({ x, y: DECK_Y, z, s, r: (x * 7.3 + z * 3.1) % 6.28 });
+  for (let z = CANAL.z1 + 12; z < QUAY.z1 - 4; z += 13) if (Math.abs(z - YAYASAN.z) > 34 && Math.abs(z - 160) > 9 && Math.abs(z + 55) > 9 && Math.abs(z - 10) > 5) put(-304.5, z, 0.85);
+  for (let x = -322; x > -378; x -= 11) for (const s of [-1, 1]) put(x, YAYASAN.z + s * 7, 0.8);
+  for (let z = QUAY.z0 + 8; z < CANAL.z0 - 8; z += 11) put(-306, z);
+  for (let x = -330; x > -500; x -= 14) put(x, TAMU.z - TAMU.depth - 9 - ((x * 7) % 5));
+  return out;
+}
 /** The river steps at Yayasan, after photographs: one broad flight straight off the promenade into the
  * water between two sloping walls, where the taxis lie side by side with their bows on the treads.
  * Half their width, and how far they run out from the river wall to the waterline, metres. */

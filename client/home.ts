@@ -381,11 +381,11 @@ function inside(k: Kit): void {
   s.pad([-2.6, Y + 0.035, 10.9], [2.3, 0.02, 1.7], 0.008, '#8f2f3f'); // rug
   s.pad([-2.6, Y + 0.043, 10.9], [2, 0.016, 1.4], 0.006, '#e0c27a');
   s.pad([-2.6, Y + 0.05, 10.9], [1.8, 0.014, 1.2], 0.005, '#8f2f3f');
-  // Dresser with a television, books and a racing cup.
+  // Dresser with a television (its screen is hung in buildHome), books and a racing cup.
   s.pad([shelf.u, Y + 0.3, shelf.v], [shelf.w, 0.6, shelf.d], 0.02, '#8a5a34');
   for (const e of [-1, 1]) s.pad([shelf.u - shelf.w / 2 - 0.01, Y + 0.3, shelf.v + e * 0.42], [0.025, 0.5, 0.78], 0.01, '#a06c40');
-  s.pad([shelf.u + 0.05, Y + 1.0, shelf.v - 0.15], [0.05, 0.62, 1.05], 0.015, '#14171a');
-  s.box([shelf.u + 0.02, Y + 0.65, shelf.v - 0.15], [0.16, 0.1, 0.3], '#14171a');
+  s.pad([shelf.u + 0.05, Y + 1.07, shelf.v - 0.17], [0.05, 0.75, 1.3], 0.015, '#14171a');
+  s.box([shelf.u + 0.02, Y + 0.65, shelf.v - 0.17], [0.16, 0.1, 0.3], '#14171a');
   s.lathe([shelf.u, Y + 0.6, shelf.v + 0.62], [[0.06, 0], [0.06, 0.03], [0.015, 0.06], [0.015, 0.11], [0.07, 0.17], [0.075, 0.27], [0.06, 0.27], [0.01, 0.18]], '#e0ab36', 16);
   // The display cabinet: a back, shelves and uprights, a lamp strip over each row, a carved crown.
   {
@@ -594,6 +594,8 @@ export interface HomeScene {
   show(hoard: Hoard): void;
   /** Those boats, for a hull to bump into. */
   moored(): { key: HullKey; body: ReturnType<typeof createBoat> }[];
+  /** Whether the television is what a ray meets first, from inside the room. */
+  onTv(ray: THREE.Raycaster): boolean;
   /** Rock the boats; from far away nothing is drawn. */
   update(eye: THREE.Vector3, surface: (x: number, z: number) => { height: number; nx: number; ny: number; nz: number }): void;
 }
@@ -625,6 +627,14 @@ export function buildHome(scene: THREE.Scene): HomeScene {
   sign.position.set(0, FLOORS.head.y0 + 2.85, 36.4);
   near.add(sign);
   scene.add(root);
+  // ponytail: a picture of the games' home page, as no browser paints another site onto a model; take a new one when that page changes.
+  const page = new THREE.TextureLoader().load('./ad-coop-games.webp');
+  page.colorSpace = THREE.SRGBColorSpace;
+  page.anisotropy = 4;
+  const tv = new THREE.Mesh(new THREE.PlaneGeometry(1.24, 0.6975), new THREE.MeshBasicMaterial({ map: page, toneMapped: false }));
+  tv.position.set(FURNITURE.shelf.u + 0.022, Y + 1.07, FURNITURE.shelf.v - 0.17);
+  tv.rotation.y = -Math.PI / 2;
+  near.add(tv);
   // Her finds: one mesh for those under the lamps, one for those out of doors.
   const finds = [material('Room'), PAINT].map((m) => {
     const o = new THREE.Mesh(new THREE.BufferGeometry(), m);
@@ -700,6 +710,7 @@ export function buildHome(scene: THREE.Scene): HomeScene {
         finds[i].geometry = s.empty ? new THREE.BufferGeometry() : s.geometry();
       });
     },
+    onTv: (ray) => ray.intersectObject(tv)[0]?.distance < 9 && ray.intersectObject(root, true)[0].object === tv,
     moored: () => [...boats.values()].map(({ key, v }) => ({ key, body: v.body })),
     update(eye, surface) {
       const d = Math.hypot(eye.x - HOME.x, eye.z - HOME.z);

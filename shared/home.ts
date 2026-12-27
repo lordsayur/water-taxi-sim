@@ -149,12 +149,16 @@ export function restAt(u: number, v: number): number | null {
   return blocked(u, v, 0.12) ? null : groundAt(u, v);
 }
 
+/** Somewhere to walk: the ground, or null where there is none, and what is in the way of someone at height `y`. */
+export interface Land { groundAt(u: number, v: number): number | null; blocked(u: number, v: number, y: number): boolean }
+const HERE: Land = { groundAt, blocked: (u, v) => blocked(u, v) };
+
 /** Take a step, sliding along whatever is in the way. Returns the metres covered. */
-export function walk(w: Walker, du: number, dv: number): number {
+export function walk(w: Walker, du: number, dv: number, land = HERE): number {
   for (const [a, b] of [[du, dv], [du, 0], [0, dv]]) {
     if (!a && !b) continue;
-    const y = groundAt(w.u + a, w.v + b);
-    if (y === null || Math.abs(y - w.y) > STEP_UP || blocked(w.u + a, w.v + b)) continue;
+    const y = land.groundAt(w.u + a, w.v + b);
+    if (y === null || Math.abs(y - w.y) > STEP_UP || land.blocked(w.u + a, w.v + b, y)) continue;
     w.u += a;
     w.v += b;
     w.y = y;

@@ -658,7 +658,7 @@ export const SCHEMES: { name: string; paint: Partial<BoatPaint> }[] = [
 
 // --- Trim: stickers, words, neon and props -------------------------------------------
 
-const [ART_W, ART_H] = [1024, 256];
+export const [ART_W, ART_H] = [1024, 256];
 type Art = (x: CanvasRenderingContext2D, ink: string, drawing: string) => void;
 /** A star, point up. */
 const star = (x: CanvasRenderingContext2D, cx: number, cy: number, r: number) => shape(x, Array.from({ length: 10 }, (_, i): [number, number] => [cx + Math.sin((i * Math.PI) / 5) * r * (i % 2 ? 0.42 : 1), cy - Math.cos((i * Math.PI) / 5) * r * (i % 2 ? 0.42 : 1)]));
@@ -884,7 +884,7 @@ export const STICKER_ART: Record<StickerKey, Art> = {
 
 /** Art laid on the planking, following both sides from t0 to t1 (bow last) between two heights
  * (0 gunwale, 1 chine). Writing reads from left to right on both; a picture faces the bow. */
-function decal(t0: number, t1: number, k0: number, k1: number, words: boolean, draw: (x: CanvasRenderingContext2D) => void, lift = 0.008): THREE.Object3D {
+export function decal(t0: number, t1: number, k0: number, k1: number, words: boolean, draw: (x: CanvasRenderingContext2D) => void, lift = 0.008): THREE.Object3D {
   if (typeof document === 'undefined') return new THREE.Group(); // tests
   const c = document.createElement('canvas');
   [c.width, c.height] = [ART_W, ART_H];
@@ -962,26 +962,29 @@ function battered(x: CanvasRenderingContext2D, wear: number): void {
 /** Anything that gives its own light: bulbs, tubes, lenses. */
 const LIT = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
 /** A cone of light in the air, and past uv 1 the lens it comes from. */
-const BEAM = new THREE.ShaderMaterial({
+const uOn = { value: 0 };
+const beamOf = (color: string): THREE.ShaderMaterial => new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-  uniforms: { uOn: { value: 0 } },
+  uniforms: { uOn, uTint: { value: new THREE.Color().setStyle(color, THREE.LinearSRGBColorSpace) } },
   vertexShader: 'varying float vK; void main() { vK = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'uniform float uOn; varying float vK; void main() { gl_FragColor = vec4(vec3(1.0, 0.93, 0.75) * uOn * (vK > 1.5 ? 1.0 : 0.16 * vK * vK), 1.0); }',
+  fragmentShader: 'uniform float uOn; uniform vec3 uTint; varying float vK; void main() { gl_FragColor = vec4(uTint * uOn * (vK > 1.5 ? 1.0 : 0.16 * vK * vK), 1.0); }',
 });
+const BEAM = beamOf('rgb(255, 237, 191)');
 /** How bright every lamp's beam shows in the air: 0 by day, 1 at night. */
 export const setBeam = (k: number): void => {
-  BEAM.uniforms.uOn.value = k;
+  uOn.value = k;
   BEAM.visible = k > 0;
 };
+export const beamsOn = (): boolean => uOn.value > 0;
 /** The headlamp every boat has at her bow, on the standard hull. */
 export const LAMP: V = [0, lines(0.93).top + 0.24, lines(0.93).z];
 /** The light from a lamp at `at` pointing ahead: `r` wide at `len` metres, its lens `lens`. */
-export function beam(at: V, r: number, len: number, lens: number): THREE.Mesh {
+export function beam(at: V, r: number, len: number, lens: number, color = ''): THREE.Mesh {
   const cone = new THREE.ConeGeometry(r, len, 20, 1, true).translate(0, -len / 2, 0).rotateX(-Math.PI / 2 + 0.11);
   const glass = new THREE.CircleGeometry(lens, 16).translate(0, 0, 0.012);
   const uv = glass.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setY(i, 2);
-  const m = new THREE.Mesh(mergeGeometries([cone, glass])!, BEAM);
+  const m = new THREE.Mesh(mergeGeometries([cone, glass])!, color ? beamOf(color) : BEAM);
   m.position.set(at[0], at[1], at[2] + 0.1);
   m.layers.set(1); // not in the water's mirror
   m.renderOrder = 3;

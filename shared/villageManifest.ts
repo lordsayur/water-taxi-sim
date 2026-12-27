@@ -121,7 +121,7 @@ export function villageCollision(m: VillageManifest = VILLAGE_MANIFEST): {
 // props in the manifest are no longer read for the game.
 // The raised bridges are walkable too: the grid is flat, and archLift raises the walker
 // over their footprints. A gangway is the short plank from a walkway to a verandah.
-const WALKWAYS = new Set(['bridge', 'gangway', 'tambing', 'arch_bridge', 'flyover_bridge']);
+export const WALKWAYS = new Set(['bridge', 'gangway', 'tambing', 'arch_bridge', 'flyover_bridge']);
 /** Walk grid cell size, metres. */
 const CELL = 0.5;
 /** Footprint padding: closes the hairline seams between bridge pieces. */

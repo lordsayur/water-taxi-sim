@@ -258,6 +258,7 @@ export function createTraffic(docks: Dock[], grid: Float32Array, world: Water): 
   const patrol = (share: number) => {
     const k = Math.floor(beat.length * share);
     const v = vessel('Polis Marin', beat[k], Math.atan2(beat[k + 2][0] - beat[k][0], beat[k + 2][1] - beat[k][1]), beat, true);
+    v.body = createBoat(v.body.pos, v.yaw, HULLS.speed.shape); // as client/patrol.ts draws her
     v.seg = k + 1;
     return v;
   };

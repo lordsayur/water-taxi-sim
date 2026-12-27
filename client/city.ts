@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CITY_DOCKS, RIVER_STEPS, SHOPS, SHOP_X, STAIR, TAMU, YAYASAN, jettyPiles } from '../shared/city';
+import { CITY_DOCKS, HALLS, OFFICES, RIVER_STEPS, SHOPS, SHOP_X, SPANS, STAIR, STALLS, TAMU, UMBRELLAS, URNS, YAYASAN, jettyPiles, spanY } from '../shared/city';
 import { CANAL, QUAY } from '../shared/islands';
 import { DECK_Y } from '../shared/prefabs';
 import { lettering } from './boatModel';
@@ -227,7 +227,7 @@ function yayasan(k: Kit): void {
   court(x0 + 4, x1 - 6, 6, '#8d7b6c', 0.06);
   court(x0 + 4, x1 - 6, 3.6, '#e2d8c4', 0.075);
   for (let x = x0 + 2; x > x1 - 4; x -= 3) k.solid.box([x, Y + 0.09, z], [1.7, 0.05, 1.7], '#7c4c3a', [0, Math.PI / 4, 0]);
-  for (let x = x0 - 3, i = 0; x > x1; x -= 11, i++) for (const s of [-1, 1]) {
+  for (const { i, x } of URNS) for (const s of [-1, 1]) {
     k.solid.lathe([x, Y, z + s * 8], [[0.45, 0], [0.8, 0.25], [1.05, 0.85], [0.8, 1.35], [0.9, 1.5]], '#f3efe4', 14);
     k.solid.ball([x, Y + 2, z + s * 8], 0.85, i % 2 ? '#c93a86' : '#3f7a35', [1, 0.8, 1], 8);
     if (i % 2) {
@@ -309,12 +309,7 @@ function waterfront(k: Kit): void {
   k.solid.box([-306.9, Y + 0.25, -14], [0.9, 0.5, 18], '#d9d3c4');
 
   // Downtown behind: offices of six to fourteen floors, set back from the river.
-  const blocks: [number, number, number, number, number, string][] = [
-    [-368, -70, 24, 22, 34, '#d8dcda'], [-366, -34, 20, 26, 24, '#e6dcc8'], [-372, 2, 26, 20, 42, '#c7d2d6'], [-366, 36, 20, 24, 20, '#ead9c0'],
-    [-404, -58, 24, 28, 27, '#e2ded2'], [-408, -14, 26, 24, 50, '#d3d8d6'], [-404, 28, 22, 26, 30, '#e9dfca'], [-448, -40, 30, 30, 36, '#cfd6d8'], [-452, 14, 28, 30, 24, '#e6dfd0'],
-    [-460, 180, 30, 26, 20, '#e6dcc8'], [-400, 186, 34, 24, 16, '#dfe2dd'], [-470, -160, 30, 30, 24, '#d9d3c4'], [-350, 188, 30, 20, 13, '#ead9c0'],
-  ];
-  for (const [x, z, w, d, h, tone] of blocks) {
+  for (const [x, z, w, d, h, tone] of OFFICES) {
     k.solid.box([x, Y + h / 2, z], [w, h, d], tone);
     k.solid.box([x, Y + h + 0.5, z], [w * 0.5, 2.4, d * 0.5], '#a9a49a');
     k.solid.box([x, Y + h, z], [w + 0.8, 0.7, d + 0.8], '#b5afa2');
@@ -328,11 +323,11 @@ function waterfront(k: Kit): void {
 // --- Tamu Kianggeh ---------------------------------------------------------------------------------
 
 function tamu(k: Kit): void {
-  const { x0, x1, z, depth } = TAMU;
+  const { z, depth } = TAMU;
   const COLORS = ['#d9493b', '#e8b13a', '#3c8f5a', '#2f7fa8', '#e07b39', '#b9559a'];
   const PRODUCE = ['#5f9c3a', '#d9402f', '#f0b429', '#8d3f74', '#f07f2e', '#cfd06a', '#7a5230'];
   // Two open halls end to end, a gap at the landing: rows of stalls under long gabled roofs.
-  for (const [a, b] of [[x0, -359], [-371, x1]]) {
+  for (const [a, b] of HALLS) {
     const [xm, L] = [(a + b) / 2, a - b];
     const zm = z - depth / 2;
     for (let x = a - 0.4; x >= b; x -= (L - 0.8) / Math.round(L / 6)) for (const e of [0, -depth]) k.solid.rod([x, Y, z + e], [x, Y + 4, z + e], 0.16, 0.16, '#efe9da', 8);
@@ -344,21 +339,17 @@ function tamu(k: Kit): void {
       slope(s, Y + 7.3, 3.6, 0, 1.5, '#2f7d6b'); // the raised vent roof
     }
     for (const x of [a - 1, xm, b + 1]) k.solid.box([x, Y + 7, zm], [0.2, 0.9, 6], '#efe9da');
-    for (let x = a - 2.6, i = 0; x > b + 1.5; x -= 4.1, i++) for (const e of [2, 7.5, 12.6]) {
-      k.solid.box([x, Y + 0.45, z - e], [3, 0.9, 1.5], i % 2 ? '#8a6a45' : '#a98a5e');
-      for (let j = 0; j < 5; j++) k.solid.box([x - 1.2 + j * 0.6, Y + 1.02, z - e], [0.52, 0.26, 1.2], PRODUCE[(i * 3 + j + e * 2) % PRODUCE.length | 0]);
-      if (e === 7.5) k.lamp.box([x, Y + 3.5, z - e], [0.9, 0.1, 0.2], '#fff3d6');
-    }
+  }
+  for (const { i, e, x, z } of STALLS) {
+    k.solid.box([x, Y + 0.45, z], [3, 0.9, 1.5], i % 2 ? '#8a6a45' : '#a98a5e');
+    for (let j = 0; j < 5; j++) k.solid.box([x - 1.2 + j * 0.6, Y + 1.02, z], [0.52, 0.26, 1.2], PRODUCE[(i * 3 + j + e * 2) % PRODUCE.length | 0]);
+    if (e === 7.5) k.lamp.box([x, Y + 3.5, z], [0.9, 0.1, 0.2], '#fff3d6');
   }
   sign(k.root, 'TAMU KIANGGEH', [-365, Y + 5.2, z + 0.4], 11, 1.5, 0, '#a3271f');
   k.solid.box([-365, Y + 5.2, z + 0.2], [12, 1.9, 0.25], '#f4eedd');
   for (const e of [-5.6, 5.6]) k.solid.rod([-365 + e, Y, z + 0.2], [-365 + e, Y + 5.4, z + 0.2], 0.16, 0.16, '#efe9da', 8);
   // The older market: umbrellas and mats along both banks.
-  for (let i = 0; i < 22; i++) {
-    const south = i % 2 === 1;
-    const x = -334 - Math.floor(i / 2) * 9.2;
-    if (!south && Math.abs(x + 365) < 7) continue;
-    const zz = south ? CANAL.z1 + 4 : CANAL.z0 - 3.6;
+  for (const { i, x, z: zz } of UMBRELLAS) {
     k.solid.rod([x, Y, zz], [x, Y + 2.5, zz], 0.05, 0.05, '#ddd', 5);
     k.solid.lathe([x, Y + 2.1, zz], [[1.8, 0], [1.1, 0.5], [0.04, 0.8]], COLORS[i % COLORS.length], 8, false);
     k.solid.box([x, Y + 0.3, zz], [2.4, 0.6, 1.2], '#a98a5e');
@@ -370,19 +361,16 @@ function tamu(k: Kit): void {
 /** The road bridge at the canal's mouth and the footbridge by the market: both high enough to
  * sail under, neither with a leg in the water. */
 function bridges(k: Kit): void {
-  const span = (x: number, w: number, clear: number, ramp: number, color: string, rail: string) => {
+  const span = (i: number, color: string, rail: string) => {
+    const b = SPANS[i];
+    const { x, w, ramp } = b;
     const [z0, z1] = [CANAL.z0 - 1, CANAL.z1 + 1];
-    const zm = (z0 + z1) / 2;
-    const top = clear + 0.9;
-    // A gentle arc in short straight pieces, down a ramp at each bank.
-    const y = (z: number) => {
-      const out = Math.max(0, Math.abs(z - zm) - (z1 - z0) / 2);
-      return Y + (top - Y) * Math.max(0, 1 - out / ramp) + 0.5 * Math.max(0, 1 - ((z - zm) / (z1 - z0)) ** 2 * 4) + 0.06;
-    };
+    const top = b.clear + 0.9;
+    const y = (z: number) => spanY(b, z);
     const n = 20;
-    const [a, b] = [z0 - ramp, z1 + ramp];
+    const [from, to] = [z0 - ramp, z1 + ramp];
     for (let i = 0; i < n; i++) {
-      const [p, q] = [a + ((b - a) * i) / n, a + ((b - a) * (i + 1)) / n];
+      const [p, q] = [from + ((to - from) * i) / n, from + ((to - from) * (i + 1)) / n];
       k.solid.bar([x, y(p) - 0.35, p], [x, y(q) - 0.35, q], w, 0.7, color);
       for (const e of [-1, 1]) {
         k.solid.bar([x + e * (w / 2 - 0.12), y(p) + 1, p], [x + e * (w / 2 - 0.12), y(q) + 1, q], 0.1, 0.1, rail);
@@ -391,19 +379,8 @@ function bridges(k: Kit): void {
     }
     for (const z of [z0 - 0.6, z1 + 0.6]) k.solid.box([x, (Y + top) / 2 - 0.3, z], [w * 0.9, top - Y, 1.4], STONE);
   };
-  span(-307, 9, 5.2, 24, '#8f8c84', '#e9e6dc');
-  span(-421, 3, 4.8, 15, '#c9583e', '#f2efe6');
-}
-
-/** Royal and coconut palms in the gaps, for landmarks.ts to plant with the rest. */
-export function cityPalms(): { x: number; y: number; z: number; s: number; r: number }[] {
-  const out: { x: number; y: number; z: number; s: number; r: number }[] = [];
-  const put = (x: number, z: number, s = 1) => out.push({ x, y: Y, z, s, r: (x * 7.3 + z * 3.1) % 6.28 });
-  for (let z = CANAL.z1 + 12; z < QUAY.z1 - 4; z += 13) if (Math.abs(z - YAYASAN.z) > 34 && Math.abs(z - 160) > 9 && Math.abs(z + 55) > 9 && Math.abs(z - 10) > 5) put(-304.5, z, 0.85);
-  for (let x = -322; x > -378; x -= 11) for (const s of [-1, 1]) put(x, YAYASAN.z + s * 7, 0.8);
-  for (let z = QUAY.z0 + 8; z < CANAL.z0 - 8; z += 11) put(-306, z);
-  for (let x = -330; x > -500; x -= 14) put(x, TAMU.z - TAMU.depth - 9 - ((x * 7) % 5));
-  return out;
+  span(0, '#8f8c84', '#e9e6dc');
+  span(1, '#c9583e', '#f2efe6');
 }
 
 export function addCity(scene: THREE.Scene): void {
