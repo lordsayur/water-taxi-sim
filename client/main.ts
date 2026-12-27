@@ -62,7 +62,7 @@ import { makeShows } from './shows';
 import { SHOW_FOR, showAt, type ShowKind } from '../shared/shows';
 import { JONG_BATU_LEGEND, JONG_STORY, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
-import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANK, VEST_FINE, VEST_PRICE, basketOf, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
+import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, basketOf, tankOf, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type TankKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
 import { SHIP, callTow, createTraffic, fireOn, ignite, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Taxi, type Vessel } from '../shared/traffic';
 import { addLandmarks, landHeight } from './landmarks';
 import { skyAt } from './daylight';
@@ -133,7 +133,7 @@ async function loadVillage(): Promise<void> {
   village.scene.updateMatrixWorld = () => {};
   invalidateShadows();
 }
-addLandmarks(scene);
+const stirMonkeys = addLandmarks(scene);
 addServices(scene);
 const billboards = addBillboards(scene);
 const home = buildHome(scene);
@@ -699,14 +699,15 @@ function calls(): Label[] {
 
 /** What passengers say about the ride: locals, then visitors. */
 const GRIPES = {
-  shaken: [['Bisai-bisai, bang! 😱', 'Tacabut jantung ku! 💔', 'Kan lumba kah ani? 🏁', 'Gugur gigi palsu ku! 🦷', 'Mama! Mau balik! 😭', 'Ampun bang, ampun! 🙏'], ['Slow down! 😱', 'I left my soul back there 👻', 'I feel sick… 🤢', 'Is this the fast ferry? 😵']],
+  shaken: [['Bisai-bisai, bang! 😱', 'Tacabut jantung ku! 💔', 'Kan lumba kah ani? 🏁', 'Gugur gigi palsu ku! 🦷', 'Mama! Mau balik! 😭', 'Ampun bang, ampun! 🙏', 'Kajar-kajar lutut ku! 🦵', 'Tinggal nyawa ku di belakang 👻', 'Membari tungkal! 😖'], ['Slow down! 😱', 'I left my soul back there 👻', 'I feel sick… 🤢', 'Is this the fast ferry? 😵']],
+  fast: [['Memius eh! 💨', 'Ijap ku! 😳', 'Telakap karang tudung ku ni 🧕', 'Kajar-kajar lutut ku 🦵'], ['Whoa, fast! 💨', 'Hold my hat! 👒', 'Best ride ever! 🤩']],
   crash: [['Aduh, kapala ku! 🤕', 'Mak oi! 😵', 'Lesen beli di mana, bang? 😤', 'Mata di mana, bang? 👀', 'Atu tiang, bukan jalan! 🤦', 'Banjul sudah dahi ku 🥚'], ['Ouch! My head! 🤕', 'Where did you get your licence? 😤', 'That was a whole village! 🤦', 'Can you even drive? 😳']],
   gone: [['Eh! Ada urang gugur! 😱', 'Bang, kurang satu! ☝️', 'Bah, mandi sungai tah ia 🏊'], ['Someone fell in! 😱', 'We are one short! ☝️', 'Was that on purpose? 😳']],
   help: [['Tolong bang! 🆘', 'Ada buaya kah sini? 🐊', 'Basah telefon ku! 📱', 'Nda ku pandai barenang! 😭'], ['Help! 🆘', 'Are there crocodiles? 🐊', 'My phone! 📱']],
   soaked: [['Basah kuyup ku! 🥶', 'Macam ikan masin ku 🐟', 'Minta diskaun, bang! 😤', 'Ganti tilam ku saja 😒'], ['I am soaked! 🥶', 'I want a discount! 😤', 'There is a fish in my shirt 🐟']],
   wet: [['Hujan bang! Basah! 🌧️', 'Mandi parcuma ku 🚿', 'Bajemur sia-sia kain ku 👕'], ['We are getting wet! 🌧️', 'Free shower, thanks 🚿']],
-  stuck: [['Napa baranti? 🤨', 'Abis minyak kah? ⛽', 'Bang, tidur kah? 😴', 'Kan mamancing kah kitani? 🎣'], ['Why have we stopped? 🤨', 'Is this the tour? 📸', 'Are you asleep? 😴']],
-  late: [['Lama jua ani… 😩', 'Jauh lagi kah, bang? 🥱', 'Barjanggut ku sudah 🧔', 'Panyu pun laju lagi 🐢'], ['Are we there yet? 🥱', 'A turtle just passed us 🐢', 'I was young when we left 👴']],
+  stuck: [['Napa baranti? 🤨', 'Abis minyak kah? ⛽', 'Bang, tidur kah? 😴', 'Kan mamancing kah kitani? 🎣', 'Lidut jua eh 🐌', 'Gagas jua ku ni ⏰', 'Kan beria ku ni 😣'], ['Why have we stopped? 🤨', 'Is this the tour? 📸', 'Are you asleep? 😴']],
+  late: [['Lama jua ani… 😩', 'Jauh lagi kah, bang? 🥱', 'Barjanggut ku sudah 🧔', 'Panyu pun laju lagi 🐢', 'Lidut jua eh 🐌', 'Betabiat eh 😤'], ['Are we there yet? 🥱', 'A turtle just passed us 🐢', 'I was young when we left 👴']],
   fire: [['Api! Api! 🔥😱', 'Bang, satay kah kitani? 🍢', 'Siram bang, siram! 🪣', 'Tabakar bulu kaki ku! 🦵🔥', 'Bomba! Bombaaa! 🚒'], ['Fire! Fire! 🔥😱', 'Is it meant to smoke? 😳', 'I did not order barbecue 🍢', 'Water! Anyone! 🪣']],
 };
 type Gripe = keyof typeof GRIPES;
@@ -720,6 +721,8 @@ function complain(about: Gripe, cuts = false, c = game.aboard[Math.floor(Math.ra
 }
 /** Seconds she has lain still with people aboard, and when the milder complaints were last made. */
 let [idle, moaned] = [0, 0];
+/** Metres a second that they remark on. */
+const FAST = 11;
 function listen(dt: number): void {
   if (!net) listenToTaxis();
   idle = game.aboard.length && game.docked === null && horizontalSpeed(boat) < 1 && !helped() ? idle + dt : 0;
@@ -727,7 +730,7 @@ function listen(dt: number): void {
   if (myFire()) return complain('fire');
   if (grip.lost > 0.25 || load(grip) > 6.5) complain('shaken');
   if (t - moaned < 14) return;
-  const about: Gripe | null = wetness > 0.4 && !hasRoof(rig) ? 'wet' : idle > 10 ? 'stuck' : game.aboard.some((c) => !touring(c) && t - c.boardedAt > 100) ? 'late' : null;
+  const about: Gripe | null = wetness > 0.4 && !hasRoof(rig) ? 'wet' : idle > 10 ? 'stuck' : game.aboard.some((c) => !touring(c) && t - c.boardedAt > 100) ? 'late' : horizontalSpeed(boat) > FAST ? 'fast' : null;
   if (!about) return;
   moaned = t;
   complain(about);
@@ -1203,10 +1206,10 @@ function settle<T extends { cost: number }>(work: (loan: boolean) => T, much: (w
 function servicePanel({ kind, name }: Service): Panel {
   const purse = game.score < 0 ? `You owe ${bnd(-game.score)}` : `You have ${bnd(game.score)}`;
   if (kind === 'fuel') {
-    const full = TANK - rig.fuel < 0.5;
+    const full = tankOf(rig) - rig.fuel < 0.5;
     return {
       title: name,
-      note: `${bnd(FUEL_PRICE)} a litre · tank ${Math.round((rig.fuel / TANK) * 100)}% · ${purse}`,
+      note: `${bnd(FUEL_PRICE)} a litre · tank ${Math.round(rig.fuel)} of ${tankOf(rig)} litres · ${purse}`,
       buttons: full ? [{ label: 'Tank is full', off: true, act: () => {} }] : settle((loan) => fillUp(rig, game.score, loan), (w) => w.litres, (w) => `⛽ Fill ${Math.ceil(w.litres)} litres`, (w) => { rig.fuel += w.litres; }),
     };
   }
@@ -1365,9 +1368,9 @@ function updateHud(prompt: string) {
   if (!prompt && !race && !sos && !ashore && !fishing.on && !panel && Math.hypot(boat.pos[0] - HOME_GATE.x, boat.pos[2] - HOME_GATE.z) < 28 && boat.vel[0] * (HOME.x - boat.pos[0]) + boat.vel[2] * (HOME.z - boat.pos[2]) > 0) prompt = 'Come in slowly beside the jetty to moor';
   if (!prompt && !race && !sos && !ashore && !fishing.on && !serving()) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
   if (sos || bird) prompt = '';
-  else if (!prompt && !rescue && !traffic.tow && rig.fuel < TANK * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
+  else if (!prompt && !rescue && !traffic.tow && rig.fuel < tankOf(rig) * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
   else if (!prompt && !race && !rescue && !traffic.tow && rig.hull < HOLED) prompt = `🔧 Damaged hull. ${slowed()}. Free tow: phone > Rescue`;
-  gauge('fuel', rig.fuel / TANK);
+  gauge('fuel', rig.fuel / tankOf(rig));
   gauge('hull', rig.hull / 100);
   const status = !net ? '' : connected ? `online${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}` : 'connecting…';
   showMoney();
@@ -1504,7 +1507,7 @@ function borrow(craft: HullKey | undefined, fit?: Pick<Rig, 'engine' | 'roof' | 
   if (!craft || ownBoat) return;
   const { style } = craft === rig.boat ? rig : parkedOf(rig, craft);
   ownBoat = Object.fromEntries(OF_BOAT.map((k) => [k, rig[k]])) as unknown as NonNullable<typeof ownBoat>;
-  Object.assign(rig, { boat: craft, roof: 'none', style, fuel: TANK, hull: 100, ...fit });
+  Object.assign(rig, { boat: craft, roof: 'none', style, fuel: tankOf(rig), hull: 100, ...fit });
   dressUp();
   showLook();
   frameBoat();
@@ -2971,6 +2974,10 @@ const goods = {
     shot: STRUNG.includes(k) ? shotOf((r) => { r.style.props = [k]; }, { yaw: 1.2 })
       : { key: `${k}${JSON.stringify([rig.style.paint, k === 'banner' && [rig.style.drawing, rig.style.cloth, rig.style.ink]])}`, model: () => propAlone(k, rig.style), yaw: k === 'figurehead' ? 1.1 : k === 'banner' || k === 'rods' ? 0.9 : 0.5, pitch: 0.2 },
   })),
+  tank: () => (Object.keys(TANKS) as TankKey[]).map((k): Good => {
+    const { name, price, litres } = TANKS[k];
+    return { key: k, name, about: 'fits every boat with an engine', price, buys: k, on: tankOf(rig) === litres, no: tankOf(rig) > litres ? 'yours is bigger' : '', fit: () => {}, shot: emblem('⛽') };
+  }),
   vest: (): Good[] => [{
     key: 'vest', name: 'Life vest', about: `${rig.vests} of ${MAX_VESTS} in the locker`, price: VEST_PRICE, on: false, no: rig.vests >= MAX_VESTS ? 'the locker is full' : '', fit: (r) => { r.vests++; }, shot: emblem('🦺'),
   }],
@@ -2987,7 +2994,7 @@ function shelf(list: Good[]): HTMLElement {
     return b;
   }));
 }
-const TABS = { boat: '🛶 Boat', engine: '⚙️ Engine', roof: '⛱️ Roof', paint: '🎨 Paint', sticker: '🔥 Stickers', drawing: '✏️ Draw', neon: '💡 Neon', props: '🎒 On board', vests: '🦺 Vests' };
+const TABS = { boat: '🛶 Boat', engine: '⚙️ Engine & fuel', roof: '⛱️ Roof', paint: '🎨 Paint', sticker: '🔥 Stickers', drawing: '✏️ Draw', neon: '💡 Neon', props: '🎒 On board', vests: '🦺 Vests' };
 type Tab = keyof typeof TABS;
 let tab: Tab = 'boat';
 function paintYard(): void {
@@ -3019,7 +3026,7 @@ function paintYard(): void {
   };
   const shelves: Record<Tab, () => (Node | string)[]> = {
     boat: () => [shelf(goods.hull())],
-    engine: () => [shelf(goods.engine())],
+    engine: () => [shelf(goods.engine()), el('h3', {}, 'Fuel tank'), shelf(goods.tank())],
     roof: () => [el('div', { className: 'hint' }, HULLS[rig.boat].roofed ? 'She has a canopy of her own.' : 'Nobody boards an open boat in the rain.'), shelf(goods.roof())],
     paint: () => [shelf(goods.scheme()), el('h3', {}, 'Mix your own'), el('div', { className: 'pair' }, ...(Object.keys(PAINTS) as PaintKey[]).map((k) => colour(PAINTS[k], paints[k], (v) => { style.paint[k] = v; })))],
     sticker: () => [
@@ -3103,7 +3110,7 @@ function paintHull(): void {
     `👥 ${seats || 'No'} passengers`,
     paddled ? '🛶 Paddles, no fuel' : jet ? '🌊 Water jet, leaps over waves' : `⚙️ ${ENGINES[kept.engine].name}`,
     roofed || (!paddled && !jet && kept.roof !== 'none') ? '⛱️ Roofed' : '🌧️ Open to the rain',
-    ...(mine ? [`🔧 Hull ${Math.round(kept.hull)}%`, ...(paddled ? [] : [`⛽ Tank ${Math.round((kept.fuel / TANK) * 100)}%`])] : []),
+    ...(mine ? [`🔧 Hull ${Math.round(kept.hull)}%`, ...(paddled ? [] : [`⛽ Tank ${Math.round((kept.fuel / tankOf(rig)) * 100)}%`])] : []),
   ].map((t) => el('span', {}, t)));
   const [short, why] = [price - game.score, out ? '' : !here ? 'Buy boats or change over at home or at a workshop' : mine ? boatBlocked(k) : ''];
   document.getElementById('hull-note')!.textContent = why || (mine ? '' : short > 0 ? `${purseNote()}, ${bnd(short)} short` : `${purseNote()}, ${bnd(-short)} after`);
@@ -3932,7 +3939,7 @@ function tick(input: BoatInput) {
   stepBoat(boat, STEP, sea, input, boatWater);
   if (flown > 0.3 && !boat.air) touchDown(flown);
   burn(rig, input.throttle, STEP);
-  if (serving()) Object.assign(rig, { fuel: TANK, hull: 100 });
+  if (serving()) Object.assign(rig, { fuel: tankOf(rig), hull: 100 });
   // Whoever has not been checked yet shuts the throttle for a siren close behind.
   if (siren && police && !bird && !ashore) for (const { v, d } of suspects()) if (d < 45) v.body.vel = [v.body.vel[0] * (1 - 2.5 * STEP), v.body.vel[1], v.body.vel[2] * (1 - 2.5 * STEP)];
   const [vx, , vz] = boat.vel;
@@ -4535,6 +4542,7 @@ function frame() {
 
   aimCamera(heading);
   home.update(camera.position, (x, z) => waterAt(x, z, sea, wake, 0));
+  stirMonkeys(sea, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], day);
   drawBirds(sea, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], day);
   drawShow(dt);
   if (devEye) {

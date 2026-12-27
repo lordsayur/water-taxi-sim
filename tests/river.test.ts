@@ -211,6 +211,11 @@ test('fuel, repairs and storage never strand or cheat the boatman', () => {
   assert.ok(fillUp(rig, -500, true).litres > 20, 'unless on a loan');
   assert.ok(Math.abs(fillUp(rig, -1e7, true).litres - TANK) < 1e-6, 'whatever is owed already');
   assert.ok(Math.abs(fillUp(rig, 1e6).litres - TANK) < 1e-6);
+  // A bigger tank fills, and is still full after a reload; without it a save cannot claim more.
+  rig.owned.push('tank100');
+  rig.fuel += fillUp(rig, 1e6).litres;
+  assert.ok(Math.abs(rig.fuel - 100) < 1e-6 && readRig(rig).fuel === rig.fuel);
+  assert.equal(readRig({ ...rig, owned: [] }).fuel, TANK);
   assert.equal(knock(rig, 1.4), 0, 'landing is not a crash');
   assert.ok(knock(rig, 7) > 15);
   assert.ok(mend(rig, 100).cost <= 100);

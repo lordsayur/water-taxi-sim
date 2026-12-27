@@ -64,8 +64,16 @@ export const fixed = (k: HullKey): boolean => !!HULLS[k].paddled || !!HULLS[k].j
 
 export const VEST_PRICE = 1000;
 export const MAX_VESTS = 12;
-/** Litres in a full tank, litres a second flat out, and sen per litre. */
+/** Litres in the tank every boat comes with, litres a second flat out, and sen per litre. */
 export const TANK = 40;
+/** Bigger ones, for sale: once hers, one goes in whichever boat she sails. */
+export const TANKS = {
+  tank60: { name: 'Bigger tank, 60 litres', price: 12000, litres: 60 },
+  tank100: { name: 'Long-range tank, 100 litres', price: 30000, litres: 100 },
+};
+export type TankKey = keyof typeof TANKS;
+/** Litres she can carry. */
+export const tankOf = ({ owned }: Pick<Rig, 'owned'>): number => Math.max(TANK, ...Object.entries(TANKS).map(([k, { litres }]) => (owned.includes(k) ? litres : 0)));
 const BURN = 0.085;
 export const FUEL_PRICE = 53;
 /** Sen to mend one per cent of the hull. */
@@ -216,7 +224,7 @@ export function readRig(raw: unknown): Rig {
     engine: b.engine && Object.hasOwn(ENGINES, b.engine) ? b.engine : 'outboard60',
     roof: b.roof && Object.hasOwn(ROOFS, b.roof) ? b.roof : 'none',
     style: readStyle(b.style, { owned, wins, tours }),
-    fuel: num(b.fuel, TANK),
+    fuel: num(b.fuel ?? TANK, tankOf({ owned })),
     hull: num(b.hull, 100),
   });
   const boat = Object.hasOwn(HULLS, r.boat) && owned.includes(r.boat) ? r.boat : 'plank';
@@ -307,7 +315,7 @@ const afford = (money: number, price: number, want: number) => Math.min(want, Ma
 /** Filling up: litres and their cost, as far as the money goes, or all of it on a loan.
  * A debt is simply money below nothing, so the next fares pay it back. */
 export function fillUp(rig: Rig, money: number, loan = false): { litres: number; cost: number } {
-  const want = TANK - rig.fuel;
+  const want = tankOf(rig) - rig.fuel;
   const litres = loan ? want : afford(money, FUEL_PRICE, want);
   return { litres, cost: Math.ceil(litres * FUEL_PRICE) };
 }

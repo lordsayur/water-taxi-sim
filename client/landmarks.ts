@@ -5,12 +5,14 @@ import { ISLANDS, QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS } from '.
 import { buildJongBatu } from './jongBatu';
 import { HOME_TREES, ISLET, ISLET_PROFILE, isletY, YARD, toWorld } from '../shared/home';
 import { DECK_Y } from '../shared/prefabs';
+import { TOURS } from '../shared/tours';
+import { addMonkeys, type Perch } from './monkeys';
 import { Solid, type V } from './solid';
 import { leafy } from './weather';
 
 // Everything around the villages: the river's banks and their forested hills, the mangrove
 // islets, the Omar Ali Saifuddien mosque on the city shore, and the RIPAS bridge. Built
-// once, in code, deterministic; none of it moves. What the boat can hit (islets, bridge
+// once, in code, deterministic; none of it moves but the monkeys (client/monkeys.ts). What the boat can hit (islets, bridge
 // piers) is sized from shared/islands.ts, so the drawing and the collision agree.
 
 const rand = (seed: number) => () => {
@@ -117,6 +119,10 @@ const [LEAFY, RAGGED] = [leafy(false), leafy(true)];
 /** From this far off a batch of trees is drawn with coarser crowns. */
 const FAR_TREES = 90;
 
+const UP = new THREE.Vector3(0, 1, 0);
+const poseOf = (t: Tree, m: THREE.Matrix4): THREE.Matrix4 =>
+  m.compose(new THREE.Vector3(t.x, t.y, t.z), new THREE.Quaternion().setFromAxisAngle(UP, t.r), new THREE.Vector3(t.s, t.s * (0.85 + 0.3 * ((t.r * 7) % 1)), t.s));
+
 /** Instanced trees, in square batches so the ones behind the camera are culled. */
 function plant(scene: THREE.Scene, make: (far?: boolean) => THREE.BufferGeometry, trees: Tree[], cast: boolean, near: THREE.Material = RAGGED): void {
   const [geo, farGeo] = [make(), make(true)];
@@ -125,12 +131,11 @@ function plant(scene: THREE.Scene, make: (far?: boolean) => THREE.BufferGeometry
     const k = `${Math.floor(t.x / 170)}|${Math.floor(t.z / 170)}`;
     batches.set(k, [...(batches.get(k) ?? []), t]);
   }
-  const [m, q, tint] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Color()];
+  const [m, tint] = [new THREE.Matrix4(), new THREE.Color()];
   for (const list of batches.values()) {
     const im = new THREE.InstancedMesh(geo, near, list.length);
     list.forEach((t, i) => {
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.r);
-      im.setMatrixAt(i, m.compose(new THREE.Vector3(t.x, t.y, t.z), q, new THREE.Vector3(t.s, t.s * (0.85 + 0.3 * ((t.r * 7) % 1)), t.s)));
+      im.setMatrixAt(i, poseOf(t, m));
       const v = 0.8 + 0.45 * ((t.r * 13) % 1);
       im.setColorAt(i, tint.setRGB(v, v, v * 0.92));
     });
@@ -257,6 +262,27 @@ function islets(scene: THREE.Scene, trees: Trees): void {
   scene.add(m);
 }
 
+/** Where the monkeys sit: on the crowns round three islets, the side nearest to where the boats come by. */
+function perches(trees: Tree[]): Perch[][] {
+  const geo = mangroveGeometry();
+  const ray = new THREE.Raycaster();
+  const stop = TOURS.flatMap((t) => t.stops).find((s) => s.name.includes('monkeys'))!;
+  return [[ISLANDS[0], stop], [ISLANDS[4], { x: 0, z: 0 }], [ISLANDS[5], { x: 200, z: 0 }]].map(([isle, from]) => {
+    const crowns = trees.filter((t) => Math.hypot(t.x - isle.x, t.z - isle.z) < ISLANDS[0].r * 2).map((t) => {
+      const crown = new THREE.Mesh(geo);
+      poseOf(t, crown.matrixWorld);
+      return { t, crown };
+    });
+    const off = ({ x, z }: Tree) => Math.hypot(x - from.x, z - from.z);
+    return [...crowns].sort((a, b) => off(a.t) - off(b.t)).slice(0, 10).flatMap(({ t }): Perch[] => {
+      const yaw = Math.atan2(from.x - t.x, from.z - t.z);
+      ray.set(new THREE.Vector3(t.x + Math.sin(yaw) * 1.3 * t.s, 30, t.z + Math.cos(yaw) * 1.3 * t.s), new THREE.Vector3(0, -1, 0));
+      const [hit] = ray.intersectObjects(crowns.map((c) => c.crown));
+      return hit ? [{ at: hit.point, yaw }] : [];
+    });
+  });
+}
+
 // --- the city shore ----------------------------------------------------------
 
 /** Omar Ali Saifuddien Mosque, seen across the water: white marble, one great gold dome,
@@ -369,8 +395,8 @@ export function buildRipas(): THREE.Group {
   return root;
 }
 
-/** Add everything beyond the villages. */
-export function addLandmarks(scene: THREE.Scene): void {
+/** Add everything beyond the villages. The answer moves the monkeys, called every frame. */
+export function addLandmarks(scene: THREE.Scene): ReturnType<typeof addMonkeys> {
   const trees: Trees = { mangrove: [], palm: [], canopy: [] };
   land(scene, trees);
   trees.palm.push(...cityPalms());
@@ -381,5 +407,6 @@ export function addLandmarks(scene: THREE.Scene): void {
   mosque(scene);
   addCity(scene);
   scene.add(buildRipas(), buildJongBatu());
+  return addMonkeys(scene, perches(trees.mangrove));
 }
 
