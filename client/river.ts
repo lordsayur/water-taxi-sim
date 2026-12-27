@@ -4,11 +4,13 @@ import { RAMP, RAMPS, deckAt, type Ramp } from '../shared/ramps';
 import { PONTOON, SERVICES, type Service } from '../shared/harbour';
 import type { Vessel } from '../shared/traffic';
 import { SHIP, TAXI_NAMES } from '../shared/traffic';
+import { WIND, shipLie, type Lie } from '../shared/waves';
 import { DECK_Y } from '../shared/prefabs';
 import { WORLD_CENTER } from '../shared/islands';
 import { HULLS } from '../shared/rig';
 import { aboard, helmOf, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, signwriting, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
 import { BOMBA, POLICE, assistance, bomba, onDuty, type Beacon } from './patrol';
+import { Cloth } from './cloth';
 import { buildPerson } from './people';
 import { PAINT, Solid, baked, place, type V } from './solid';
 import { lightAtNight } from './weather';
@@ -104,9 +106,17 @@ export function float(root: THREE.Object3D, v: Pick<Vessel, 'body' | 'yaw'>, s: 
   root.quaternion.copy(tilt.setFromUnitVectors(up, new THREE.Vector3(s.nx * 0.7, s.ny, s.nz * 0.7).normalize())).multiply(spin.setFromAxisAngle(up, v.yaw));
 }
 
+/** Lay a big ship on the water at (x, z): she heaves, pitches, rolls and heels to the wind. */
+export function lay(root: THREE.Object3D, x: number, z: number, yaw: number, size: { length: number; beam: number }, t: number): Lie {
+  const lie = shipLie(x, z, yaw, size, t);
+  root.position.set(x, lie.heave, z);
+  root.rotation.set(lie.pitch, yaw, lie.roll, 'YXZ');
+  return lie;
+}
+
 /** A little river cruise ship with two decks: a glazed saloon below; above it a wheelhouse and an
  * open sun deck with tables under a teak-edged awning. */
-export function buildShip(name: string): THREE.Group {
+export function buildShip(name: string): { root: THREE.Group; stream: (v: Vessel) => void } {
   const { length: L, beam: B } = SHIP;
   const [s, glass] = [new Solid(), new Solid()];
   const [WHITE, NAVY, GOLD, TEAK, STEEL] = ['#f7f7f3', '#1c3354', '#d3a740', '#b07f4e', '#d5dbdf'];
@@ -114,7 +124,8 @@ export function buildShip(name: string): THREE.Group {
   const upY = 4.35; // the upper deck
 
   // The hull: full to amidships, then a fine bow that flares outward and rakes forward.
-  const n = 32;
+  const n = 40;
+  const keel = -1.8; // deep enough that no pitch lifts it out
   const top = (t: number) => deckY + 0.35 + 1.35 * Math.max(0, (t - 0.5) / 0.5) ** 2;
   const at = (t: number, y: number): V => {
     const h = THREE.MathUtils.clamp((y + 0.8) / (top(t) + 0.8), 0, 1);
@@ -123,22 +134,20 @@ export function buildShip(name: string): THREE.Group {
     return [Math.max(0.03, (B / 2) * plan * (0.86 + 0.14 * Math.sqrt(h))), y, -L / 2 + L * t * 0.95 + fore ** 3 * h * L * 0.05];
   };
   const flip = ([x, y, z]: V): V => [-x, y, z];
+  // Bands of paint, the upper ones following the sheer.
+  const lines = (t: number) => [keel, 0.2, 0.36, top(t) - 0.95, top(t) - 0.85, top(t)];
+  ['#7c2b28', WHITE, NAVY, GOLD, WHITE].forEach((color, k) => {
+    const skin = (i: number, j: number): V => { const y = lines(i / n); return at(i / n, y[k] + (y[k + 1] - y[k]) * (j / 3)); };
+    s.sheet(n, 3, skin, color).sheet(n, 3, (i, j) => flip(skin(i, j)), color);
+  });
   for (let i = 0; i < n; i++) {
     const [a, b] = [i / n, (i + 1) / n];
-    // Bands of paint, the upper ones following the sheer.
-    const lines = (t: number) => [-0.8, 0.2, 0.36, top(t) - 0.95, top(t) - 0.85, top(t)];
-    const [p, q] = [lines(a), lines(b)];
-    ['#7c2b28', WHITE, NAVY, GOLD, WHITE].forEach((color, k) => {
-      const face: V[] = [at(a, p[k]), at(b, q[k]), at(b, q[k + 1]), at(a, p[k + 1])];
-      s.quad(face[0], face[1], face[2], face[3], color, true);
-      s.quad(flip(face[0]), flip(face[1]), flip(face[2]), flip(face[3]), color, true);
-    });
     const [c, d] = [at(a, top(a)), at(b, top(b))];
     for (const f of [(v: V) => v, flip]) s.bar(f(c), f(d), 0.16, 0.09, TEAK);
     const [e, g] = [at(a, top(a) - 0.35), at(b, top(b) - 0.35)];
     s.quad(e, g, flip(g), flip(e), TEAK, true);
   }
-  const stern = [-0.8, top(0)].map((y) => at(0, y));
+  const stern = [keel, top(0)].map((y) => at(0, y));
   s.quad(stern[0], stern[1], flip(stern[1]), flip(stern[0]), NAVY, true);
   s.box([0, 0.45, -L / 2 - 0.7], [B * 0.8, 0.16, 1.5], TEAK); // the boarding platform
 
@@ -234,8 +243,66 @@ export function buildShip(name: string): THREE.Group {
     const [x, y, z] = at(t, 0.8);
     glass.add(new THREE.CylinderGeometry(0.15, 0.15, 0.08, 12), '#cfd8dc', new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(e * x, y, z));
   }
+  // The funnel in her colours, sun panels on the awning, life rafts by the wheelhouse.
+  const flue = (y0: number, y1: number, r: number, color: string) => s.tube([[0, roof + y0, -0.9 - y0 * 0.22], [0, roof + y1, -0.9 - y1 * 0.22]], [[r, r * 1.5], [r, r * 1.5]], color, 20, 0);
+  flue(0.1, 1.7, 0.58, NAVY), flue(0.95, 1.3, 0.6, GOLD);
+  s.add(new THREE.CylinderGeometry(0.58, 0.58, 0.06, 20), '#2a3036', new THREE.Matrix4().makeScale(1, 1, 1.5).setPosition(0, roof + 1.69, -1.27));
+  for (const x of [-0.35, 0.35]) s.rod([x * 0.6, roof + 1.6, -1.25], [x * 0.6, roof + 2, -1.35], 0.13, 0.13, '#3a4046', 10);
+  for (let z = -11.3; z < -3; z += 1.75) for (const x of [-1.15, 1.15]) {
+    s.box([x, roof + 0.13, z], [2.1, 0.06, 1.62], STEEL);
+    s.box([x, roof + 0.165, z], [2, 0.03, 1.52], '#14263f');
+    for (const k of [-0.5, 0, 0.5]) s.box([x + k, roof + 0.182, z], [0.025, 0.01, 1.52], '#6f8296');
+  }
+  for (const e of [-1, 1]) {
+    s.tube([[e * 1.75, roof + 0.42, 2.9], [e * 1.75, roof + 0.42, 4]], [0.27, 0.27], WHITE, 12);
+    for (const z of [3.1, 3.8]) s.rod([e * 1.75, roof + 0.42, z], [e * 1.75, roof + 0.42, z + 0.07], 0.285, 0.285, '#e0632a', 12);
+    // A scalloped valance round the awning.
+    for (let z = -12.5; z < 0; z += 0.4) s.quad([e * (B / 2 - 0.33), roof - 0.08, z], [e * (B / 2 - 0.33), roof - 0.08, z + 0.4], [e * (B / 2 - 0.33), roof - 0.26, z + 0.3], [e * (B / 2 - 0.33), roof - 0.26, z + 0.1], Math.round((z + 12.5) / 0.4) % 2 ? WHITE : NAVY, true);
+    // Trim over the saloon's windows, and fenders ready along her side.
+    s.box([e * ((B - 1.7) / 2 + 0.03), upY - 0.17, -2.3], [0.05, 0.1, 16.2], GOLD);
+    for (const t of [0.14, 0.3, 0.46]) {
+      const [x, y, z] = at(t, 0.95);
+      s.tube([[e * (x + 0.2), y - 0.35, z], [e * (x + 0.2), y + 0.35, z]], [0.16, 0.16], '#e9ecee', 9);
+      s.rod([e * (x + 0.2), y + 0.4, z], [e * (at(t, top(t))[0] + 0.05), top(t), z], 0.02, 0.02, STEEL, 4);
+    }
+    // Her anchor, hove up tight under the flare.
+    const [ax, ay, az] = at(0.9, 2.05);
+    s.rod([e * (ax + 0.05), ay + 0.45, az], [e * (ax - 0.02), ay - 0.4, az], 0.07, 0.07, '#4a5158', 7);
+    s.bar([e * (ax + 0.02), ay - 0.35, az - 0.36], [e * (ax + 0.02), ay - 0.35, az + 0.36], 0.12, 0.16, '#4a5158');
+  }
+  // Sunbathers' loungers on the foredeck, and a few guests at the rail above it.
+  for (const [x, z] of [[-1.7, 8.7], [-0.6, 8.9], [0.6, 8.9], [1.7, 8.7]]) {
+    const y = top((z + L / 2) / (L * 0.95)) - 0.35;
+    s.box([x, y + 0.3, z + 0.2], [0.62, 0.09, 1.2], '#e8dfc8').box([x, y + 0.5, z - 0.6], [0.62, 0.08, 0.75], '#e8dfc8', [0.65, 0, 0]);
+    s.box([x, y + 0.13, z], [0.5, 0.26, 1.3], TEAK);
+  }
+  [[-1.5, 6.3], [-0.6, 6.7], [1.1, 6.6]].forEach(([x, z], i) => s.take(baked(buildPerson((['woman', 'man', 'tourist'] as const)[i], shirts[i + 1], { seed: i + 4 }).root).applyMatrix4(place([x, floor, z], [0, x * 0.3, 0]))));
+  // Navigation lights: red to port, green to starboard, white at the masthead and astern.
+  const nav = new Solid();
+  for (const [e, color] of [[1, '#ff3b2e'], [-1, '#2fe07a']] as const) nav.box([e * ((B - 2.9) / 2 + 0.1), floor + 1.95, 4.3], [0.14, 0.2, 0.3], color);
+  nav.ball([0, roof + 2.62, 1.1], 0.09, '#fff6da', [1, 1, 1], 8).ball([0, floor + 0.9, -13.62], 0.07, '#fff6da', [1, 1, 1], 8);
+  // Dressed overall: little flags from the bow over the mast to the stern, and her house flag on the staff.
+  const [bunting, ensign] = [new Cloth(), new Cloth()];
+  const line: V[] = [[0, 4.4, 14.7], [0, roof + 2.5, 1.1], [0, floor + 2, -13.9]];
+  for (let k = 0; k < 2; k++) {
+    const count = k ? 17 : 15;
+    const on = (u: number): V => { const [a, b] = [line[k], line[k + 1]]; return [0, a[1] + (b[1] - a[1]) * u - 1.1 * Math.sin(Math.PI * u) * (k ? 0.35 : 0.8), a[2] + (b[2] - a[2]) * u]; };
+    for (let i = 0; i < 12; i++) s.rod(on(i / 12), on((i + 1) / 12), 0.014, 0.014, STEEL, 3);
+    for (let i = 1; i < count; i++) {
+      const [p, q] = [on((i - 0.33) / count), on((i + 0.33) / count)];
+      bunting.sheet(2, 3, (a, b) => {
+        const f = b / 3;
+        const u = 0.5 + (a / 2 - 0.5) * (1 - f * 0.94);
+        return { at: [0, p[1] + (q[1] - p[1]) * u - f * 0.62, p[2] + (q[2] - p[2]) * u], sway: [f, 0, 0], phase: f * 1.4 + i * 1.7 };
+      }, () => ['#d8362f', '#f0c22e', '#2f6fb5', '#f4f4ee', '#2f9a5f'][i % 5]);
+    }
+  }
+  ensign.sheet(12, 6, (i, j) => ({ at: [0, -(j / 6) * 1.15 - 0.012 * i, (i / 12) * 1.9], sway: [(i / 12) ** 0.7, 0, 0], phase: (i / 12) * 1.9 * 3 }), (_, j) => (j < 2 ? NAVY : j < 4 ? '#f4f4ee' : GOLD));
+  const flag = ensign.mesh(0, 0.17, 6.5, [0, 0, 3]);
+  flag.position.set(...line[2]);
   const g = new THREE.Group();
   g.add(
+    flag, bunting.mesh(0.3, 0.13, 6, [0, -2.2, 0]), nav.mesh(new THREE.MeshBasicMaterial({ vertexColors: true })),
     s.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 }), 0xffe6bd, 0.035)),
     glass.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0.2 }), 0xffc76b, 1.1)),
   );
@@ -246,7 +313,8 @@ export function buildShip(name: string): THREE.Group {
     g.add(t);
   }
   g.traverse((o) => { o.castShadow = false; });
-  return g;
+  // The flag flies down the wind she feels: the river's, less her own way through it.
+  return { root: g, stream: ({ yaw, body }) => { flag.rotation.y = Math.atan2(WIND.x * 4 - body.vel[0], WIND.z * 4 - body.vel[2]) - yaw; } };
 }
 
 // --- hoops ------------------------------------------------------------------------------------

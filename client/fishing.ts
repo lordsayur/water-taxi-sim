@@ -126,7 +126,7 @@ export function makeFishing({ scene, who, surface, splash, rod, sound, landed }:
     button.setPointerCapture(e.pointerId);
     press(true);
   });
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) button.addEventListener(ev, () => press(false));
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture', 'touchend', 'touchcancel'] as const) button.addEventListener(ev, () => press(false));
   button.addEventListener('contextmenu', (e) => e.preventDefault());
 
   const ENDS: Partial<Record<LineEvent, string>> = { missed: 'Too late: it took the bait and left', snapped: 'The line snapped! Let go of the button when the bar turns red', slipped: 'It got off the hook. Keep the line tight' };

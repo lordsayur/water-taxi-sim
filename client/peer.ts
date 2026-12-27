@@ -6,17 +6,32 @@ import { deliver, netOver, type Net, type NetHandlers } from './net';
 // Playing with friends without a server: one player's browser runs the Room (shared/room.ts)
 // that the server would, and the others reach it over WebRTC. PeerJS's public server only
 // introduces them, by the room's code.
-// ponytail: that server is free and shared, with no promises, and its relay did not answer when
-// tried, so friends whose networks allow no direct line cannot meet; upgrade path is our own
-// PeerServer and TURN, passed as options to `new Peer`.
+// ponytail: that server is free and shared, with no promises; upgrade path is our own PeerServer.
+// Networks that allow no direct line (some mobile data) go through a relay, when VITE_TURN names one.
+// ponytail: its free allowance is hard-capped and its key is in the page, so it may run out; then those friends
+// cannot meet until next month. Upgrade path is passes from our Worker.
 // ponytail: the room ends when its host leaves; upgrade path is handing the world to a guest.
 
 /** No I, L, O, 0 or 1, which look alike when read out to a friend. */
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const CODE_LENGTH = 5;
 const peerId = (code: string) => `water-taxi-${code}`;
-/** How long a guest waits for the host to answer. */
-const PATIENCE = 20_000;
+/** How long one call to the host may take, how long to wait before the next, and when to give up. The host is often
+ * away for a while, sending the code in another app, and a phone puts the game to sleep meanwhile. */
+const [PATIENCE, AGAIN, GIVE_UP] = [15_000, 3_000, 60_000];
+/** Tell each what the internet calls it. */
+const STUN: RTCIceServer = { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] };
+/** Where to ask for the relay's passes: Metered's `…/api/v1/turn/credentials?apiKey=…`. */
+const TURN: string = import.meta.env?.VITE_TURN ?? '';
+async function ways(): Promise<RTCIceServer[]> {
+  if (!TURN) return [STUN];
+  try {
+    const relays: unknown = await (await fetch(TURN, { signal: AbortSignal.timeout(4000) })).json();
+    return Array.isArray(relays) ? [STUN, ...relays] : [STUN];
+  } catch {
+    return [STUN];
+  }
+}
 /** Bytes still waiting on a slow line, above which snapshots are skipped. */
 const BACKLOG = 16_000;
 
@@ -37,7 +52,7 @@ export interface RoomHandlers extends NetHandlers {
 
 /** What went wrong, for the player. */
 function reason(type: string): string {
-  if (type === 'peer-unavailable') return 'No room with that code. Check it with your friend.';
+  if (type === 'peer-unavailable') return 'No room with that code. Check it, and ask your friend to keep the game open on the screen.';
   if (type === 'browser-incompatible') return 'This browser cannot play with friends.';
   return 'Could not reach the room service. Check your connection and try again.';
 }
@@ -74,10 +89,10 @@ function session(handlers: RoomHandlers) {
       handlers.onEnd(why);
     },
     /** Loaded when first needed: most games are played alone. */
-    async start(run: (PeerClass: typeof Peer) => void) {
+    async start(run: (PeerClass: typeof Peer, options: { config: RTCConfiguration }) => void) {
       try {
-        const { Peer: PeerClass } = await import('peerjs');
-        if (!over) run(PeerClass);
+        const [{ Peer: PeerClass }, iceServers] = await Promise.all([import('peerjs'), ways()]);
+        if (!over) run(PeerClass, { config: { iceServers } });
       } catch {
         this.end(reason('network'));
       }
@@ -90,9 +105,9 @@ export function hostRoom(handlers: RoomHandlers): Net {
   const s = session(handlers);
   let mine: Seat | null = null;
 
-  const begin = (PeerClass: typeof Peer) => {
+  const begin = (PeerClass: typeof Peer, options: { config: RTCConfiguration }) => {
     const code = newCode();
-    const peer = new PeerClass(peerId(code));
+    const peer = new PeerClass(peerId(code), options);
     let retry: ReturnType<typeof setTimeout> | undefined;
     s.onClose(() => {
       clearTimeout(retry);
@@ -131,10 +146,14 @@ export function hostRoom(handlers: RoomHandlers): Net {
     // Friends already here stay; new ones can find the room again once this is back.
     peer.on('disconnected', () => {
       if (!room || s.over()) return;
-      retry = setTimeout(() => {
-        if (!peer.destroyed && peer.disconnected) peer.reconnect();
-      }, 3000);
+      clearTimeout(retry);
+      retry = setTimeout(back, 3000);
     });
+    const back = () => {
+      if (!document.hidden && !peer.destroyed && peer.disconnected) peer.reconnect();
+    };
+    document.addEventListener('visibilitychange', back); // from sending the code: at once
+    s.onClose(() => document.removeEventListener('visibilitychange', back));
     peer.on('error', (e) => {
       if (!room) s.end(reason(e.type));
     });
@@ -150,25 +169,44 @@ export function joinRoom(code: string, handlers: RoomHandlers): Net {
   let acks = 0;
   const waiting = new Map<number, (value: number) => void>();
 
-  void s.start((PeerClass) => {
-    const peer = new PeerClass();
-    s.onClose(() => peer.destroy());
-    peer.on('error', (e) => {
-      if (!line?.open) s.end(reason(e.type));
+  void s.start((PeerClass, options) => {
+    const peer = new PeerClass(options);
+    const until = Date.now() + GIVE_UP;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    s.onClose(() => {
+      clearTimeout(timer);
+      peer.destroy();
     });
-    peer.on('open', () => {
-      if (line || s.over()) return;
-      const patience = setTimeout(() => s.end('Your friend did not answer. One of you may be on a network that blocks this.'), PATIENCE);
-      s.onClose(() => clearTimeout(patience));
-      line = peer.connect(peerId(code), { reliable: true, serialization: 'json' });
-      line.on('open', () => {
-        if (s.over()) return;
-        clearTimeout(patience);
+    /** Not this time: call again in a while, or give up and say why. */
+    const again = (why: string) => {
+      clearTimeout(timer);
+      const old = line;
+      line = null;
+      old?.close();
+      if (Date.now() + AGAIN >= until) s.end(why);
+      else timer = setTimeout(call, AGAIN);
+    };
+    const call = () => {
+      if (s.over()) return;
+      if (peer.disconnected) {
+        if (Date.now() > until) return s.end(reason('network'));
+        peer.reconnect();
+        timer = setTimeout(call, AGAIN);
+        return;
+      }
+      const mine = peer.connect(peerId(code), { reliable: true, serialization: 'json' });
+      line = mine;
+      let met = false;
+      timer = setTimeout(() => again('Your friend did not answer. Ask them to keep the game open on the screen, or try another network: one of yours may block this.'), Math.min(PATIENCE, until - Date.now()));
+      mine.on('open', () => {
+        if (s.over() || line !== mine) return;
+        met = true;
+        clearTimeout(timer);
         handlers.onStatus(true);
         handlers.onOpen(code);
       });
-      line.on('data', (msg) => {
-        if (s.over() || !Array.isArray(msg)) return;
+      mine.on('data', (msg) => {
+        if (s.over() || line !== mine || !Array.isArray(msg)) return;
         const [type, data, n] = msg as unknown[];
         if (type === 'ack') {
           waiting.get(n as number)?.(Number(data) || 0);
@@ -178,8 +216,20 @@ export function joinRoom(code: string, handlers: RoomHandlers): Net {
         const heard = readMessage(type, data);
         if (heard) deliver(handlers, heard[0], heard[1]);
       });
-      line.on('close', () => s.end('The room has closed.'));
-      line.on('error', () => s.end('The line to the room was lost.'));
+      // Before they have met, the timer above sees to it.
+      mine.on('close', () => { if (met && line === mine) s.end('The room has closed.'); });
+      mine.on('error', () => { if (met && line === mine) s.end('The line to the room was lost.'); });
+    };
+    peer.on('error', (e) => {
+      if (line?.open || s.over()) return;
+      if (e.type === 'peer-unavailable') again(reason(e.type));
+      else if (!line) s.end(reason(e.type));
+    });
+    let called = false;
+    peer.on('open', () => {
+      if (called) return; // back in touch with the room service: `call` is waiting for it
+      called = true;
+      call();
     });
   });
 

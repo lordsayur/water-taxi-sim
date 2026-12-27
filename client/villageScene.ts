@@ -110,8 +110,9 @@ export function prepareVillage(root: THREE.Object3D): number {
 }
 
 /** The residents' boats: one instanced mesh per livery, riding the waves where they are
- * tied. Call the returned function each frame with the water's height at a point. */
-export function addMoored(scene: THREE.Scene): (height: (x: number, z: number) => number, focusX: number, focusZ: number) => void {
+ * tied. Call the returned function each frame with the water's height at a point, who looks, and how far off
+ * boats are still worth drawing. */
+export function addMoored(scene: THREE.Scene): (height: (x: number, z: number) => number, focusX: number, focusZ: number, eye: THREE.Camera, reach: number) => void {
   const near = LIVERIES.map((paint, k) => boatGeometry(paint, { canopy: k === 1 ? 'temuai' : k === 4 ? 'awning' : 'none', engine: k % 2 ? 'outboard25' : 'outboard60' }));
   const fleets = near.map((geo, k) => {
     const boats = VILLAGE_MANIFEST.moored.filter((_, i) => i % LIVERIES.length === k).map((b) => ({ ...b, m: new THREE.Matrix4(), placed: false }));
@@ -127,11 +128,16 @@ export function addMoored(scene: THREE.Scene): (height: (x: number, z: number) =
     return { boats, meshes };
   });
   const [q, e, p, one] = [new THREE.Quaternion(), new THREE.Euler(0, 0, 0, 'YXZ'), new THREE.Vector3(), new THREE.Vector3(1, 1, 1)];
-  return (height, focusX, focusZ) => {
+  const [ahead, HULL] = [new THREE.Vector3(), 6];
+  return (height, focusX, focusZ, eye, reach) => {
+    eye.getWorldDirection(ahead);
     for (const { boats, meshes } of fleets) {
       for (const mesh of meshes) mesh.count = 0;
       for (const b of boats) {
         const off = Math.hypot(b.x - focusX, b.z - focusZ);
+        // Not those lost in the haze, nor behind whoever looks.
+        // ponytail: last frame's camera, and only what is behind it; upgrade path is batches culled like the trees.
+        if (off > reach || (b.x - eye.position.x) * ahead.x + (b.z - eye.position.z) * ahead.z < -HULL - Math.abs(ahead.y) * eye.position.y) continue;
         // Far boats are placed once and left; nobody can see them bob.
         if (!b.placed || off < FAR) {
           const yaw = (b.yaw * Math.PI) / 180;

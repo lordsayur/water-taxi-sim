@@ -47,11 +47,12 @@ import { TUNES, boom, honk, makeRadio, makeSiren } from './radio';
 import { makeSplash } from './splash';
 import { newGrip, newSway, jolt, load, poseOf, stepDoll, stepGrip, stepSway, throwDoll, type Doll, type Grip, type Pose as Limp, type Sway } from '../shared/ragdoll';
 import { HIP, buildPerson, vestMesh, type Look, type Person } from './people';
+import { setWind } from './cloth';
 import { addJong } from './jong';
 import { PAINT } from './solid';
 import { BOMBA, POLICE, bomba, onDuty, playHoses } from './patrol';
 import { BUCKET, CHARS, HOSE, catches, douse } from '../shared/fire';
-import { addServices, buildCraft, buildShip, float, makeHoops, makeStarts, type Craft, type CraftKind, type Hoop } from './river';
+import { addServices, buildCraft, buildShip, float, lay, makeHoops, makeStarts, type Craft, type CraftKind, type Hoop } from './river';
 import { FORMS, lengthOf, type FormKind } from '../shared/feedback';
 import { makeLabels, type Label } from './labels';
 import { buildKite, makeBirds, makeRain } from './climate';
@@ -62,7 +63,7 @@ import { SHOW_FOR, showAt, type ShowKind } from '../shared/shows';
 import { JONG_BATU_LEGEND, JONG_STORY, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
 import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANK, VEST_FINE, VEST_PRICE, basketOf, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
-import { callTow, createTraffic, fireOn, ignite, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Taxi, type Vessel } from '../shared/traffic';
+import { SHIP, callTow, createTraffic, fireOn, ignite, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Taxi, type Vessel } from '../shared/traffic';
 import { addLandmarks, landHeight } from './landmarks';
 import { skyAt } from './daylight';
 import { VILLAGE_MANIFEST, archLift } from '../shared/villageManifest';
@@ -81,6 +82,8 @@ const STEP = 1 / 120;
 
 const canvas = document.getElementById('app') as HTMLCanvasElement;
 canvas.style.touchAction = 'none';
+// Safari zooms the whole page on a pinch that starts on a button, and the river then gives no way back out.
+document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 // Scene + ocean + sky + lights, shared with the Storybook stories (client/ocean.ts).
 const {
@@ -94,6 +97,7 @@ const {
   invalidateShadows,
   compile,
   setGraphics,
+  isLight,
   setHour,
   setRain,
   setHull,
@@ -138,7 +142,7 @@ const showStarts = makeStarts(scene, COURSES);
 const setLabels = makeLabels(scene);
 const drawRain = makeRain(scene);
 const drawBirds = makeBirds(scene);
-addJong(scene);
+const jong = addJong(scene);
 /** What Mama has made of the player (become): a bird in the air, the river police, or the fire brigade. Never saved. */
 let bird: Bird | null = null;
 let police = false;
@@ -404,6 +408,16 @@ const touchInput = { throttle: 0, steer: 0 };
 /** The joysticks used on foot, -1 to 1: x right, y down. */
 const sticks = { walk: { x: 0, y: 0 }, look: { x: 0, y: 0 } };
 const DEADZONE = 0.12;
+/** Lets go of every slider and joystick. */
+const releases: (() => void)[] = [];
+const letGo = () => { for (const r of releases) r(); };
+/** iPhones now and then lose the pointerup of a lifted finger, but not its touchend: `release` when no finger is left on `pad`. */
+const onLift = (pad: HTMLElement, release: () => void) => {
+  releases.push(release);
+  for (const ev of ['touchend', 'touchcancel'] as const) pad.addEventListener(ev, (e) => { if (!e.targetTouches.length) release(); });
+};
+addEventListener('blur', letGo);
+document.addEventListener('visibilitychange', letGo);
 if (isTouch) {
   document.body.classList.add('touch');
 
@@ -448,6 +462,7 @@ if (isTouch) {
     track.addEventListener('pointerup', release);
     track.addEventListener('pointercancel', release);
     track.addEventListener('lostpointercapture', release);
+    onLift(track, release);
     track.addEventListener('contextmenu', (e) => e.preventDefault());
   };
 
@@ -477,13 +492,13 @@ if (isTouch) {
     };
     pad.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      if (pointer !== null) return;
-      pointer = e.pointerId;
+      pointer = e.pointerId; // the newest finger has it: an older one may have gone unnoticed
       pad.setPointerCapture(pointer);
       move(e);
     });
     pad.addEventListener('pointermove', move);
     for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pad.addEventListener(ev, (e) => { if (e.pointerId === pointer) release(); });
+    onLift(pad, release);
     pad.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 }
@@ -1089,6 +1104,8 @@ function currentPanel(): Panel | null {
     return near ? { title: HULLS[near.k].name, note: HULLS[near.k].about, buttons: [{ label: '🛶 Get in and set off', act: () => castOff(near.k) }, { label: '🏠 My boats', act: () => openPhone('garage') }] } : homePanel(ashore);
   }
   if (capsized > CAPSIZED_FOR) return null; // first things first: the phone, and Rescue on it
+  const pump = rig.fuel <= 0 && serviceAt(boat.pos[0], boat.pos[2], horizontalSpeed(boat));
+  if (pump && pump.kind === 'fuel') return servicePanel(pump); // even with the launch still there
   if (rig.fuel <= 0 && !rescue && !traffic.tow) {
     return { title: 'Out of fuel', note: 'They tow you to the nearest station', buttons: [{ label: '🛟 Call river assistance', price: 'free', act: () => callForHelp('fuel') }] };
   }
@@ -1763,7 +1780,9 @@ const launchCraft = buildCraft('launch', 0);
 const launchWake = createWake();
 const rope = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: '#e8dcb8' }));
 rope.frustumCulled = false;
-const ship = buildShip(traffic.ship.name);
+const { root: ship, stream: flyFlag } = buildShip(traffic.ship.name);
+/** How far her bow was down last frame, and when it last threw spray. */
+const plunge = { pitch: 0, at: 0 };
 const shipWake = createWake();
 scene.add(launchCraft.root, rope, ship);
 /** The rivals sitting at each start line, waiting for someone to race. */
@@ -1776,7 +1795,7 @@ const waitingRacers = COURSES.flatMap((course, k) => RIVALS.map((r, i) => {
   return { course, craft, tag, v: { body: createBoat([s.x, 0, s.z], s.yaw, course.craft && HULLS[course.craft].shape), yaw: s.yaw } };
 }));
 /** Boats further off than this are lost in the haze. */
-const SIGHT = 380;
+const sight = () => (isLight() ? 200 : 380);
 
 const bump: Hit = { x: 0, z: 0, impact: 0 };
 /** Bumping into the others; the ship does not give way. */
@@ -1823,8 +1842,10 @@ function meetPolice() {
 
 function drawTraffic(dt: number) {
   const show = !net;
+  setWind(sea);
+  lay(jong, JONG.x, JONG.z, JONG.yaw, JONG, sea);
   const at = (v: Pick<Vessel, 'body'>) => waterAt(v.body.pos[0], v.body.pos[2], sea, wake, 0);
-  const seen = (v: Pick<Vessel, 'body'>, reach = SIGHT) => show && Math.hypot(v.body.pos[0] - camera.position.x, v.body.pos[2] - camera.position.z) < reach;
+  const seen = (v: Pick<Vessel, 'body'>, reach = sight()) => show && Math.hypot(v.body.pos[0] - camera.position.x, v.body.pos[2] - camera.position.z) < reach;
   for (const { v, craft, tag, wake: trail } of fleet) {
     craft.root.visible = seen(v);
     if (tag) {
@@ -1857,8 +1878,17 @@ function drawTraffic(dt: number) {
   }
   ship.visible = show;
   if (show) {
-    float(ship, traffic.ship, { height: at(traffic.ship).height * 0.2, nx: 0, ny: 1, nz: 0 });
     const { ship: s } = traffic;
+    const { heave, pitch } = lay(ship, s.at[0], s.at[1], s.yaw, SHIP, sea);
+    s.body.pos[1] = heave;
+    flyFlag(s);
+    // Her bow throws the river aside each time it comes down.
+    if (pitch > plunge.pitch && pitch > 0.004 && sea - plunge.at > 1.6 && seen(s, 150)) {
+      plunge.at = sea;
+      const [sin, cos] = [Math.sin(s.yaw), Math.cos(s.yaw)];
+      for (const e of [-1, 1]) splashAt(s.at[0] + sin * 14.6 + cos * e * 0.7, s.at[1] + cos * 14.6 - sin * e * 0.7, 2, 0.7);
+    }
+    plunge.pitch = pitch;
     emitWake(shipWake, s.at[0] - Math.sin(s.yaw) * 14, s.at[1] - Math.cos(s.yaw) * 14, s.speed * 2, sea);
   }
   const { tow } = traffic;
@@ -2572,13 +2602,14 @@ function bubble(text: string, mine: boolean): void {
   chatLog.scrollTop = chatLog.scrollHeight;
 }
 document.getElementById('mama')!.addEventListener('click', () => openPhone('chat'));
+let told = 0;
 document.getElementById('chat-form')!.addEventListener('submit', (e) => {
   e.preventDefault();
   const text = chatText.value.trim();
   if (!text) return;
   chatText.value = '';
   bubble(text, true);
-  const { reply, sen, become: role, show } = askMama(text);
+  const { reply, sen, become: role, show } = askMama(text, told++);
   setTimeout(() => {
     const why = role ? roleBlocked(role) : '';
     bubble(why || reply, false);
@@ -3575,7 +3606,7 @@ function paintFriends(): void {
   friends('invite').hidden = !roomCode;
   friends('room').textContent = roomCode;
   friends('leave').textContent = roomCode ? 'Leave the room' : 'Cancel';
-  friends('note').textContent = friendsNote || (inRoom ? (roomCode ? 'Tell your friends this code, or send them the link.' : 'Connecting…') : 'Share the river with friends. One of you opens a room, the others join with its code.');
+  friends('note').textContent = friendsNote || (inRoom ? (roomCode ? (hosting ? 'Tell your friends this code, or send them the link. Then come back and keep the game on your screen: it is how they get in.' : 'You are in your friend\'s room.') : hosting ? 'Opening a room…' : 'Looking for your friend… They must have the game open on their screen. This can take a minute.') : 'Share the river with friends. One of you opens a room, the others join with its code.');
 }
 function leaveRoom(why = ''): void {
   setOnline(false);
@@ -3664,7 +3695,7 @@ paintMute();
 function startAudio(): void {
   if (muted) return;
   if (audio) {
-    void audio.ctx.resume();
+    if (audio.ctx.state !== 'running') void audio.ctx.resume();
     return;
   }
   const AC = window.AudioContext;
@@ -3761,7 +3792,8 @@ muteBtn?.addEventListener('click', () => {
   if (muted) void audio?.ctx.suspend();
   else startAudio();
 });
-for (const ev of ['pointerdown', 'keydown'] as const) addEventListener(ev, startAudio, { passive: true });
+// Safari lets a finger start sound only as it lifts.
+for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const) addEventListener(ev, startAudio, { passive: true, capture: true });
 document.addEventListener('visibilitychange', () => {
   if (!audio) return;
   if (document.hidden) void audio.ctx.suspend();
@@ -3922,9 +3954,9 @@ function tick(input: BoatInput) {
     shake(before);
   }
   if (!race && !onRope) holdStair(boat, docks, input.throttle, STEP);
-  // Tied up while she is worked on, and on her anchor while someone fishes.
+  // Tied up while she is worked on or waits for fuel with an empty tank, and on her anchor while someone fishes.
   // ponytail: online the server moves her, so there she drifts; upgrade path is an `anchor` flag in the input message.
-  if ((phonePage === 'boat' && !input.throttle) || ((fishing.on || bird) && !net)) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
+  if ((phonePage === 'boat' && !input.throttle) || ((fishing.on || bird) && !net) || (rig.fuel <= 0 && !onRope && serviceAt(boat.pos[0], boat.pos[2], 0)?.kind === 'fuel')) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
   containBoat(boat);
   capsized = isCapsized(boat) ? capsized + STEP : 0;
   if (!((boat.air ?? 0) > 0.08)) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
@@ -4092,6 +4124,7 @@ function toggleFishing(): void {
   const ahead = ashore ? ashore.yaw + axes(ashore) + orbit.yaw : camHeading + orbit.yaw;
   const river = (a: number) => [8, 12, 18].every((d) => wet(at.x + Math.sin(ahead + a) * d, at.z + Math.cos(ahead + a) * d));
   orbit.yaw += [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2, -2, 2.4, -2.4, 2.8, -2.8, Math.PI].find(river) ?? 0;
+  letGo();
   fishing.start();
   fishBox.hidden = false;
   document.body.classList.add('fishing');
@@ -4099,6 +4132,7 @@ function toggleFishing(): void {
 function stopFishing(): void {
   if (!fishing.on) return;
   fishing.stop();
+  letGo();
   fishBox.hidden = true;
   document.body.classList.remove('fishing');
   if (ashore) return;
@@ -4190,6 +4224,7 @@ function castOff(key: HullKey = rig.boat): void {
   orbit.yaw = 0;
 }
 function goAshore(on: boolean, heading: number): void {
+  letGo(); // the controls under the thumbs change
   setEyes(false);
   if (on) distanceWas = orbit.distance;
   Object.assign(orbit, { yaw: 0, distance: on ? 4.6 : distanceWas });
@@ -4479,7 +4514,7 @@ function frame() {
   taxi.stroke(strokes, rowing);
   engineAngle += ((ashore || bird || fishing.on ? 0 : steer) * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
   taxi.engine.rotation.y = engineAngle;
-  floatMoored((x, z) => waterAt(x, z, sea, wake, 0).height, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2]);
+  floatMoored((x, z) => waterAt(x, z, sea, wake, 0).height, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], camera, isLight() ? 130 : 420);
   for (const d of debris) {
     d.mesh.position.set(d.body.pos[0], d.body.pos[1], d.body.pos[2]);
     d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);

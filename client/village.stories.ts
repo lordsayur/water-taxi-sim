@@ -35,7 +35,7 @@ function world(build: ReturnType<typeof buildOceanScene>): void {
     build.invalidateShadows();
   });
   addLandmarks(build.scene);
-  addMoored(build.scene)(() => 0, 0, 0);
+  addMoored(build.scene)(() => 0, 0, 0, build.camera, Infinity);
 }
 
 /** The whole baked village, viewed from above Kg Lurong Sikuna. */

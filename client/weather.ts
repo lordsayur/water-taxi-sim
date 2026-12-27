@@ -90,6 +90,23 @@ COATS.Shingle = /* glsl */ `
     c *= 1.0 - 0.5 * aa * max(1.0 - smoothstep(0.0, 0.16, 1.0 - e), 1.0 - smoothstep(0.0, 0.07, min(s, 1.0 - s)));
     c = mix(c, vec3(0.12, 0.16, 0.06), 0.4 * smoothstep(0.6, 0.85, wNoise(vec3(vWPos.xz * 0.7, 3.0))));
     nudge.xz += fall * 0.25 * aa * (e - 0.5);`;
+// A ship's timber, in her own axes (z along her): laid deck, grain along the sides, salt and weed at the waterline.
+COATS.Teak = /* glsl */ `
+    float laid = smoothstep(0.75, 0.9, vWNor.y);
+    float u = vWPos.x / 0.34; float e = abs(fract(u) - 0.5);
+    float aa = 1.0 - smoothstep(0.15, 0.6, fwidth(u));
+    float butt = wHash(vec3(floor(u), 3.0, 1.0)) * 6.0;
+    float plank = wHash(vec3(floor(u), floor((vWPos.z + butt) / 6.0), 7.0));
+    float grain = wNoise(vec3(vWPos.xy * vec2(6.0, 11.0), vWPos.z * 0.5));
+    float big = wNoise(vWPos * vec3(0.5, 0.9, 0.16));
+    c *= mix(0.74 + 0.34 * grain + 0.24 * big, (0.8 + 0.3 * plank + 0.1 * grain) * (1.0 - 0.5 * aa * smoothstep(0.42, 0.47, e)), laid);
+    float tide = vWPos.y + (big - 0.5) * 0.9 + (grain - 0.5) * 0.35;
+    c = mix(c, vec3(0.34, 0.31, 0.25), 0.4 * grain * smoothstep(0.7, 1.0, tide) * (1.0 - smoothstep(1.1, 2.1, tide)));
+    c = mix(vec3(0.035, 0.045, 0.02), c, smoothstep(0.25, 0.85, tide));`;
+// Palm thatch and split-bamboo matting: strands running down the slope to either side.
+COATS.Thatch = /* glsl */ `
+    float strand = wNoise(vec3(vWPos.z * 13.0, vWPos.x * 1.3, vWPos.y * 1.3));
+    c *= 0.62 + 0.45 * strand + 0.3 * wNoise(vWPos * vec3(1.2, 1.2, 2.6));`;
 COATS.Concrete = COATS.Pile;
 COATS.Beam = COATS.Deck;
 COATS.WallWhite = COATS.Plain;
@@ -161,12 +178,19 @@ export function leafy(ragged: boolean): THREE.MeshStandardMaterial {
   return m;
 }
 
-function coat(m: THREE.MeshStandardMaterial, coatKey: string): void {
+/** Vertex-coloured timber or thatch on something that moves: the pattern stays with her. */
+export function aboardShip(coatKey: 'Teak' | 'Thatch'): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+  coat(m, coatKey, true);
+  return m;
+}
+
+function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false): void {
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNor;')
       .replace('#include <project_vertex>', `#include <project_vertex>
-        mat4 whole = modelMatrix;
+        mat4 whole = ${moves ? 'mat4(1.0)' : 'modelMatrix'};
         #ifdef USE_INSTANCING
           whole = modelMatrix * instanceMatrix;
         #endif
@@ -177,5 +201,5 @@ function coat(m: THREE.MeshStandardMaterial, coatKey: string): void {
       .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 nudge = vec3(0.0);\n{ vec3 c = diffuseColor.rgb;\n${COATS[coatKey]}\ndiffuseColor.rgb = max(c, 0.0); }`)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + mat3(viewMatrix) * nudge);');
   };
-  m.customProgramCacheKey = () => `coat:${coatKey}`;
+  m.customProgramCacheKey = () => `coat:${coatKey}:${moves}`;
 }

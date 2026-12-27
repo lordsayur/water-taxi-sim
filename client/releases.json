@@ -1,5 +1,20 @@
 [
   {
+    "version": "1.8.1",
+    "date": "2026-12-27",
+    "title": "Fixes you asked for",
+    "notes": [
+      "Big ships move with the river now: the jong rolls at anchor and her sails fill with the gusts, and the cruise ship Seri Brunei pitches into the waves under her flags.",
+      "Fixed: with an empty tank you can fill up at the station, after a tow and online too.",
+      "Fixed: joysticks, the fishing rod and the view no longer stay stuck when a finger is lifted, and the page cannot be left zoomed in on an iPhone.",
+      "Fixed: sound on iPhones starts at the first tap. If it is still quiet, check the silent switch on the side.",
+      "Lighter for slower phones: Graphics: low, in Settings, now draws far less. Auto goes there by itself when it has to.",
+      "Joining a friend is more patient: it keeps trying for a minute while they come back from sending you the code. Keep the game open on the screen of whoever opened the room.",
+      "Friends on mobile data and other networks that used to block it can now join your room too.",
+      "No more rain inside your house, and Mama has more to say than Sudah makan."
+    ]
+  },
+  {
     "version": "1.8.0",
     "date": "2026-12-27",
     "title": "New Year on the river",

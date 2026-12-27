@@ -37,5 +37,9 @@ test('mama gives what is asked for, and never what would break the saved money',
   const sen = (text: string) => askMama(text).sen;
   assert.deepEqual(askMama('ma mintaku 100'), { reply: 'ok lai', sen: 10000 });
   assert.deepEqual([sen('MINTA duit 1,500 ma'), sen('50.75 minta ma'), sen('minta 0'), sen('minta duit'), sen('ma 100')], [150000, 5075, 0, 0, 0]);
+  assert.deepEqual([sen('100'), sen('B$ 50'), sen('bagi duit 20 ma')], [10000, 5000, 2000], 'and a bare number answers her question');
+  const said = Array.from({ length: 12 }, (_, i) => askMama('ma', i).reply);
+  assert.ok(said.every((r, i) => r !== said[i - 1]), 'never the same twice running');
+  assert.equal(askMama('sudah kali').reply, askMama('sudah', 5).reply);
   assert.ok(Number.isSafeInteger(sen(`minta ${'9'.repeat(100)}`)));
 });

@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { G, WAVES, gerstner, prepareWaves, waterAt, createWake, emitWake, wakeAt } from '../shared/waves';
 import { createBody, PLANK, stepBody, stepBoat, createBoat, pushAside, floaterSpec, horizontalSpeed, rotate } from '../shared/boat';
-import { flatWater } from '../shared/waves';
+import { flatWater, shipLie } from '../shared/waves';
+import { JONG } from '../shared/islands';
+import { SHIP } from '../shared/traffic';
 
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b} (eps ${eps})`);
 
@@ -154,4 +156,19 @@ test('debris in a fresh wake reacts more than on calm water', () => {
     peak = Math.max(peak, Math.abs(body.vel[1]));
   }
   assert.ok(peak > 0.05, `peak ${peak}`);
+});
+
+test('big ships move with the river: seen, but gently, the longer the less', () => {
+  const most = (size: { length: number; beam: number }) => {
+    let [heave, pitch, roll] = [0, 0, 0];
+    for (let t = 0; t < 180; t += 0.1) {
+      const l = shipLie(408, -292, 0.87, size, t);
+      [heave, pitch, roll] = [Math.max(heave, Math.abs(l.heave)), Math.max(pitch, Math.abs(l.pitch)), Math.max(roll, Math.abs(l.roll))];
+    }
+    console.log(`${size.length} m: ${heave.toFixed(2)} m, pitch ${(pitch * 57.3).toFixed(1)}, roll ${(roll * 57.3).toFixed(1)} degrees`);
+    assert.ok(heave > 0.1 && heave < 0.5 && roll > 0.02 && roll < 0.09 && pitch > 0.003, 'moves');
+    assert.ok(heave + (size.length / 2) * pitch < 1.2, 'keel stays under');
+    return pitch;
+  };
+  assert.ok(most(JONG) < most(SHIP));
 });

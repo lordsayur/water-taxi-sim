@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { HOUSE, WING, toWorld } from '../shared/home';
+import { DECK_Y } from '../shared/prefabs';
 import { Solid } from './solid';
 
 // What moves in the air: rain round the camera, and birds over the river by day.
@@ -7,6 +9,11 @@ const DROPS = 1400;
 const BOX = new THREE.Vector3(36, 22, 36);
 
 /** Streaks of rain in a box that follows the camera. */
+/** What a roof at home keeps dry: least x and z, then most, in the world. */
+function roofed(u0: number, u1: number, v0: number, v1: number): THREE.Vector4 {
+  const [[xa, za], [xb, zb]] = [toWorld(u0, v0), toWorld(u1, v1)];
+  return new THREE.Vector4(Math.min(xa, xb), Math.min(za, zb), Math.max(xa, xb), Math.max(za, zb));
+}
 export function makeRain(scene: THREE.Scene): (t: number, eye: THREE.Vector3, amount: number, day: number) => void {
   const p = new Float32Array(DROPS * 6);
   for (let i = 0; i < DROPS; i++) {
@@ -17,13 +24,16 @@ export function makeRain(scene: THREE.Scene): (t: number, eye: THREE.Vector3, am
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(p, 3));
   g.setAttribute('end', new THREE.BufferAttribute(end, 1));
-  const uniforms = { uTime: { value: 0 }, uEye: { value: new THREE.Vector3() }, uAmount: { value: 0 }, uDay: { value: 1 } };
+  const uniforms = { uTime: { value: 0 }, uEye: { value: new THREE.Vector3() }, uAmount: { value: 0 }, uDay: { value: 1 },
+    uHouse: { value: roofed(-HOUSE.u, HOUSE.u, HOUSE.v0, HOUSE.v1) }, uWing: { value: roofed(WING.u0, -HOUSE.u, WING.v0, WING.v1) }, uRoof: { value: DECK_Y + HOUSE.eaves } };
   const m = new THREE.LineSegments(g, new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `
       attribute float end; uniform float uTime; uniform vec3 uEye; varying float vFade;
+      uniform vec4 uHouse; uniform vec4 uWing; uniform float uRoof;
+      bool under(vec2 p, vec4 r) { return all(greaterThan(p, r.xy)) && all(lessThan(p, r.zw)); }
       const vec3 BOX = vec3(${BOX.toArray().map((v) => v.toFixed(1)).join()});
       void main() {
         vec3 fall = vec3(2.2, -17.0, 1.0);
@@ -31,7 +41,7 @@ export function makeRain(scene: THREE.Scene): (t: number, eye: THREE.Vector3, am
         vec3 q = mod(position + fall * uTime - uEye, BOX) - BOX * 0.5;
         vFade = 1.0 - smoothstep(10.0, 18.0, length(q.xz));
         vec3 w = uEye + q - fall * 0.035 * end;
-        if (w.y < 0.0) vFade = 0.0;
+        if (w.y < 0.0 || (w.y < uRoof && (under(w.xz, uHouse) || under(w.xz, uWing)))) vFade = 0.0;
         gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
       }`,
     fragmentShader: /* glsl */ `

@@ -44,6 +44,8 @@ export interface SceneBuild {
    * first `render`, or that frame freezes while the driver compiles them all. */
   compile: () => Promise<void>;
   setGraphics: (g: Graphics) => void;
+  /** Whether this device is on the lightest picture: leave out what it can do without. */
+  isLight: () => boolean;
   /** Set the time of day, in hours (0 to 24): sun, moon, sky, haze and every light. */
   setHour: (hour: number) => void;
   /** How hard it is raining, 0 to 1: clouds over, dims and thickens the air. */
@@ -207,6 +209,7 @@ uniform mat4 uHull;
 uniform float uHullOn;
 uniform vec3 uGlow;
 uniform float uSpot;
+uniform float uThick;
 varying vec4 vMirror;
 varying vec2 vGrid;
 varying vec3 vWorld;
@@ -298,7 +301,7 @@ void main() {
   float ring = length(fract(spot) - 0.5);
   float drop = step(0.93, hash(floor(spot) + floor(uTime * 9.0) * 0.37)) * smoothstep(0.2, 0.12, abs(ring - 0.16) + 0.08) * (1.0 - smoothstep(8.0, 45.0, dist));
   col += vec3(0.20, 0.21, 0.20) * drop * uRain * mix(0.25, 1.0, uDay);
-  float fog = 1.0 - exp(-pow(dist * ${HAZE_DENSITY.toFixed(5)} * (1.0 + uRain), 2.0));
+  float fog = 1.0 - exp(-pow(dist * ${HAZE_DENSITY.toFixed(5)} * (1.0 + uRain) * uThick, 2.0));
   col = mix(col, uHaze, fog);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -402,6 +405,7 @@ export function buildOceanScene(
     uHullOn: { value: 0 },
     uGlow: { value: new THREE.Color(0, 0, 0) },
     uSpot: { value: 0 },
+    uThick: { value: 1 },
     uTime: { value: 0 },
     uCamera: { value: new THREE.Vector3() },
     uWave: { value: waveUniforms },
@@ -479,6 +483,18 @@ export function buildOceanScene(
     quality = q;
     slow.n = slow.sum = 0;
     renderer.setPixelRatio(Math.min(devicePixelRatio, (phone ? [1, 1.5, 2] : [1.25, 2, 2])[q]));
+    thin();
+  };
+  /** The lightest picture: a thicker haze with nothing drawn beyond it, and the coarse versions of things from closer by. */
+  const thin = () => {
+    const light = quality === 0;
+    waterUniforms.uThick.value = light ? 1.6 : 1;
+    (scene.fog as THREE.FogExp2).density = HAZE_DENSITY * (1 + daylight.uRain.value) * waterUniforms.uThick.value;
+    camera.far = light ? 520 : SCENE.camera.far; // the sky is at 500
+    camera.updateProjectionMatrix();
+    scene.traverse((o) => {
+      if (o instanceof THREE.LOD) for (const l of o.levels) l.distance = (o.userData.from ??= o.levels.map((q) => q.distance))[o.levels.indexOf(l)] * (light ? 0.45 : 1);
+    });
   };
   const [slow, clock] = [{ n: 0, sum: 0 }, { last: 0 }];
 
@@ -512,7 +528,7 @@ export function buildOceanScene(
     const now = performance.now();
     const dt = now - clock.last;
     clock.last = now;
-    if (graphics === 'auto' && dt < 250) {
+    if (graphics === 'auto' && dt < 1000) {
       slow.sum += dt;
       if (++slow.n === 90) {
         const mean = slow.sum / 90;
@@ -532,6 +548,7 @@ export function buildOceanScene(
   }
 
   async function compile() {
+    thin(); // now that everything is in the scene
     await renderer.compileAsync(scene, camera);
     if (quality === 2) await compileMirror();
   }
@@ -572,7 +589,7 @@ export function buildOceanScene(
     water.position.x = Math.round(focusX / SNAP) * SNAP;
     water.position.z = Math.round(focusZ / SNAP) * SNAP;
     skyDome.position.copy(camera.position);
-    if (Math.hypot(focusX - shadowAt.x, focusZ - shadowAt.y) > 8) {
+    if (Math.hypot(focusX - shadowAt.x, focusZ - shadowAt.y) > (quality ? 8 : 24)) {
       shadowAt.set(focusX, focusZ);
       sunLight.target.position.set(focusX, 0, focusZ);
       sunLight.position.copy(light).multiplyScalar(160).add(sunLight.target.position);
@@ -598,7 +615,7 @@ export function buildOceanScene(
     s.sunTint.multiplyScalar(1 - wet);
     s.lightLevel *= 1 - 0.75 * wet;
     s.hemiLevel *= 1 - 0.2 * wet;
-    (scene.fog as THREE.FogExp2).density = HAZE_DENSITY * (1 + wet);
+    (scene.fog as THREE.FogExp2).density = HAZE_DENSITY * (1 + wet) * waterUniforms.uThick.value;
     daylight.uSunDisc.value.copy(s.sun);
     daylight.uSun.value.copy(s.light);
     daylight.uSunTint.value.copy(s.sunTint);
@@ -632,7 +649,7 @@ export function buildOceanScene(
     camera.updateProjectionMatrix();
   }
 
-  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setHour, setRain, setHull };
+  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, isLight: () => quality === 0, setHour, setRain, setHull };
 }
 
 const LOWEST = 0.05;
@@ -815,6 +832,11 @@ export function attachOrbit(
   el.addEventListener('pointerup', release);
   el.addEventListener('pointercancel', release);
   el.addEventListener('lostpointercapture', release);
+  // iPhones now and then lose a finger's pointerup; left in the list, it would turn every later drag into a pinch.
+  const lifted = (e: TouchEvent) => {
+    if (!e.targetTouches.length) pointers.clear(), (pinchDist = 0);
+  };
+  for (const ev of ['touchend', 'touchcancel'] as const) el.addEventListener(ev, lifted);
   el.addEventListener('pointermove', onMove);
   el.addEventListener('wheel', onWheel, { passive: false });
   el.addEventListener('dblclick', onDouble);
@@ -829,6 +851,7 @@ export function attachOrbit(
       el.removeEventListener('pointerup', release);
       el.removeEventListener('pointercancel', release);
       el.removeEventListener('lostpointercapture', release);
+      for (const ev of ['touchend', 'touchcancel'] as const) el.removeEventListener(ev, lifted);
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('dblclick', onDouble);

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { JONG } from '../shared/islands';
+import { WIND } from '../shared/waves';
+import { Cloth, type Blown } from './cloth';
 import { buildPerson } from './people';
-import { Solid, baked, place, type V } from './solid';
-import { lightAtNight } from './weather';
+import { Solid, baked, farIndex, place, reindexed, type V } from './solid';
+import { aboardShip, lightAtNight } from './weather';
 
 // A jong, the great trading ship of the islands, as she might have carried Sultan Bolkiah, Nakhoda Ragam,
 // round Borneo about 1500: a teak hull in several skins of planking, sharp at both ends, held by wooden pegs; four masts
@@ -12,6 +14,10 @@ import { lightAtNight } from './weather';
 
 const { length: L, beam: B } = JONG;
 const [TEAK, DARK, GOLD, RED, YELLOW, ROPE] = ['#7d5432', '#3b2617', '#d3a02c', '#8f241c', '#e8b91f', '#a8905e'];
+/** Her planking goes this far down, so that no roll or pitch lifts its edge out. */
+const KEEL = -3;
+/** Which way the wind blows, in her axes. */
+const [LEE, AHEAD] = [WIND.x * Math.cos(JONG.yaw) - WIND.z * Math.sin(JONG.yaw), WIND.x * Math.sin(JONG.yaw) + WIND.z * Math.cos(JONG.yaw)];
 const noise = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
 const tone = (color: string, n: number, by = 0.28) => new THREE.Color(color).multiplyScalar(1 - by / 2 + by * noise(n));
 const flip = ([x, y, z]: V): V => [-x, y, z];
@@ -21,7 +27,7 @@ const rail = (t: number) => 5.6 + (t < 0.5 ? 5.2 : 4.4) * Math.abs(2 * t - 1) **
 const zOf = (t: number) => (t - 0.5) * L;
 /** Her side at station t and height y. */
 function side(t: number, y: number): V {
-  const k = THREE.MathUtils.clamp((y + 1.5) / (rail(t) + 1.5), 0, 1);
+  const k = THREE.MathUtils.clamp((y - KEEL) / (rail(t) - KEEL), 0, 1);
   const ends = Math.abs(2 * t - 1);
   const plan = Math.max(0.02, 1 - ends ** (2.1 + 1.3 * k)) ** 0.72;
   const rake = Math.sign(2 * t - 1) * ends ** 8 * k * 4.2; // stem and sternpost lean out
@@ -29,18 +35,18 @@ function side(t: number, y: number): V {
 }
 
 function hull(s: Solid): void {
-  const [N, ROWS] = [44, 13];
+  const [N, ROWS] = [56, 17];
   for (let i = 0; i < N; i++) {
     const [a, b] = [i / N, (i + 1) / N];
     for (let j = 0; j < ROWS; j++) {
       const lap = 0.07 * (1 - (j % 2)); // skin over skin: every other strake stands proud
-      const y = (t: number, k: number) => -1.5 + (rail(t) + 1.5) * (k / ROWS);
+      const y = (t: number, k: number) => KEEL + (rail(t) - KEEL) * (k / ROWS);
       const p = (t: number, k: number): V => { const q = side(t, y(t, k)); return [q[0] + lap, q[1], q[2]]; };
       const painted = j === ROWS - 1 ? RED : j === ROWS - 2 ? DARK : '';
-      const color = painted ? tone(painted, i, 0.12) : j < 2 ? tone('#4f4632', i + j * 50) : tone(TEAK, Math.floor(i / 3 + j * 0.5) + j * 17);
+      const color = painted ? tone(painted, i, 0.12) : tone(TEAK, Math.floor(i / 3 + j * 0.5) + j * 17);
       for (const f of [(v: V) => v, flip]) {
         s.quad(f(p(a, j)), f(p(b, j)), f(p(b, j + 1)), f(p(a, j + 1)), color, true);
-        if (lap) s.quad(f(p(a, j)), f(p(b, j)), f(side(b, y(b, j))), f(side(a, y(a, j))), DARK, true);
+        if (lap) for (const k of [j, j + 1]) s.quad(f(p(a, k)), f(p(b, k)), f(side(b, y(b, k))), f(side(a, y(a, k))), DARK, true); // both edges, or daylight shows
         if (painted === RED && i % 2 && i > 2 && i < N - 3) { // carved lozenges, gilded
           const at = (t: number, k: number): V => { const q = side(t, y(t, j + k)); return [q[0] + 0.12, q[1], q[2]]; };
           const m = (a + b) / 2;
@@ -62,14 +68,17 @@ function hull(s: Solid): void {
     }
   }
   for (const [t, up] of [[0, 1.4], [1, 2.2]] as const) { // stem and sternpost
-    const path = Array.from({ length: 8 }, (_, i): V => { const y = -1.5 + ((rail(t) + 1.5 + up) * i) / 7; const [, , z] = side(t, Math.min(y, rail(t))); return [0, y, z + (t ? 0.2 : -0.2)]; });
+    const path = Array.from({ length: 8 }, (_, i): V => { const y = KEEL + ((rail(t) - KEEL + up) * i) / 7; const [, , z] = side(t, Math.min(y, rail(t))); return [0, y, z + (t ? 0.2 : -0.2)]; });
     s.tube(path, path.map(() => [0.5, 0.55] as [number, number]), DARK, 8);
-    s.ball(path[7], 0.75, GOLD, [0.8, 1.1, 0.8], 10);
+    // The head of it carved into a scroll, curling inboard, and gilded.
+    const [e, [, py, pz]] = [t ? -1 : 1, path[7]];
+    const curl = Array.from({ length: 16 }, (_, i): V => { const [a, r] = [i * 0.52, 1.25 - i * 0.075]; return [0, py - 0.2 + Math.sin(a) * r, pz + e * (1.25 - Math.cos(a) * r)]; });
+    s.tube(curl, curl.map((_, i) => [0.3 - i * 0.013, 0.28 - i * 0.013] as [number, number]), GOLD, 9);
   }
 }
 
 /** An arched house of split bamboo and matting. */
-function house(s: Solid, lamp: Solid, z0: number, z1: number, w: number, y: number, wall: number): void {
+function house(s: Solid, thatch: Solid, lamp: Solid, z0: number, z1: number, w: number, y: number, wall: number): void {
   s.box([0, y + wall / 2, (z0 + z1) / 2], [w, wall, z1 - z0], '#8d6a41');
   for (let z = z0 + 0.6; z < z1; z += 1.2) for (const e of [-1, 1]) s.box([e * (w / 2 + 0.03), y + wall / 2, z], [0.08, wall, 0.12], DARK);
   for (let z = z0 + 1.8; z < z1 - 1; z += 3.6) for (const e of [-1, 1]) lamp.box([e * (w / 2 + 0.03), y + wall * 0.6, z], [0.06, 0.7, 0.8], '#3a2a1c');
@@ -78,46 +87,68 @@ function house(s: Solid, lamp: Solid, z0: number, z1: number, w: number, y: numb
   const n = Math.round((z1 - z0 + 1.4) / 1.1);
   for (let j = 0; j < n; j++) {
     const [p, q] = [j, j + 1].map((k) => z0 - 0.7 + ((z1 - z0 + 1.4) * k) / n);
-    for (let i = 0; i < M; i++) s.quad(at(i, p), at(i, q), at(i + 1, q), at(i + 1, p), tone('#b99a62', i * 13 + j * 7, 0.22), true);
+    for (let i = 0; i < M; i++) thatch.quad(at(i, p), at(i, q), at(i + 1, q), at(i + 1, p), tone('#b99a62', i * 13 + j * 7, 0.22), true);
     s.tube(Array.from({ length: M + 1 }, (_, i) => at(i, p)), Array(M + 1).fill(0.07), '#6d4e2c', 5);
   }
   for (const z of [z0 - 0.7, z1 + 0.7]) for (let i = 1; i < M - 1; i++) s.quad(at(0, z), at(i, z), at(i + 1, z), at(0, z), '#8d6a41', true);
 }
 
-/** A mast with its tanja sail: a slanting oblong of matting between two yards, braced round by `turn`. */
-function mast(s: Solid, z: number, foot: number, h: number, w: number, turn: number): void {
+/** A strip of cloth streaming from `at` to leeward, `long` by `deep`, narrowing to `tail` of its depth. */
+function stream(flags: Cloth, [x, y, z]: V, long: number, deep: number, tail: number): void {
+  const M = Math.round(long * 2.5);
+  flags.sheet(M, 2, (i, j): Blown => {
+    const k = i / M;
+    const f = k * long;
+    return { at: [x + LEE * f, y - 0.16 * f * k - (j / 2) * deep * (1 - k * (1 - tail)) - k * (1 - tail) * deep * 0.3, z + AHEAD * f], sway: [AHEAD * k ** 0.7, 0.12 * k, -LEE * k ** 0.7], phase: f * RIPPLE };
+  }, (i) => tone(YELLOW, i, 0.08));
+}
+/** Radians of ripple along each metre of a streamer. */
+const RIPPLE = 1.5;
+
+/** A mast with its tanja sail: a slanting oblong of matting between two yards, braced square to the wind but for `turn`. */
+function mast(s: Solid, sails: Cloth, flags: Cloth, z: number, foot: number, h: number, w: number, turn: number): void {
   s.rod([0, foot, z], [0, foot + h, z - 0.8], 0.42, 0.2, '#6b4526', 12);
   for (const y of [0.3, 0.55, 0.8]) s.rod([0, foot + h * y, z - 0.8 * y], [0, foot + h * y + 0.35, z - 0.8 * y], 0.44 - 0.2 * y, 0.44 - 0.2 * y, ROPE, 12);
-  const [drop, tilt] = [w * 0.62, 0.42];
-  const [st, ct, sy, cy] = [Math.sin(tilt), Math.cos(tilt), Math.sin(turn), Math.cos(turn)];
-  const [M, N] = [14, 10];
-  const at = (i: number, j: number, out = 0): V => {
-    const [u, v] = [(i / M - 0.62) * w, (j / N) * drop];
-    const fore = u * ct + v * st; // its forward end hangs low
-    const belly = 1.7 * Math.sin((i / M) * Math.PI) * Math.sin(((j / N) * 0.85 + 0.1) * Math.PI) + 0.5 + out;
-    return [fore * sy + belly * cy, foot + h - 1.6 - u * st - v * ct, z - 0.7 + fore * cy - belly * sy];
+  const [drop, tilt] = [w * 0.7, 0.42];
+  const face = Math.atan2(-AHEAD, LEE) + turn;
+  const [st, ct, sy, cy] = [Math.sin(tilt), Math.cos(tilt), Math.sin(face), Math.cos(face)];
+  // Nine mats one under another, each pair sewn over a batten: a narrow dark row.
+  const M = 18;
+  const rows = Array.from({ length: 9 }, (_, j) => [j / 9 + (j ? 0.007 : 0), (j + 0.5) / 9, (j + 1) / 9 - (j < 8 ? 0.007 : 0)]).flat().concat(1);
+  const N = rows.length - 1;
+  const at = (i: number, v: number, out = 0): Blown => {
+    const [a, u] = [i / M, (i / M - 0.62) * w];
+    const fore = u * ct + v * drop * st; // its forward end hangs low
+    const full = Math.sin(Math.PI * v ** 0.85) * (0.4 + 0.6 * Math.sin(a * Math.PI)); // held by the yards, loose down the sides
+    const belly = w * 0.13 * full + 0.5 + out;
+    return { at: [fore * sy + belly * cy, foot + h - 1.6 - u * st - v * drop * ct, z - 0.7 + fore * cy - belly * sy], sway: [cy * full, 0, -sy * full], phase: v * drop * 0.8 + a * 2 };
   };
-  for (let i = 0; i < M; i++) for (let j = 0; j < N; j++) s.quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), tone(j % 3 === 2 ? '#a8492c' : '#c19a5c', i * 3 + j * 31 + Math.round(z), 0.2), true);
-  for (const j of [0, N]) s.tube(Array.from({ length: M + 1 }, (_, i) => at(i, j, 0.05)), Array.from({ length: M + 1 }, (_, i) => 0.2 - 0.09 * Math.abs((2 * i) / M - 1)), '#7a5a32', 7);
-  for (const j of [2, 4, 6, 8]) for (let i = 0; i < M; i++) s.bar(at(i, j, -0.06), at(i + 1, j, -0.06), 0.06, 0.06, '#8a6a3c'); // battens
-  // Stays and sheets.
+  sails.sheet(M, N, (i, j) => at(i, rows[j]), (i, j) => (j % 3 === 2 ? '#6d4e2c' : tone(Math.floor(j / 3) % 3 === 2 ? '#a8492c' : '#cba768', i * 3 + Math.floor(j / 3) * 31 + Math.round(z), 0.16)));
+  for (const v of [0, 1]) s.tube(Array.from({ length: M + 1 }, (_, i) => at(i, v, 0.05).at), Array.from({ length: M + 1 }, (_, i) => 0.22 - 0.1 * Math.abs((2 * i) / M - 1)), '#7a5a32', 7);
+  // Shrouds with ratlines, abaft the sail; braces from the yards' ends, and the forestay.
   const top: V = [0, foot + h - 0.4, z - 0.8];
-  for (const e of [-1, 1]) for (const d of [-3.4, 2.6]) s.rod(top, [e * (B / 2 - 0.8), foot + 0.9, z + d], 0.045, 0.045, ROPE, 4);
-  s.rod(at(0, N), [0, foot + 1, z - 7], 0.04, 0.04, ROPE, 4);
+  const reach = Math.min(1, h / 19);
+  for (const e of [-1, 1]) {
+    const feet = [-1.2, -4.4].map((d): V => [e * (B / 2 - 0.9) * reach, foot + 0.9 * reach, z + d * reach]);
+    for (const f of feet) s.rod(top, f, 0.055, 0.055, ROPE, 4);
+    const up = (f: V, k: number) => f.map((c, i) => c + (top[i] - c) * k) as V;
+    for (let k = 0.04; k < 0.86; k += 0.75 / h) s.rod(up(feet[0], k), up(feet[1], k), 0.028, 0.028, ROPE, 3);
+    const end = at(e < 0 ? 0 : M, 1).at;
+    s.rod(end, [Math.sign(end[0]) * (B / 2 - 1.4) * reach, foot + 0.6 * reach, z - 6 * reach], 0.04, 0.04, ROPE, 4);
+  }
   // Long royal-yellow streamers.
-  const m = 9;
-  const wave = (i: number, k: number): V => [0.4 * Math.sin(i * 0.9 + z), foot + h + 0.5 - i * 0.12 - k * (0.75 - i * 0.06), z - 0.8 - i * 0.75];
-  s.rod([0, foot + h - 0.2, z - 0.8], [0, foot + h + 0.8, z - 0.8], 0.06, 0.04, GOLD, 6);
-  for (let i = 0; i < m; i++) s.quad(wave(i, 0), wave(i + 1, 0), wave(i + 1, 1), wave(i, 1), YELLOW, true);
+  s.rod([0, foot + h - 0.2, z - 0.8], [0, foot + h + 1, z - 0.8], 0.06, 0.04, GOLD, 6);
+  stream(flags, [0, foot + h + 0.95, z - 0.8], 7.5 * reach, 0.85, 0.25);
 }
 
-export function addJong(scene: THREE.Scene): void {
-  const [s, lamp] = [new Solid(), new Solid()];
+/** Puts her in the scene; whoever draws the frame lays her on the water (`lay` in client/river.ts). */
+export function addJong(scene: THREE.Scene): THREE.Group {
+  const [s, thatch, lamp, sails, flags] = [new Solid(), new Solid(), new Solid(), new Cloth(), new Cloth()];
   hull(s);
   const deck = (t: number) => rail(t) - 1.15;
   // Amidships two matting houses, the hold's hatch between them, jars and bales on deck.
-  house(s, lamp, -14, -4, 8, deck(0.4), 2.1);
-  house(s, lamp, 4.5, 14, 7.4, deck(0.63), 2);
+  house(s, thatch, lamp, -14, -4, 8, deck(0.4), 2.1);
+  house(s, thatch, lamp, 4.5, 14, 7.4, deck(0.63), 2);
   s.box([0, deck(0.5) + 0.3, 0.2], [4.4, 0.6, 4], '#5d3b22');
   for (let i = 0; i < 26; i++) {
     const [x, z] = [(i % 2 ? 1 : -1) * (5.6 + noise(i) * 1.1), -12 + i * 1.05];
@@ -146,7 +177,7 @@ export function addJong(scene: THREE.Scene): void {
   for (const e of [-1, 1]) {
     for (let j = 0; j < 5; j++) { // thatch, course over course, curling up at the eaves
       const [a, b] = [j, j + 1].map((k): [number, number] => [e * rw * (1 - k / 5), ry + 3.4 * (k / 5) ** 1.25]);
-      s.quad([a[0], a[1], cz - rd], [a[0], a[1], cz + rd], [b[0], b[1] + 0.06, cz + rd], [b[0], b[1] + 0.06, cz - rd], tone('#7c6238', j * 5 + e, 0.25), true);
+      thatch.quad([a[0], a[1], cz - rd], [a[0], a[1], cz + rd], [b[0], b[1] + 0.06, cz + rd], [b[0], b[1] + 0.06, cz - rd], tone('#7c6238', j * 5 + e, 0.25), true);
     }
     s.quad([-rw, ry, cz + e * rd], [rw, ry, cz + e * rd], [0, ry + 3.4, cz + e * rd], [0, ry + 3.4, cz + e * rd], RED, true);
     for (const f of [-1, 1]) s.tube([[0, ry + 3.2, cz + e * rd], [f * 0.5, ry + 4.2, cz + e * (rd + 0.3)], [f * 0.35, ry + 5, cz + e * (rd + 0.7)]], [0.16, 0.12, 0.05], GOLD, 7);
@@ -177,14 +208,17 @@ export function addJong(scene: THREE.Scene): void {
   }
   const tip: V = [0, by + 8, bz + 15];
   s.rod([0, by + 0.4, bz - 2], tip, 0.34, 0.14, '#6b4526', 10);
-  const jib = (i: number, j: number): V => [(i / 6 - 0.5) * 6.4, by + 6.6 - j * 0.95 + (i / 6 - 0.5) * 1.2, bz + 12.4 + 0.8 * Math.sin((i / 6) * Math.PI) * Math.sin((j / 5) * Math.PI)];
-  for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) s.quad(jib(i, j), jib(i + 1, j), jib(i + 1, j + 1), jib(i, j + 1), tone('#c19a5c', i + j * 9, 0.2), true);
+  const jib = (i: number, j: number): V => [(i / 6 - 0.5) * 6.4, by + 6.6 - j * 0.95 + (i / 6 - 0.5) * 1.2, bz + 12.4 + 1.1 * Math.sin((i / 6) * Math.PI) * Math.sin((j / 5) * Math.PI)];
+  sails.sheet(6, 5, (i, j) => ({ at: jib(i, j), sway: [0, 0, 0.6 * Math.sin((j / 5) * Math.PI)], phase: j * 0.8 }), (i, j) => tone('#cba768', i + j * 9, 0.2));
   for (const j of [0, 5]) s.rod(jib(0, j), jib(6, j), 0.09, 0.09, '#7a5a32', 6);
   // Four masts, the second from the bow the tallest.
-  mast(s, 22, deck(0.8), 19, 13, 0.75);
-  mast(s, 2.6, deck(0.53), 27, 18, 0.8);
-  mast(s, -16, deck(0.28), 22, 14.5, 0.7);
-  mast(s, -26.6, cy + 8.6, 9, 7.5, 0.7);
+  mast(s, sails, flags, 22, deck(0.8), 20, 15.5, 0.1);
+  mast(s, sails, flags, 2.6, deck(0.53), 28, 21.5, 0);
+  mast(s, sails, flags, -16, deck(0.28), 23, 17, -0.1);
+  mast(s, sails, flags, -26.6, cy + 8.6, 9.5, 7.5, -0.15);
+  // The royal yellow standard over the stern.
+  s.rod([0, cy, -L / 2 - 1.3], [0, cy + 8.4, -L / 2 - 3], 0.1, 0.06, GOLD, 7);
+  stream(flags, [0, cy + 8.2, -L / 2 - 2.95], 4.6, 2.6, 0.9);
   // A rudder on each quarter, slung from beams.
   for (const e of [-1, 1]) {
     const [x, , z] = side(0.17, rail(0.17));
@@ -203,7 +237,7 @@ export function addJong(scene: THREE.Scene): void {
     s.rod([e * x, y, z], [e * x, y + 1.7, z], 0.05, 0.04, DARK, 5);
     lamp.ball([e * x, y + 1.5, z], 0.3, '#f0b85a', [1, 1.15, 1], 8);
   }
-  const crew = (at: V, yaw: number, seed: number, shirt: string) => s.take(baked(buildPerson('boatman', shirt, { seed }).root).applyMatrix4(place(at, [0, yaw, 0], [1.05, 1.05, 1.05])));
+  const crew = (at: V, yaw: number, seed: number, shirt: string) => s.take(baked(buildPerson('man', shirt, { seed }).root).applyMatrix4(place(at, [0, yaw, 0], [1.05, 1.05, 1.05])));
   crew([0, qy, -20.4], 0, 1, YELLOW); // the captain
   for (let i = 0; i < 12; i++) {
     const t = 0.3 + i * 0.036;
@@ -214,9 +248,18 @@ export function addJong(scene: THREE.Scene): void {
   const root = new THREE.Group();
   root.position.set(JONG.x, 0, JONG.z);
   root.rotation.y = JONG.yaw;
-  const body = s.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), 0xffb060, 0.05));
-  const lights = lamp.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }), 0xffa64a, 1.8));
-  body.castShadow = lights.castShadow = false;
-  root.add(body, lights);
+  // From far off her timber goes without rails, ropes and crew.
+  const timber = s.mesh(lightAtNight(aboardShip('Teak'), 0xffb060, 0.05));
+  const plain = new THREE.Mesh(reindexed(timber.geometry, farIndex(timber.geometry, 0.5)), timber.material);
+  plain.receiveShadow = true;
+  root.add(
+    new THREE.LOD().addLevel(timber, 0).addLevel(plain, 190, 0.05),
+    thatch.mesh(lightAtNight(aboardShip('Thatch'), 0xffb060, 0.05)),
+    lamp.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }), 0xffa64a, 1.8)),
+    sails.mesh(0.9, 0.13, 2.1, [0, -0.8, 0], lightAtNight(new THREE.MeshStandardMaterial({ roughness: 0.95 }), 0xffb060, 0.05)),
+    flags.mesh(0, 0.55, 5, [LEE * RIPPLE, 0, AHEAD * RIPPLE]),
+  );
+  root.traverse((m) => { m.castShadow = false; });
   scene.add(root);
+  return root;
 }

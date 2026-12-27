@@ -58,6 +58,8 @@ jobs:
           VITE_SERVER: ${{ vars.VITE_SERVER }}
           # The feedback Worker. Empty = links to GitHub's own forms.
           VITE_FEEDBACK: ${{ needs.feedback.outputs.url }}
+          # Where friends' rooms ask for a relay (README). Empty = direct lines only.
+          VITE_TURN: ${{ vars.VITE_TURN }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

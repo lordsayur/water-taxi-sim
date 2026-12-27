@@ -28,7 +28,7 @@ wait at each start, sailing up offers to join. A course with a `craft` lends eve
 customers, fishers, river police, towing launch, and a regatta crew who rest up north and every few minutes practise along the city front, `PRACTICE`, with a child dancing on the bow: `dance` in `client/people.ts`) sails the player's own physics: `helm()` works throttle and tiller along a route, the tow rope is a spring, far boats take coarser steps; only the cruise ship is on rails. Both are offline only.
 **Fishing** (`shared/fishing.ts`: `CATCHES` with price, fight and `where` per area, `areaAt`, `bite`, the line's fight in `stepLine`, `Hoard` saved as `rig.hoard`; rod, float and buttons in `client/fishing.ts`, models in `client/catches.ts`): F or 🎣 from a stopped empty boat's foredeck or on foot at home (`toggleFishing`, `stepFishing`), sold when docked at Tamu Kianggeh, shown at home in the cabinet (`niche`) or put down anywhere (`restAt`), page `paintCatch`. Nobody else sees it online.
 **Fire** (`shared/fire.ts`: `catches` a hard knock, `stepFire`, `douse`; `fires`, `ignite` and the fire boat `brigade` in `shared/traffic.ts`; `catchFire`, `stepMyFire`, `stepFireman`, `drawFires` in `client/main.ts`; flames, smoke and hoses are kinds of point in `client/splash.ts`; her model and guns `bomba`/`playHoses` in `client/patrol.ts`): after one a boat is `charred` and fit only for the workshop, the player's is towed there. "mau" with "bomba" makes the player the fire brigade (`fireman`; `serving()` is either duty). Offline only, never in a race.
-**The royal jong** is `JONG` (`shared/islands.ts`), drawn by `client/jong.ts`.
+**The royal jong** is `JONG` (`shared/islands.ts`), drawn by `client/jong.ts`. **Big ships** (she and the cruise ship) lie on the water by `shipLie` (`shared/waves.ts`, with `WIND` and `gust`), put there each frame by `lay` in `client/river.ts`; sails and flags are `Cloth` (`client/cloth.ts`, blown on the GPU).
 **People aboard** (`shared/ragdoll.ts`: `jolt` is the push they feel, `stepSway` leans them, `stepGrip` says when one is thrown, `Doll` the ragdoll until they float; `Person.sway`/`limp` in `client/people.ts`; `shake`, `tumble`, `overboard` in `client/main.ts`). Capsizing throws everyone, the boatman too (`mySwim`). What passengers say is `GRIPES`/`complain`, customers `SHOUTS`, rival boatmen `TAUNTS`/`quip`: Brunei Malay, short, funny, with an emoji. Change `EASY` or the grip rates only with `tests/ragdoll.test.ts`, which rides each hull.
 **berangan** (`shared/berangan.ts`; saved as `rig.berangan`, app `paintBerangan`): a made-up telecom's cashless payment, off until joined; `Customer.cashless` board nobody else (`cannotPay`), and it keeps `FEE` of those fares. Keep its look unlike any real telecom's (no orange, no circles).
 **The boat's keep** is `shared/rig.ts` (`HULLS`, fuel, engines, roofs, vests, fines, prices, loans: money below zero, no limit, for fuel and repairs only), served at the pontoons in
@@ -42,14 +42,14 @@ Anything to do here and now is a button from `currentPanel()` in `client/main.ts
 `lightAtNight` for anything that glows). The game is **offline by default**;
 **online multiplayer** is a Settings switch, hidden when `VITE_SERVER` is empty (GitHub Pages,
 `.github/workflows/pages.yml`). **Friends** on the phone needs no server: `client/peer.ts` runs the same
-`Room` (`shared/room.ts`, every multiplayer rule) in the host's browser over PeerJS, joined by code or `?room=CODE`. Online, the
+`Room` (`shared/room.ts`, every multiplayer rule) in the host's browser over PeerJS, joined by code or `?room=CODE`. A guest keeps calling for `GIVE_UP` (the host is often away sending the code); networks without a direct line need the relay named by `VITE_TURN` (Metered's free plan, hard-capped, no card; README). Nothing that can charge money by itself. Online, the
 server owns the world and broadcasts boat snapshots; players share the water
 and see each other's boats (passengers and score stay per-player).
 
 Performance rules (measured, keep them): the client predicts its own boat and is corrected by
 20 Hz snapshots (`shared/predict.ts`, `shared/net.ts`); the village is batched per kind of surface
 with a far version (`mergeStatic`); phones start without reflections and at 1.5x pixels,
-then try full quality once if that runs smoothly (`client/ocean.ts`; Settings > Graphics overrides); nothing draws until `compile()` is done. Server env: `ALLOWED_ORIGINS`
+then try full quality once if that runs smoothly (`client/ocean.ts`; Settings > Graphics overrides; the lightest, `isLight`, thickens the haze, draws nothing beyond it and brings every `LOD` closer: `thin`); nothing draws until `compile()` is done. Server env: `ALLOWED_ORIGINS`
 (comma separated, default the GitHub Pages site) and `MAX_PLAYERS` (default 30).
 
 ## Plan
@@ -92,7 +92,7 @@ Models: `tools/build_kampong.py` generates every atom/molecule `.blend`; edit it
 README "Assets & Blender". The boat is modular three.js: `PARTS` slots in `client/boatModel.ts`.
 
 Controls: `W`/`S` throttle, `A`/`D` steer; drag to orbit, wheel to zoom,
-double-click to reset the camera; `V` or 👁️ for first person (`setEyes`); on foot by touch, two joysticks (`sticks`). The helm also works while gliding, very slowly at a
+double-click to reset the camera; `V` or 👁️ for first person (`setEyes`); on foot by touch, two joysticks (`sticks`; anything held by a finger also lets go on `touchend`, `onLift`, since iPhones lose a `pointerup` now and then). The helm also works while gliding, very slowly at a
 standstill. To land, slow below 5 km/h and touch a Tambing's stair with the bow pointing at it
 (`approach`/`dockedAt` in `shared/docks.ts`); passengers get off, then the player picks who
 boards (`choices`/`board` in `shared/game.ts`). The phone (`P`, top-right button) holds the map

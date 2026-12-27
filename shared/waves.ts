@@ -249,3 +249,34 @@ export function waterAt(x: number, z: number, t: number, wake?: Wake, minAge = 0
 export function flatWater(): SurfSample {
   return { height: 0, nx: 0, ny: 1, nz: 0 };
 }
+
+/** The breeze: which way it blows (world x, z), with the longest waves. */
+export const WIND = { x: 0.97, z: 0.24 };
+/** How hard it blows just now, 0 to 1: long gusts with shorter ones on top. */
+export const gust = (t: number): number => 0.5 + 0.3 * Math.sin(t * 0.53) + 0.2 * Math.sin(t * 1.31 + 1);
+
+/** How a big ship lies on the water: metres up, and radians about her own x (bow down) and z (port side up). */
+export interface Lie { heave: number; pitch: number; roll: number }
+/** The plane through the river under her whole hull, a heel away from the wind, and her own slow roll.
+ * ponytail: the river's waves (17 m at most) all but cancel out under a long hull, so her own roll and pitch are
+ * sines at about her natural periods; upgrade path is stepping her as a Body on floaters like the small boats. */
+export function shipLie(x: number, z: number, yaw: number, { length, beam }: { length: number; beam: number }, t: number): Lie {
+  const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
+  let [up, along, across, ll, bb] = [0, 0, 0, 0, 0];
+  for (let i = -4; i <= 4; i++) for (const j of [-1, 0, 1]) {
+    const [f, s] = [(i / 8) * length, (j / 3) * beam];
+    const h = gerstner(x + f * sin + s * cos, z + f * cos - s * sin, t).dy;
+    up += h / 27;
+    along += h * f;
+    across += h * s;
+    ll += f * f;
+    bb += s * s;
+  }
+  const w = (2 * Math.PI) / (3 + 0.35 * beam);
+  const spell = 0.65 + 0.35 * Math.sin(t * 0.17); // bigger ones come in sets
+  return {
+    heave: up + 0.16 * spell * Math.sin(w * 0.8 * t + 2),
+    pitch: -0.6 * (along / ll) + (0.35 / length) * spell * Math.sin(w * 1.3 * t + 1),
+    roll: 0.5 * (across / bb) + 0.026 * spell * Math.sin(w * t) - 0.022 * gust(t) * (WIND.x * cos - WIND.z * sin),
+  };
+}

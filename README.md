@@ -77,6 +77,14 @@ the game, given two repository secrets (Settings > Secrets and variables > Actio
 
 Without them the buttons link to GitHub's own forms.
 
+### Relay for friends' rooms
+
+Friends' devices connect directly. Networks that block that (some mobile data) need a TURN relay. Set the
+repository variable (not secret: it ends up in the page) `VITE_TURN` to the address Metered's free plan gives,
+`https://<app>.metered.live/api/v1/turn/credentials?apiKey=<key>`, and re-run the workflow. Use a credential's
+`apiKey`, never the account's `secretKey`. The free plan needs no card and stops at its monthly limit instead of
+charging; a relayed friend uses about 0.05 GB an hour. Without it, rooms work over direct lines only.
+
 ## Commands
 
 | Command | Purpose |

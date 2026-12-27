@@ -7,6 +7,23 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export type V = [number, number, number];
 
+/** The corners of a grid piece's two triangles, in the order gridGeometry lists them. */
+export const CELL = [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] as const;
+/** A smooth surface through (M + 1) x (N + 1) points. */
+export function gridGeometry(M: number, N: number, at: (i: number, j: number) => V): THREE.BufferGeometry {
+  const p = Array.from({ length: M + 1 }, (_, i) => Array.from({ length: N + 1 }, (_, j) => new THREE.Vector3(...at(i, j))));
+  const nor = p.map((row, i) => row.map((_, j) => p[Math.min(i + 1, M)][j].clone().sub(p[Math.max(i - 1, 0)][j]).cross(row[Math.min(j + 1, N)].clone().sub(row[Math.max(j - 1, 0)])).normalize()));
+  const [pos, n]: [number[], number[]] = [[], []];
+  for (let i = 0; i < M; i++) for (let j = 0; j < N; j++) for (const [a, b] of CELL) {
+    pos.push(...p[i + a][j + b].toArray());
+    n.push(...nor[i + a][j + b].toArray());
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
+  return g;
+}
+
 export class Solid {
   private parts: THREE.BufferGeometry[] = [];
   get empty(): boolean {
@@ -104,6 +121,11 @@ export class Solid {
     const tri = [a, b, c, a, c, d, ...(both ? [a, c, b, a, d, c] : [])];
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tri.flat()), 3));
     return this.add(g, color);
+  }
+
+  /** A smooth surface through a grid of points, seen from both sides. */
+  sheet(M: number, N: number, at: (i: number, j: number) => V, color: THREE.ColorRepresentation): this {
+    return this.add(gridGeometry(M, N, at), color, undefined, true).add(gridGeometry(N, M, (j, i) => at(i, j)), color, undefined, true);
   }
 
   /** Add a geometry that is already coloured. */
