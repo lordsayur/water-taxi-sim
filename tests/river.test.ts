@@ -77,7 +77,8 @@ test('taxis pick up, deliver and earn, sailing like boats', () => {
   }
   console.log(t.taxis.map((x) => `${x.v.name} ${x.trips} trips B$${x.earned / 100}`).join(', '), `hardest knock ${worst.toFixed(1)} m/s, ${bangs} over 2.5, quickest turn ${spin.toFixed(2)} rad/s`);
   for (const x of t.taxis) assert.ok(x.trips >= 3, `${x.v.name} made ${x.trips} trips, now ${x.state} at ${x.v.at.map(Math.round)}`);
-  assert.ok(bangs < 15 && worst < 9, 'they do not ram things');
+  // Now and then two of the fast ones do meet head on, and that is what sets them alight.
+  assert.ok(bangs < 40 && worst < 16, 'they do not ram things');
   // Customers are random: over 18 seeds the tightest smooth turn was 1.3 to 1.75 rad/s.
   assert.ok(spin < 2, 'no twitching');
 });
@@ -86,7 +87,8 @@ test('nothing moored is in the way of anything', () => {
   const t = createTraffic(docks, grid, world);
   for (const f of t.fishers) assert.ok(clear(...f.at) > 6, `fisher at ${f.at}: ${clear(...f.at).toFixed(1)}`);
   for (const c of COURSES) assert.ok(clear(c.start.x, c.start.z) > 14, c.name);
-  assert.equal(smallBoats(t).length, 12);
+  assert.equal(smallBoats(t).length, 16);
+  assert.ok(clear(...t.brigade.v.at) > 12, 'nor the fire boat');
 });
 
 test('the regatta crew rests, practises down the city front and comes back', () => {

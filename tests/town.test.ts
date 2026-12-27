@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { YAYASAN, worldDocks } from '../shared/city';
+import { PARK, YAYASAN, worldDocks } from '../shared/city';
 import { walk, type Walker } from '../shared/home';
-import { CANAL } from '../shared/islands';
+import { CANALS, KEDAYAN } from '../shared/islands';
 import { DECK_Y } from '../shared/prefabs';
 import { TOWN, atLanding, landingAt, townGround, viewRoom } from '../shared/town';
 import { VILLAGE_MANIFEST, doorOf, villageLayouts } from '../shared/villageManifest';
@@ -44,9 +44,10 @@ test('the whole city front is one walk, over the bridges, with nobody in the can
   const seen = roam(landingAt(city[0], 9)!.start);
   for (const i of city) assert.ok([...seen.values()].some((w) => atLanding(landingAt(i)!, w)), docks[i].name);
   assert.ok(near(seen, YAYASAN.x1, YAYASAN.z, 1), 'through the court towards the mosque');
+  assert.ok(near(seen, PARK.x, PARK.z, 2) && near(seen, -310, KEDAYAN.z1 + 20, 2), 'round the eco corridor and over its bridge');
   for (const w of seen.values()) {
     assert.ok(!TOWN.blocked(w.u, w.v, w.y));
-    if (w.u < -300 && w.u > CANAL.x1 && w.v > CANAL.z0 && w.v < CANAL.z1) assert.ok(w.y > DECK_Y + 2 || w.y < DECK_Y, `in the canal at ${w.u}, ${w.v}`);
+    if (w.u < -300 && CANALS.some((c) => w.u > c.x1 && w.v > c.z0 && w.v < c.z1)) assert.ok(w.y > DECK_Y + 2 || w.y < DECK_Y, `in the canal at ${w.u}, ${w.v}`);
   }
 });
 

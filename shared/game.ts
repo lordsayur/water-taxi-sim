@@ -1,3 +1,4 @@
+import { NO_CASH, feeOn } from './berangan';
 import type { Dock } from './docks';
 import { TOURS } from './tours';
 
@@ -65,6 +66,8 @@ export interface Customer {
   night?: boolean;
   /** A visitor; they board on the city side only. */
   tourist?: boolean;
+  /** Pays with berangan and carries no cash. */
+  cashless?: boolean;
   /** Index into TOURS: sights to see and back to the same jetty, instead of a trip. */
   tour?: number;
   /** Next sight of the tour. */
@@ -110,6 +113,8 @@ export interface GameState {
   /** It is raining, and whether this boat has a roof: nobody boards an open boat in the rain. */
   rain: boolean;
   roof: boolean;
+  /** This boat takes berangan (shared/berangan.ts). */
+  cashless: boolean;
   /** It is night by the real clock, whatever hour the river is showing. */
   night: boolean;
   /** Passengers this boat can take. */
@@ -123,7 +128,7 @@ export interface GameState {
 
 export type GameEvent =
   | { type: 'pickup'; customer: Customer }
-  | { type: 'delivery'; customer: Customer; fare: number }
+  | { type: 'delivery'; customer: Customer; fare: number; /** What berangan kept of it. */ fee: number }
   | { type: 'gaveup'; customer: Customer }
   | { type: 'sight'; customer: Customer; name: string; left: number }
   | { type: 'rescued'; customer: Customer }
@@ -236,6 +241,7 @@ function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockL
     tourist,
     tour,
     stop: 0,
+    ...(Math.random() < NO_CASH[tourist ? 'tourist' : 'local'] ? { cashless: true } : {}),
     ...(g.night ? { night: true } : {}),
   };
   g.moving.push(c);
@@ -258,6 +264,7 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
     overboard: [],
     rain: false,
     roof: false,
+    cashless: false,
     night: false,
     seats: MAX_ABOARD,
     nextId: 1,
@@ -283,6 +290,9 @@ export function choices(g: GameState): Customer[] {
 /** Nobody steps into an open boat in the rain. */
 export const refusing = (g: GameState): boolean => g.rain && !g.roof;
 
+/** Someone with no cash passes by a boat that does not take berangan. */
+export const cannotPay = (g: GameState, c: Customer): boolean => !!c.cashless && !g.cashless;
+
 /** Set a customer walking over the stair, behind anyone already on it. */
 function transfer(g: GameState, c: Customer, phase: 'boarding' | 'unloading', dock: number, now: number): void {
   const ahead = g.moving.filter((m) => m.phase === phase).map((m) => m.moveAt + TRANSFER_GAP);
@@ -293,10 +303,10 @@ function transfer(g: GameState, c: Customer, phase: 'boarding' | 'unloading', do
   g.moving.push(c);
 }
 
-/** Take the chosen waiting customer aboard. False if they cannot come (gone, or no seat). */
+/** Take the chosen waiting customer aboard. False if they will not or cannot come (gone, no seat, no way to pay). */
 export function board(g: GameState, id: number, now: number): boolean {
   const c = choices(g).find((w) => w.id === id);
-  if (!c || g.docked === null || seatsFree(g) <= 0 || refusing(g)) return false;
+  if (!c || g.docked === null || seatsFree(g) <= 0 || refusing(g) || cannotPay(g, c)) return false;
   const taken = new Set(seated(g).map((s) => s.seat));
   c.seat = 0;
   while (taken.has(c.seat)) c.seat++;
@@ -362,9 +372,10 @@ export function stepGame(
       events.push({ type: 'pickup', customer: c });
     } else if (c.phase === 'unloading') {
       const fare = fareFor(c, docks, now);
-      g.score += fare;
+      const fee = c.cashless ? feeOn(fare) : 0;
+      g.score += fare - fee;
       g.delivered++;
-      events.push({ type: 'delivery', customer: c, fare });
+      events.push({ type: 'delivery', customer: c, fare, fee });
       // Walk on to a random building in the destination village.
       g.moving.splice(i, 1);
       startDeparting(c, c.to, c.destBuilding, layouts, now);

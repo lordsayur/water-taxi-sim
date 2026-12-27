@@ -168,7 +168,7 @@ function hillHeight(a: number, d: number): number {
 }
 
 /** Whether the city's flat ground (client/city.ts) covers a point, `inset` metres in from its sides. */
-const inCity = (x: number, z: number, inset = 0) => x < QUAY.x + 20 && x > QUAY.back + inset * 2 && z > QUAY.z0 + inset && z < QUAY.z1 - inset;
+const inCity = (x: number, z: number, inset = 0) => x < QUAY.x + 50 && x > QUAY.back + inset * 2 && z > QUAY.z0 + inset && z < QUAY.z1 - inset;
 
 /** How high the land stands, 0 over the river: for whoever flies there. */
 export function landHeight(x: number, z: number): number {

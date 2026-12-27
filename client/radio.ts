@@ -153,3 +153,21 @@ export function honk(ctx: AudioContext): void {
     o.stop(now + 0.65);
   }
 }
+
+/** A firework going off `wait` seconds from now: a thump, its rumble, and for some a crackle after it. */
+export function boom(ctx: AudioContext, wait: number, loud: number, crackle: boolean): void {
+  const [at, low, high] = [ctx.currentTime + wait, ctx.createBiquadFilter(), ctx.createBiquadFilter()];
+  low.type = 'lowpass';
+  low.frequency.value = 420;
+  high.type = 'highpass';
+  high.frequency.value = 2400;
+  for (const f of [low, high]) f.connect(ctx.destination);
+  const thump = note(ctx, 'sine', 95);
+  thump.frequency.setValueAtTime(95, at);
+  thump.frequency.exponentialRampToValueAtTime(32, at + 0.3);
+  strike(ctx, low, thump, at, 0.5, 0.45 * loud);
+  const rumble = hiss(ctx);
+  rumble.loop = true;
+  strike(ctx, low, rumble, at, 1.5, 0.4 * loud);
+  if (crackle) for (let i = 0; i < 16; i++) strike(ctx, high, hiss(ctx), at + 1.4 + Math.random() * 0.7, 0.04, 0.12 * loud);
+}

@@ -635,6 +635,9 @@ export function buildOceanScene(
   return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setHour, setRain, setHull };
 }
 
+const LOWEST = 0.05;
+/** As far up as the chase view looks. */
+export const SKYWARD = -1.1;
 /**
  * The game's chase orbit, as a free function so a story can drive the camera the
  * same way the frame loop does.
@@ -647,12 +650,15 @@ export function orbitCamera(
   distance: number,
 ): void {
   const a = yaw;
+  const up = Math.max(0, LOWEST - pitch); // no lower than this over the water: beyond it the view tilts up to the sky
+  pitch += up;
   camera.position.set(
     target.x - Math.sin(a) * Math.cos(pitch) * distance,
     target.y + Math.sin(pitch) * distance,
     target.z - Math.cos(a) * Math.cos(pitch) * distance,
   );
   camera.lookAt(target);
+  camera.rotateX(up);
 }
 
 export interface OrbitState {
@@ -668,7 +674,7 @@ export interface OrbitLimits {
   maxDistance?: number;
 }
 
-const ORBIT_DEFAULTS = { minPitch: 0.05, maxPitch: 1.45, minDistance: 5, maxDistance: 80 };
+const ORBIT_DEFAULTS = { minPitch: SKYWARD, maxPitch: 1.45, minDistance: 5, maxDistance: 80 };
 
 export interface FlyState {
   yaw: number;

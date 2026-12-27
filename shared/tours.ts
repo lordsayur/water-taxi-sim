@@ -40,4 +40,6 @@ export const TOURS: Tour[] = [
   },
 ];
 
+/** Told beside the royal jong (JONG in shared/islands.ts). */
+export const JONG_STORY = 'A jong: the great teak ship of these islands, some 70 m long, with four masts and sails of woven matting. In ships of her day Sultan Bolkiah, who ruled from 1485 to 1524, sailed round Borneo. He loved music, so they called him Nakhoda Ragam, the singing captain. No picture of his own ship is known: this one is imagined.';
 export const JONG_BATU_LEGEND = 'Nakhoda Manis left Kampong Ayer poor and came home a rich captain. His old mother, Dang Ambon, paddled out to greet him, but he was ashamed of her and had her boat pushed away. She cursed him. A storm rose, the ship went down, and by morning it had turned to stone, its bow still above the water.';

@@ -2,7 +2,7 @@ import { newCrew, drum, type Crew } from './regatta';
 import { RAMP, RAMPS, overRamps } from './ramps';
 import { HULLS, powerOf } from './rig';
 import { BOAT, HULL_RADIUS, collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBoat, type Body, type BoatInput, type Pillar, type Wall, type WaterFn } from './boat';
-import { CANAL, QUAY, WORLD_CENTER, WORLD_RADIUS, containBoat } from './islands';
+import { CANAL, WORLD_CENTER, WORLD_RADIUS, cityReach, containBoat, upCanal } from './islands';
 
 // Boat racing against AI boatmen. Pure, like the rest of shared/: a course is a list of gates
 // to pass in order; rivals find their own way between them on a grid of the real collision
@@ -110,8 +110,7 @@ export function navGrid({ pillars, walls }: Water): Float32Array {
   const grid = new Float32Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const [x, z] = [X0 + i * CELL, Z0 + j * CELL];
-    const up = x < QUAY.x + 5 && z > CANAL.z0 && z < CANAL.z1;
-    if (up || Math.hypot(x - WORLD_CENTER[0], z - WORLD_CENTER[1]) < WORLD_RADIUS - 3) grid[j * N + i] = 1;
+    if (upCanal(x, z) || cityReach(x, z, 3) || Math.hypot(x - WORLD_CENTER[0], z - WORLD_CENTER[1]) < WORLD_RADIUS - 3) grid[j * N + i] = 1;
   }
   const mark = (x: number, z: number, r: number) => {
     const hard = r + HULL_RADIUS + 0.35;

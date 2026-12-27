@@ -1,4 +1,4 @@
-import { HULL_RADIUS, type Body } from './boat';
+import { HULL_RADIUS, type Body, type Wall } from './boat';
 import type { Collider } from './prefabs';
 import { collideRamps } from './ramps';
 
@@ -35,6 +35,17 @@ export const JONG_BATU_ROCKS: Collider[] = [
   { ...byJongBatu(...JONG_BATU.light), r: 2.9 },
 ];
 
+/** A royal jong of Sultan Bolkiah's day at anchor, as far from the city as the river goes: middle, heading, and her
+ * length and beam at the water, metres. No drawing of his own ship is known; hers follow what is written of jongs,
+ * which ran to some 70 or 80 m. Drawn by client/jong.ts. */
+export const JONG = { x: 408, z: -292, yaw: 0.87, length: 72, beam: 17 };
+/** Her side, for collideWalls. */
+export const jongWall = (): Wall => {
+  const h = (JONG.length - JONG.beam) / 2;
+  const [s, c] = [Math.sin(JONG.yaw) * h, Math.cos(JONG.yaw) * h];
+  return { x1: JONG.x - s, z1: JONG.z - c, x2: JONG.x + s, z2: JONG.z + c, r: JONG.beam / 2 };
+};
+
 /** Jambatan Raja Isteri Pengiran Anak Hajah Saleha (RIPAS), the cable-stayed bridge over
  * the Brunei River, at 0.6 scale so its 157 m pylon and 300 m main span fit this map. It
  * runs north-south (along z) at `x`; the client builds it from the same numbers. */
@@ -54,7 +65,7 @@ export const RIPAS_PIERS: Collider[] = [
 /** Billboards: `yaw` is the way one face looks, the other looks back. `land` ones stand on the promenade. */
 export interface Billboard { x: number; z: number; yaw: number; land?: boolean }
 export const BILLBOARDS: Billboard[] = [
-  { x: -307, z: 187, yaw: 1.2, land: true },
+  { x: -307, z: 289, yaw: 1.2, land: true },
   { x: -58, z: -168, yaw: -0.75 },
   { x: 246, z: 44, yaw: -1.1 },
 ];
@@ -69,20 +80,34 @@ export const WORLD_CENTER: [number, number] = [150, 20];
 export const WORLD_RADIUS = 480;
 
 /** The city's river wall along x, facing +x, with flat ground behind it (shared/city.ts). */
-export const QUAY = { x: -300, z0: -200, z1: 215, back: -520 };
+export const QUAY = { x: -300, z0: -200, z1: 300, back: -520 };
 /** Sungai Kianggeh: a canal running inland from the river wall to x1. */
 export const CANAL = { z0: -125, z1: -95, x1: -440 };
+/** Sungai Kedayan at the other end of town, with the eco corridor on its near bank. */
+export const KEDAYAN = { z0: 236, z1: 268, x1: -440 };
+export const CANALS = [CANAL, KEDAYAN];
+/** Whether (x, z) is up one of them, `m` metres clear of the banks. */
+export const upCanal = (x: number, z: number, m = 0): boolean => CANALS.some((c) => x < QUAY.x + 5 && x > c.x1 + m && z > c.z0 + m && z < c.z1 - m);
+/** The river before the city's upstream end lies past the world's rim, but boats need it to reach the
+ * Kedayan: open from the river wall out to the rim, as far as this z. */
+const REACH = 276;
+export const cityReach = (x: number, z: number, m = 0): boolean => x > QUAY.x + m && x < WORLD_CENTER[0] - 300 && z > WORLD_CENTER[1] && z < REACH - m;
 
 /** Keep the boat out of the ramps and inside the world: pull it onto the rim and cancel outward speed. */
 export function containBoat(boat: Body): boolean {
   collideRamps(boat);
   const dx = boat.pos[0] - WORLD_CENTER[0];
   const dz = boat.pos[2] - WORLD_CENTER[1];
-  // Up the Kianggeh the banks do the containing.
-  if (boat.pos[0] < QUAY.x + 5 && boat.pos[0] > CANAL.x1 && boat.pos[2] > CANAL.z0 && boat.pos[2] < CANAL.z1) return false;
+  // Up the canals and along the wall the banks do the containing.
+  if (upCanal(boat.pos[0], boat.pos[2]) || cityReach(boat.pos[0], boat.pos[2])) return false;
   const d = Math.hypot(dx, dz);
   const max = WORLD_RADIUS - HULL_RADIUS;
   if (d <= max) return false;
+  if (boat.pos[2] >= REACH && boat.pos[2] < REACH + 6 && cityReach(boat.pos[0], REACH - 1)) {
+    boat.pos[2] = REACH - 0.01;
+    boat.vel[2] = Math.min(0, boat.vel[2]) - 0.3 * Math.max(0, boat.vel[2]);
+    return true;
+  }
   const nx = dx / d;
   const nz = dz / d;
   boat.pos[0] = WORLD_CENTER[0] + nx * max;

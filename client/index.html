@@ -37,7 +37,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Water Taxi" />
-    <link rel="stylesheet" href="./style.css?v=27" />
+    <link rel="stylesheet" href="./style.css?v=30" />
   </head>
   <body>
     <canvas id="app"></canvas>
@@ -119,8 +119,9 @@
         <ul>
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
           <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
-          <li>Most trips cross between town (Yayasan, the Waterfront, Tamu Kianggeh) and the water villages.</li>
+          <li>Most trips cross between town (Yayasan, the Waterfront, the Tamu, the eco corridor) and the water villages.</li>
           <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
+          <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
           <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>
@@ -141,6 +142,7 @@
       </details>
       </div>
     </div>
+    <button id="sky-btn" type="button" aria-label="Look at the show in the sky, or back" title="Look at the show, or back" hidden></button>
     <button id="phone-btn" type="button" aria-label="Phone" title="Phone (P)">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M7 1h10a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2Zm0 4v13h10V5H7Zm5 14.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Z"/></svg>
     </button>
@@ -166,6 +168,7 @@
             <button type="button" data-app="keep"><i style="background: #4a7a2c">💾</i>Backup</button>
             <button type="button" data-app="rescue"><i style="background: #c8372d">🛟</i>Rescue</button>
             <button type="button" data-app="waktu"><i style="background: #34463c">🕌</i>Waktu</button>
+            <button type="button" data-app="berangan"><i style="background: #f5c518">🍌</i>berangan</button>
           </div>
           <div class="apps dock">
             <button type="button" data-app="map"><i style="background: #2f8f6b">🗺️</i>Map</button>
@@ -267,6 +270,7 @@
           <button id="notice-go" type="button" hidden></button>
         </div>
         <div data-page="waktu" id="waktu" hidden></div>
+        <div data-page="berangan" id="berangan" hidden></div>
         <div data-page="ad" hidden>
           <div id="ad-body"></div>
         </div>
@@ -347,8 +351,9 @@
         <ul>
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
           <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
-          <li>Most trips cross between town (Yayasan, the Waterfront, Tamu Kianggeh) and the water villages.</li>
+          <li>Most trips cross between town (Yayasan, the Waterfront, the Tamu, the eco corridor) and the water villages.</li>
           <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
+          <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
           <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>

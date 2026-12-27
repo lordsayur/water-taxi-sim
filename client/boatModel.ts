@@ -28,13 +28,13 @@ import { PAINT, Solid, baked, place, type V } from './solid';
 // Boat space: bow +z, up +y, y = 0 at the resting waterline, metres.
 
 export interface BoatPaint {
-  /** Varnished planking and gunwales. */
+  /** Varnished planking and frames. */
   wood: string;
   /** Upper side strake. */
   strake: string;
   /** The painted livery band under it. */
   band: string;
-  /** Pinstripe between the two. */
+  /** The broad gunwale, and the pinstripes between the two. */
   stripe: string;
   /** Below the chine. */
   bottom: string;
@@ -62,6 +62,9 @@ export function lines(t: number): { z: number; b: number; top: number; keel: num
   return { z: STERN + LEN * t, b, top, keel, chine: Math.min(keel + 0.2 + 0.1 * rise, top - 0.05) };
 }
 
+/** Hulls built of planks; the rest are moulded. */
+const TIMBER: HullKey[] = ['plank', 'temuai', 'racer'];
+
 const mix = (a: V, b: V, k: number): V => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 const mirror = (p: V): V => [-p[0], p[1], p[2]];
 const FLOOR = -0.2;
@@ -79,6 +82,9 @@ const grain = (color: string, i: number, row: number): THREE.Color => {
   return new THREE.Color(color).multiplyScalar(0.88 + 0.2 * (n - Math.floor(n)));
 };
 
+/** Aluminium tube and trim, and what a boat rubs against a stair with. */
+const [ALLOY, RUBBER] = ['#d3d8da', '#3a2c24'];
+
 type Part = (p: BoatPaint, o: BoatOptions) => THREE.Object3D;
 
 /** `planked`, or moulded in one smooth piece. */
@@ -89,9 +95,9 @@ function hull(p: BoatPaint, planked = true): THREE.Object3D {
   for (let i = 0; i < T; i++) {
     const [a, c] = [section(i / T), section((i + 1) / T)];
     const [ia, ic] = [section(i / T, 0.045), section((i + 1) / T, 0.045)];
-    // Side strakes, top to bottom: two varnished planks with the seam between, pinstripe, livery band.
-    const cuts = [0, 0.235, 0.25, 0.42, 0.5, 1];
-    const colors = planked ? [grain(p.strake, i, 0), seam, grain(p.strake, i, 1), p.stripe, p.band] : [p.strake, p.strake, p.strake, p.stripe, p.band];
+    // Side strakes, top to bottom: two planks with the seam between, a pair of pinstripes, livery band.
+    const cuts = planked ? [0, 0.235, 0.25, 0.42, 0.445, 0.5, 0.525, 1] : [0, 0.235, 0.25, 0.42, 0.5, 1];
+    const colors = planked ? [grain(p.strake, i, 0), seam, grain(p.strake, i, 1), p.stripe, p.strake, p.stripe, p.band] : [p.strake, p.strake, p.strake, p.stripe, p.band];
     for (let k = 0; k < colors.length; k++) {
       const [a0, a1, c0, c1] = [mix(a.gun, a.chine, cuts[k]), mix(a.gun, a.chine, cuts[k + 1]), mix(c.gun, c.chine, cuts[k]), mix(c.gun, c.chine, cuts[k + 1])];
       skin(a1, c1, c0, a0, colors[k]);
@@ -104,8 +110,12 @@ function hull(p: BoatPaint, planked = true): THREE.Object3D {
     skin(mirror(ia.chine), mirror(ic.chine), mirror(ic.gun), mirror(ia.gun), p.inside);
     // Rub rail and capped gunwale.
     for (const f of [(q: V) => q, mirror]) {
-      s.bar(f(mix(a.gun, a.chine, 0.1)), f(mix(c.gun, c.chine, 0.1)), 0.05, 0.05, p.wood);
-      s.bar(f([a.gun[0] - 0.015, a.gun[1] + 0.012, a.gun[2]]), f([c.gun[0] - 0.015, c.gun[1] + 0.012, c.gun[2]]), 0.11, 0.035, p.wood);
+      s.bar(f(mix(a.gun, a.chine, 0.1)), f(mix(c.gun, c.chine, 0.1)), 0.05, 0.05, planked ? RUBBER : p.wood);
+      // On planks a broad painted board, edged outside in bright metal.
+      const w = planked ? 0.16 : 0.11;
+      const cap = ({ gun: [x, y, z] }: typeof a): V => [Math.max(0.01, x - (planked ? 0.045 : 0.015)), y + 0.014, z];
+      s.bar(f(cap(a)), f(cap(c)), w, 0.04, planked ? p.stripe : p.wood);
+      if (planked) s.bar(f([a.gun[0] + 0.04, a.gun[1] + 0.008, a.gun[2]]), f([c.gun[0] + 0.04, c.gun[1] + 0.008, c.gun[2]]), 0.022, 0.05, ALLOY);
     }
   }
   // Transom: outside, inside, and its cap.
@@ -272,6 +282,15 @@ function foredeck(p: BoatPaint, o: BoatOptions): THREE.Object3D {
     const [a, c] = [lines(ta), lines(tb)];
     const tone = new THREE.Color(p.wood).multiplyScalar(0.92 + 0.08 * (i % 3));
     s.quad([-c.b, y(tb), c.z], [c.b, y(tb), c.z], [a.b, y(ta), a.z], [-a.b, y(ta), a.z], tone, true);
+  }
+  if (TIMBER.includes(o.hull)) for (let i = 1; i < n - 1; i++) {
+    // Painted, inside a border of the gunwale's colour.
+    const [a, c] = [lines(t0 + ((1 - t0) * i) / n), lines(t0 + ((1 - t0) * (i + 1)) / n)];
+    for (const [inset, h, color] of [[0.1, 0.003, p.stripe], [0.135, 0.006, p.strake]] as const) {
+      const [wa, wc] = [Math.max(0.01, a.b - inset), Math.max(0.01, c.b - inset)];
+      const at = (x: number, l: typeof a): V => [x, l.top - 0.012 + h, l.z];
+      s.quad(at(-wc, c), at(wc, c), at(wa, a), at(-wa, a), color, true);
+    }
   }
   const l = lines(t0);
   s.box([0, l.top - 0.03, l.z], [l.b * 2, 0.17, 0.04], p.stripe);
@@ -487,7 +506,7 @@ function outboard(p: BoatPaint, k: number, hp: string, reach: number): THREE.Obj
   g.add(s.mesh());
   if (hp) {
     for (const side of [-1, 1]) {
-      const n = lettering(`SUNGAI ${hp}`, 0.4 * k, 0.085 * k, '#e9e6dc');
+      const n = lettering(`SUNGAI ${hp}`, 0.4 * k, 0.085 * k, new THREE.Color(p.cowl).getHSL({ h: 0, s: 0, l: 0 }).l > 0.5 ? '#1b1e23' : '#e9e6dc'); // readable on a pale cowl too
       n.position.set(side * 0.196 * k, up(0.515), -0.14 * k);
       n.rotation.y = (side * Math.PI) / 2;
       g.add(n);
@@ -552,14 +571,35 @@ export const PARTS = {
   },
   canopy: {
     none: () => new THREE.Group(),
-    // Tarpaulin stretched over hoops.
+    // Canvas stretched tight over aluminium hoops, on legs that cross, and strapped down to bow and stern.
     awning: (p) => {
       const s = new Solid();
-      const h = canopyFrame(s, p, -2.2, 1.9, 1.75);
-      const n = 6;
-      for (let i = 0; i < n; i++) {
-        const [a, b] = [i / n, (i + 1) / n].map((k) => [(k - 0.5) * 1.5, h + 0.03 + 0.17 * Math.sin(k * Math.PI)]);
-        s.quad([a[0], a[1], -2.45], [a[0], a[1], 2.15], [b[0], b[1], 2.15], [b[0], b[1], -2.45], i % 2 ? p.canopy : '#efe9da', true);
+      const [z0, z1, H] = [-2.35, 2.05, 1.78];
+      /** The cloth: crowned across and a little fore and aft, dipping between hoops. */
+      const at = (u: number, v: number): V => [u * 0.8, H + 0.2 * Math.sqrt(Math.max(0, 1 - Math.abs(u) ** 2.6)) - 0.05 - 0.07 * (2 * v - 1) ** 2 - 0.018 * Math.sin(v * 3 * Math.PI) ** 2, z0 + (z1 - z0) * v];
+      const [M, N] = [10, 12];
+      const piping = new THREE.Color(p.canopy).multiplyScalar(0.62);
+      for (let i = 0; i < M; i++) for (let j = 0; j < N; j++) {
+        const [a, b, c, d] = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([x, y]) => at((x / M) * 2 - 1, y / N));
+        s.quad(a, b, c, d, new THREE.Color(p.canopy).multiplyScalar(j % 4 === 0 || j % 4 === 3 ? 1 : 1.12), true);
+      }
+      for (const v of [0, 1 / 3, 2 / 3, 1]) {
+        // A hoop in its sleeve.
+        s.tube(Array.from({ length: M + 1 }, (_, i): V => { const [x, y, z] = at((i / M) * 2 - 1, v); return [x, y - 0.012, z]; }), Array(M + 1).fill(0.02), v % 1 ? ALLOY : piping, 7);
+      }
+      const gunwale = (side: number, z: number): V => { const l = lines((z - STERN) / LEN); return [side * (l.b - 0.02), l.top + 0.03, z]; };
+      const strap = (a: V, b: V) => s.bar(a, b, 0.024, 0.006, '#1a1c1f');
+      for (const side of [-1, 1]) {
+        s.bar(at(side, 0), at(side, 1), 0.012, 0.075, piping); // the hem
+        // Two pairs of legs, each a long X, on pivots at the gunwale.
+        for (const [foot, tops] of [[-1.1, [0, 1 / 3]], [0.95, [2 / 3, 1]], [-0.2, [1 / 3, 2 / 3]]] as const) {
+          for (const v of tops) s.tube([gunwale(side, foot), at(side, v)], [0.017, 0.017], ALLOY, 7);
+          const g = gunwale(side, foot);
+          s.pad([g[0], g[1], g[2]], [0.05, 0.05, 0.12], 0.015, '#8d9498');
+        }
+        strap(at(side, 1), gunwale(side, 3));
+        strap(at(side, 0), gunwale(side, -3.55));
+        for (const v of [0, 1]) s.box(mix(at(side, v), gunwale(side, v ? 3 : -3.55), 0.6), [0.04, 0.03, 0.05], ALLOY); // its buckle
       }
       return s.mesh();
     },
@@ -625,13 +665,14 @@ export interface BoatOptions extends Fit, Trim {
   paint: BoatPaint;
 }
 
-/** The base boat: varnished planks, dark band with a yellow pinstripe, a grey 60. */
+/** The base boat, after the boats at the river steps: dark red sides with gold pinstripes under a broad
+ * yellow gunwale, red varnished timber inside, a navy canopy if she has one, a grey 60. */
 export const BASE_BOAT: BoatOptions = {
   hull: 'plank', deck: 'boards', bow: 'foredeck', seats: 'benches', canopy: 'none', engine: 'outboard60', extras: 'working',
   name: 'KE MANA BOS?', words: '', sticker: '', ink: '#f4f1e6', neon: '', props: [], drawing: '', cloth: '#f4f1e6', wear: 0,
   paint: {
-    wood: '#b98350', strake: '#a8602f', band: '#2b3a2e', stripe: '#e2b22c', bottom: '#5b2f25', inside: '#7d8a5a',
-    seat: '#b06a42', canopy: '#2f7fa8', cowl: '#4a4f56', flash: '#d0342c',
+    wood: '#b5703c', strake: '#97211d', band: '#6f1518', stripe: '#f0bd1f', bottom: '#4a2520', inside: '#a5572f',
+    seat: '#cf8748', canopy: '#223a72', cowl: '#4a4f56', flash: '#d0342c',
   },
 };
 
@@ -647,7 +688,8 @@ export const LIVERIES: Partial<BoatPaint>[] = [
 
 /** The workshop's paint schemes. */
 export const SCHEMES: { name: string; paint: Partial<BoatPaint> }[] = [
-  ...['Varnish', 'Teal', 'Mango', 'Brick', 'River blue', 'Honey'].map((name, i) => ({ name, paint: LIVERIES[i] })),
+  ...['River steps', 'Teal', 'Mango', 'Brick', 'River blue', 'Honey'].map((name, i) => ({ name, paint: LIVERIES[i] })),
+  { name: 'Varnish', paint: { strake: '#a8602f', band: '#2b3a2e', stripe: '#e2b22c', wood: '#b98350', inside: '#7d8a5a', seat: '#b06a42', canopy: '#2f7fa8' } },
   { name: 'Black gold', paint: { strake: '#1d1f24', band: '#0f1013', stripe: '#e2b22c', wood: '#7a5230', inside: '#4a4236', seat: '#a8752f', canopy: '#1d1f24', cowl: '#15171b' } },
   { name: 'Hibiscus', paint: { strake: '#e0528d', band: '#8f2258', stripe: '#fff1d6', inside: '#f0c3d2', seat: '#d98aa8', canopy: '#e0528d', cowl: '#f4f1e6' } },
   { name: 'Pandan', paint: { strake: '#7fc08a', band: '#2f6b46', stripe: '#fff6d8', inside: '#cfe3bd', seat: '#d9a35c', canopy: '#3f8f5a', cowl: '#f4f1e6' } },
@@ -668,6 +710,30 @@ const shape = (x: CanvasRenderingContext2D, pts: [number, number][]) => {
   x.closePath();
   x.fill();
 };
+/** Letters as they are painted on the river: heavy, slanted, outlined in black, over the canvas's middle. */
+function signpaint(x: CanvasRenderingContext2D, text: string, ink: string, narrow: number): void {
+  x.scale(1 / narrow, 1);
+  x.font = 'italic 900 186px system-ui, sans-serif';
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.lineJoin = 'round';
+  const at = [ART_W * narrow / 2, ART_H / 2 + 8, ART_W * narrow * 0.94] as const;
+  const dark = new THREE.Color(ink).getHSL({ h: 0, s: 0, l: 0 }).l > 0.35 ? '#14110f' : '#f7f2e2';
+  x.strokeStyle = x.fillStyle = dark;
+  x.lineWidth = 34;
+  x.fillText(text, at[0] + 12, at[1] + 12, at[2]);
+  x.strokeText(text, ...at);
+  x.fillStyle = ink;
+  x.fillText(text, ...at);
+}
+/** A taxi's sides as her owner had them painted: the traditional pattern, and a name amidships. For a hull not stretched. */
+export function signwriting(text: string, ink: string): THREE.Group {
+  const g = new THREE.Group();
+  g.add(decal(...WHOLE, false, (x) => STICKER_ART.tambang(x, '#f0bd1f', '')), decal(0.3, 0.64, 0.12, 0.6, true, (x) => signpaint(x, text, ink, 1.7)));
+  return g;
+}
+/** From end to end of her side, for a pattern that is not only on the bow: see decal. */
+const WHOLE = [0.015, 0.985, 0.03, 0.97] as const;
 /** Drawn with the bow on the left, on a strip that runs from the stem to amidships. Names, and
  * what has to be won for some, are in shared/rig.ts. */
 export const STICKER_ART: Record<StickerKey, Art> = {
@@ -797,6 +863,21 @@ export const STICKER_ART: Record<StickerKey, Art> = {
         x.ellipse(a + dx, y(a + dx) + up * dy, 26, 10, up * turn, 0, 7);
         x.fill();
       }
+    }
+  },
+  tambang: (x, ink) => {
+    // The penambang's own: a row of small diamonds under the gunwale, and chequers on the quarter. The whole side.
+    const row = 34;
+    x.fillStyle = '#b3201c';
+    x.fillRect(0, 0, ART_W, row);
+    x.fillStyle = ink;
+    for (let a = 0; a < ART_W; a += 14) shape(x, [[a, row / 2], [a + 7, 2], [a + 14, row / 2], [a + 7, row - 2]]);
+    const [from, w, h] = [ART_W * 0.83, 11.5, 42];
+    for (let i = 0; from + i * w < ART_W; i++) for (let j = 0; j < 5; j++) {
+      const lean = j * 5;
+      x.fillStyle = (i + j) % 2 ? '#17150f' : ink;
+      const a = from + i * w + lean;
+      shape(x, [[a, row + j * h], [a + w + 0.5, row + j * h], [a + w + 5.5, row + (j + 1) * h + 0.5], [a + 5, row + (j + 1) * h + 0.5]]);
     }
   },
   own: (x, _, drawing) => {
@@ -1276,16 +1357,20 @@ function trimmings(o: BoatOptions): THREE.Group {
   sides.scale.set(wide, 1, length);
   g.add(sides);
   const art = o.sticker && STICKER_ART[o.sticker];
-  if (art) sides.add(decal(0.52, 0.985, 0.17, 0.92, o.sticker === 'own', (x) => art(x, o.ink, o.drawing)));
-  if (o.words) sides.add(decal(0.325, 0.595, 0.15, 0.42, true, (x) => {
-    x.fillStyle = o.ink;
-    // The strip is eight times as long as it is high, the canvas four: letters are drawn narrow.
-    x.scale(1 / 2, 1);
-    x.font = '800 210px system-ui, sans-serif';
+  const [t0, t1, k0, k1] = o.sticker === 'tambang' ? WHOLE : [0.52, 0.985, 0.17, 0.92];
+  if (art) sides.add(decal(t0, t1, k0, k1, o.sticker === 'own', (x) => art(x, o.ink, o.drawing)));
+  if (o.words) sides.add(decal(0.31, 0.62, 0.12, 0.6, true, (x) => signpaint(x, o.words, o.ink, 1.6), 0.01));
+  // Her number, white on a black plate: at the bow, or on the quarter where a sticker leaves room for it.
+  const plate = art && o.sticker !== 'tambang' ? 0.06 : 0.83;
+  if (o.name && TIMBER.includes(o.hull)) sides.add(decal(plate, plate + 0.09, 0.26, 0.5, true, (x) => {
+    x.fillStyle = '#121316';
+    shape(x, [[70, 10], [ART_W - 4, 10], [ART_W - 70, ART_H - 10], [4, ART_H - 10]]);
+    x.fillStyle = '#f7f7f3';
+    x.font = '800 190px system-ui, sans-serif';
     x.textAlign = 'center';
     x.textBaseline = 'middle';
-    x.fillText(o.words, ART_W, ART_H / 2 + 8, ART_W * 1.94);
-  }));
+    x.fillText('WT 0060', ART_W / 2, ART_H / 2 + 10, ART_W - 190);
+  }, 0.011));
   return g;
 }
 

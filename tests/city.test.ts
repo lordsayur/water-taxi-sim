@@ -5,7 +5,7 @@ import { collidePillars, collideWalls, createBoat, stepBoat } from '../shared/bo
 import { approach, dockedAt, holdStair } from '../shared/docks';
 import { NIGHT, createGame, isNight, quoteFor, stepGame } from '../shared/game';
 import { HULLS } from '../shared/rig';
-import { CANAL, QUAY, containBoat } from '../shared/islands';
+import { CANAL, KEDAYAN, QUAY, containBoat } from '../shared/islands';
 import { createWake, waterAt } from '../shared/waves';
 
 const docks = worldDocks();
@@ -87,8 +87,24 @@ test('the river wall stops a boat, and the canal lets one up to its end', () => 
     return boat.pos[0];
   };
   assert.ok(run(-270, 60) > QUAY.x, 'held off the land');
+  const top = run(-275, 252);
+  assert.ok(top < KEDAYAN.x1 + 10 && top > KEDAYAN.x1, `sailed the Kedayan to ${top.toFixed(0)}`);
   const end = run(-280, -108);
   assert.ok(end < CANAL.x1 + 10 && end > CANAL.x1, `sailed the canal to ${end.toFixed(0)}`);
+});
+
+test('off the eco corridor a boat reaches the Kedayan, and past it the river still ends', () => {
+  const boat = createBoat([-280, 0, 240], 0);
+  let jump = 0;
+  for (let k = 0; k < 30 * 120; k++) {
+    const [x, , z] = boat.pos;
+    stepBoat(boat, 1 / 120, 0, { throttle: 1, steer: 0 }, () => ({ height: 0, nx: 0, ny: 1, nz: 0 }));
+    collideWalls(boat, walls);
+    containBoat(boat);
+    jump = Math.max(jump, Math.hypot(boat.pos[0] - x, boat.pos[2] - z));
+  }
+  assert.ok(boat.pos[2] > 260 && boat.pos[2] < 277, `held at ${boat.pos[2].toFixed(0)}`);
+  assert.ok(jump < 0.5, `thrown ${jump.toFixed(1)} m in one step`);
 });
 
 test('most trips cross between land and the water villages', () => {

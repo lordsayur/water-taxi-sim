@@ -1,7 +1,7 @@
-import { CAR, CITY_DOCKS, MOSQUE, OFFICES, RIVER_STEPS, SHOPS, SHOP_X, SPANS, STALLS, UMBRELLAS, URNS, YAYASAN, cityPalms, spanY, worldCollision } from './city';
+import { CAR, CITY_DOCKS, CRESCENT, GLOBES, HUB, MERCU, MOSQUE, OFFICES, PARK_TREES, PLAY, RIVER_STEPS, SHOPS, SHOP_X, SPANS, STALLS, TENTS, UMBRELLAS, URNS, YAYASAN, cityPalms, onCrescent, spanEnds, spanX, spanY, worldCollision } from './city';
 import { STAIR_HALF } from './docks';
 import type { Land, Walker } from './home';
-import { BILLBOARDS, CANAL, QUAY, boardPosts } from './islands';
+import { BILLBOARDS, QUAY, boardPosts, upCanal } from './islands';
 import { DECK_Y } from './prefabs';
 import { VILLAGE_MANIFEST, WALKWAYS, archLift, footprint, inFootprint, type Footprint } from './villageManifest';
 
@@ -39,9 +39,7 @@ const FLIGHTS = worldCollision().stairs.map((s, i) => s && { ...s, half: (CITY_D
 const DRY = 0.86;
 
 /** The jetty decks, which reach out from the land. */
-const JETTIES = CITY_DOCKS.map((d, i) => ({ x: d.pos[0], z: d.pos[2], sin: Math.sin(d.yaw), cos: Math.cos(d.yaw), half: d.half ?? [0, 2.8, 1.8][i], out: d.half ? QUAY.x - d.pos[0] : 1.3 }));
-
-const inCanal = (x: number, z: number, m: number) => x > CANAL.x1 - m && z > CANAL.z0 - m && z < CANAL.z1 + m;
+const JETTIES = CITY_DOCKS.map((d) => ({ x: d.pos[0], z: d.pos[2], sin: Math.sin(d.yaw), cos: Math.cos(d.yaw), half: d.half ?? (d.yaw ? 2.8 : 1.8), out: d.half ? QUAY.x - d.pos[0] : 1.3 }));
 
 /** The ground at (x, z), or null over the water. */
 export function townGround(x: number, z: number): number | null {
@@ -55,10 +53,17 @@ export function townGround(x: number, z: number): number | null {
   if (x > QUAY.x + 14) {
     return tiles.get(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`)?.some((f) => inFootprint(f, x, z)) ? DECK_Y + archLift(x, z) : null;
   }
+  let railed = false; // at the edge of one deck, unless the next one carries on from it
   for (const b of SPANS) {
-    if (Math.abs(x - b.x) < b.w / 2 && z > CANAL.z0 - 1 - b.ramp && z < CANAL.z1 + 1 + b.ramp) return Math.abs(x - b.x) < b.w / 2 - EDGE || !inCanal(x, z, 1) ? spanY(b, z) : null;
+    const [z0, z1] = spanEnds(b);
+    const out = Math.abs(x - spanX(b, z));
+    if (out >= b.w / 2 || z <= z0 || z >= z1) continue;
+    if (out < b.w / 2 - EDGE || !upCanal(x, z, -1)) return spanY(b, z);
+    railed = true;
   }
-  if (x < QUAY.x - 0.75 && x > QUAY.back + 20 && z > QUAY.z0 + 2 && z < QUAY.z1 - 2 && !inCanal(x, z, 0.4)) return DECK_Y;
+  if (onCrescent(x, z, EDGE)) return spanY(SPANS[2], CRESCENT.z);
+  if (railed) return null;
+  if (x < QUAY.x - 0.75 && x > QUAY.back + 20 && z > QUAY.z0 + 2 && z < QUAY.z1 - 2 && !upCanal(x, z, -0.4)) return DECK_Y;
   return JETTIES.some((j) => {
     const [dx, dz] = [x - j.x, z - j.z];
     const out = dx * j.sin + dz * j.cos;
@@ -79,8 +84,13 @@ const BOXES: Box[] = [
     return [box(x0 - 14.5, zc, 26, wing - 2), box(x1 + 15, zc, 29, wing), box((x0 + x1) / 2, zc, 12, 9),
       ...URNS.filter(({ i }) => i % 2).map(({ x }) => box(x - 5, z + s * 9.4, 2.6, 2.2)),
       ...[-4.4, -6.2].map((p) => box(QUAY.x + p, z + s * 10.5, 0.5, 5.4, 0.5)),
-      box(CITY_DOCKS[1].pos[0] - 2.6, CITY_DOCKS[1].pos[2] + s * 2.2, 3.6, 0.5, 0.5)];
+      ...CITY_DOCKS.filter((d) => d.yaw && !d.half).map((d) => box(d.pos[0] - 2.6, d.pos[2] + s * 2.2, 3.6, 0.5, 0.5))];
   }),
+  box(HUB.x, HUB.z, HUB.w * 2, HUB.l * 2),
+  box(HUB.x, HUB.z + HUB.l, HUB.round * 1.5, HUB.round * 1.7),
+  box(HUB.x + (HUB.hall.out - HUB.hall.back) / 2, HUB.z, HUB.w * 2 + HUB.hall.out + HUB.hall.back, HUB.hall.l * 2),
+  box(TENTS.x, TENTS.z, TENTS.w, TENTS.d, 4),
+  box(PLAY.x, PLAY.z, 2.4, 2.4, 3),
   box(CAR.x, CAR.z, CAR.w, CAR.d, 1.5),
   box(-306.9, -14, 0.9, 18, 2.5), // the city's name in letters
   ...STALLS.map(({ x, z }) => box(x, z, 3, 1.5, 1.2)),
@@ -92,7 +102,10 @@ const ROUNDS = [
   ...cityPalms().map(({ x, z }) => ({ x, z, r: 0.2 })),
   ...BILLBOARDS.filter((b) => b.land).flatMap(boardPosts),
   ...URNS.flatMap(({ x }) => sides.map((s) => ({ x, z: YAYASAN.z + s * 8, r: 0.95 }))),
-  ...SHOPS.flatMap((z) => [-6, 0, 6].map((e) => ({ x: -310, z: z + e, r: 0.55 }))),
+  { x: MERCU.x, z: MERCU.z, r: MERCU.r },
+  { x: CRESCENT.x, z: CRESCENT.z, r: 1.5 },
+  ...GLOBES.map(({ x, z }) => ({ x, z, r: 0.6 })),
+  ...PARK_TREES.map(({ x, z }) => ({ x, z, r: 0.25 })),
 ];
 const WIDE = 0.27;
 

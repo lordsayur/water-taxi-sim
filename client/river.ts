@@ -3,12 +3,12 @@ import { GRID, LANE, type Course } from '../shared/race';
 import { RAMP, RAMPS, deckAt, type Ramp } from '../shared/ramps';
 import { PONTOON, SERVICES, type Service } from '../shared/harbour';
 import type { Vessel } from '../shared/traffic';
-import { SHIP } from '../shared/traffic';
+import { SHIP, TAXI_NAMES } from '../shared/traffic';
 import { DECK_Y } from '../shared/prefabs';
 import { WORLD_CENTER } from '../shared/islands';
 import { HULLS } from '../shared/rig';
-import { aboard, helmOf, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
-import { POLICE, assistance, onDuty, type Beacon } from './patrol';
+import { aboard, helmOf, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, signwriting, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
+import { BOMBA, POLICE, assistance, bomba, onDuty, type Beacon } from './patrol';
 import { buildPerson } from './people';
 import { PAINT, Solid, baked, place, type V } from './solid';
 import { lightAtNight } from './weather';
@@ -16,11 +16,15 @@ import { lightAtNight } from './weather';
 // What shares the river with the player: the other boats, the cruise ship, the hoops to steer
 // through, and the pontoons where a boat is fuelled, mended and fitted out.
 
-export type CraftKind = 'taxi' | 'fisher' | 'police' | 'launch' | 'racer' | 'regatta' | 'jetski';
+export type CraftKind = 'taxi' | 'fisher' | 'police' | 'bomba' | 'launch' | 'racer' | 'regatta' | 'jetski';
 export interface Craft {
   root: THREE.Group;
   /** Works her blue or orange lamps, if she has any. */
   beacon: Beacon | null;
+  /** The fire boat's water guns (playHoses). */
+  guns?: THREE.Group[];
+  /** All of her but what is fitted on, to blacken. */
+  hull?: THREE.Mesh;
   /** Paddles, for a rowed boat (see Boat.stroke). */
   stroke?: Boat['stroke'];
 }
@@ -30,6 +34,7 @@ const LOOKS: Record<CraftKind, { fit: Partial<Fit>; paint?: Partial<BoatPaint> }
   taxi: { fit: { canopy: 'awning' } },
   fisher: { fit: { engine: 'longtail' } },
   police: { fit: fitOf(POLICE.boat, POLICE.engine, POLICE.roof), paint: POLICE.style.paint },
+  bomba: { fit: fitOf(BOMBA.boat, BOMBA.engine, BOMBA.roof), paint: BOMBA.style.paint },
   // ponytail: drawn on the speedboat's hull but sails as a plank boat, 6 % longer; give Tow.v that shape if it ever shows.
   launch: { fit: fitOf('speed', 'outboard150', 'none'), paint: { strake: '#f2600c', stripe: '#f4f6f8', band: '#23272c', inside: '#cfd6da', seat: '#4a5563', wood: '#dfe4e8', cowl: '#1b1e23' } },
   racer: { fit: { engine: 'outboard90', extras: 'none' } },
@@ -81,7 +86,13 @@ export function buildCraft(kind: CraftKind, i: number): Craft {
   const { beam: wide, length } = HULLS[fit.hull ?? 'plank'].shape;
   mask.scale.set(wide, 1, length);
   root.add(hull, mask, beam(aboard(LAMP, fit.hull ?? 'plank'), 1.5, 9, 0.075));
-  return { root, beacon: kind === 'police' ? onDuty(root) : kind === 'launch' ? assistance(root) : null };
+  if (kind === 'taxi') { // his name down her sides, in the river's own lettering
+    const sides = signwriting(TAXI_NAMES[i], '#f4f1e6');
+    sides.scale.set(wide, 1, length);
+    root.add(sides);
+  }
+  if (kind === 'bomba') return { root, hull, ...bomba(root) };
+  return { root, hull, beacon: kind === 'police' ? onDuty(root) : kind === 'launch' ? assistance(root) : null };
 }
 
 const up = new THREE.Vector3(0, 1, 0);

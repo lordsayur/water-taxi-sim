@@ -3,21 +3,21 @@ import { STAIR_FOOT, STAIR_HALF, BERTH_Z, BOW_OVER, type Dock } from './docks';
 import type { BuildingPoint, DockLayout } from './game';
 import { serviceWalls } from './harbour';
 import { homeWalls } from './home';
-import { CANAL, QUAY } from './islands';
+import { CANAL, CANALS, KEDAYAN, QUAY, jongWall } from './islands';
 import { DECK_Y, type Collider, type WorldStair } from './prefabs';
 import { villageCollision, villageDocks, villageLayouts } from './villageManifest';
 
 // Bandar Seri Begawan's waterfront, the land side of most trips. Seen from the river, as in
-// life: Yayasan on the left with the mosque behind it, the Waterfront in the middle, and
-// Sungai Kianggeh with its Tamu on the right. Pulled together and squared up to fit the map.
+// life, from left to right: the eco corridor at the mouth of the Sungai Kedayan, Yayasan with the mosque
+// behind it, the Waterfront with its golden monument and museum, and Sungai Kianggeh with its Tamu. Pulled together and squared up to fit the map.
 // This is the plan (jetties, walks, what a hull hits); client/city.ts draws it.
 
 /** The river's compass here: the city faces +x, and downstream is -z. */
 export const YAYASAN = { x0: -328, x1: -394, z: 110, gap: 13, wing: 20 };
 export const TAMU = { x0: -330, x1: -428, z: -131, depth: 15 };
-/** Shops and offices along the Waterfront: centre z of each frontage, at x = SHOP_X. */
-export const SHOP_X = -326;
-export const SHOPS = [-62, -38, -14, 34, 58];
+/** Shophouses across Jalan McArthur from the Waterfront: centre z of each frontage, at x = SHOP_X. */
+export const SHOP_X = -353;
+export const SHOPS = [-62, -38, -14, 10, 34, 58];
 
 /** Stair top and foot from a jetty's centre, metres: the same steps as a Tambing's, so the
  * landing rules (shared/docks.ts) hold for both. */
@@ -25,28 +25,78 @@ export const STAIR = { hi: 1.24, lo: 4.03, hiY: 2.4 };
 const HALF_PI = Math.PI / 2;
 /** Jalan Masjid Omar Ali Saifuddien, between the river steps and Yayasan. As in life (OpenStreetMap): two
  * one-way carriageways of two lanes with a strip between them, and a zebra crossing at the steps. From
- * kerb to kerb in x, end to end in z; `link` is the short street from it to Jalan McArthur. */
-export const ROAD = { x0: -310, x1: -324, median: 2, z0: 68.5, z1: 213, link: 6, zebra: { z: YAYASAN.z, half: 2.6 } };
+ * kerb to kerb in x, end to end in z; `link` is the short street from it to Jalan McArthur, and at the other end
+ * it turns inland, `turn` wide, towards the mosque: from there on the river bank is the park's. */
+export const ROAD = { x0: -310, x1: -324, median: 2, z0: 68.5, z1: 154, link: 6, turn: 7, zebra: { z: YAYASAN.z, half: 2.6 } };
 /** A small blue car at the kerb by the crossing: the way to another game. */
 export const CAR = { x: ROAD.x0 - 1.15, z: YAYASAN.z + 7, w: 1.75, d: 3.9 };
 /** Omar Ali Saifuddien Mosque, on Yayasan's axis, and its lagoon towards the river. */
 export const MOSQUE = { x: -454, z: YAYASAN.z };
 /** Downtown behind the Waterfront: x, z, width, depth, height, colour. */
 export const OFFICES: [number, number, number, number, number, string][] = [
-  [-368, -70, 24, 22, 34, '#d8dcda'], [-366, -34, 20, 26, 24, '#e6dcc8'], [-372, 2, 26, 20, 42, '#c7d2d6'], [-366, 36, 20, 24, 20, '#ead9c0'],
-  [-404, -58, 24, 28, 27, '#e2ded2'], [-408, -14, 26, 24, 50, '#d3d8d6'], [-404, 28, 22, 26, 30, '#e9dfca'], [-448, -40, 30, 30, 36, '#cfd6d8'], [-452, 14, 28, 30, 24, '#e6dfd0'],
-  [-460, 180, 30, 26, 20, '#e6dcc8'], [-400, 186, 34, 24, 16, '#dfe2dd'], [-470, -160, 30, 30, 24, '#d9d3c4'], [-350, 188, 30, 20, 13, '#ead9c0'],
+  [-380, -70, 22, 22, 34, '#d8dcda'], [-380, -34, 20, 26, 24, '#b98a6c'], [-380, 2, 24, 20, 42, '#6f8f8e'], [-380, 36, 20, 24, 20, '#ead9c0'],
+  [-412, -58, 24, 28, 27, '#e2ded2'], [-412, -14, 24, 24, 50, '#d3d8d6'], [-412, 28, 22, 26, 30, '#a9b9b4'], [-452, -40, 28, 30, 36, '#cfd6d8'], [-452, 14, 28, 30, 24, '#e6dfd0'],
+  [-460, 180, 30, 26, 20, '#e6dcc8'], [-470, -160, 30, 30, 24, '#d9d3c4'], [-336, -182, 20, 18, 12, '#ead9c0'], [-364, -184, 22, 18, 15, '#dfe2dd'],
 ];
-/** The road bridge at the canal's mouth and the footbridge by the market: middle, width, headroom, ramp. */
-export const SPANS = [{ x: -307, w: 9, clear: 5.2, ramp: 24 }, { x: -421, w: 3, clear: 4.8, ramp: 15 }];
-/** Height of a bridge's roadway at z: a gentle arc, down a ramp at each bank. */
-export function spanY({ clear, ramp }: (typeof SPANS)[number], z: number): number {
-  const [z0, z1] = [CANAL.z0 - 1, CANAL.z1 + 1];
+
+// The Waterfront and the eco corridor, in the order they stand along the real river (OpenStreetMap)
+// at about half the distances, and shaped after photographs on Wikimedia Commons.
+
+/** Mercu Dirgahayu 60, the golden ٦٠ given for the Sultan's 60th birthday: middle of its pool, and the
+ * reach of its lowest step. */
+export const MERCU = { x: -318, z: 45, r: 8.6 };
+/** The old Royal Customs House at the royal wharf, now the Brunei Energy Hub, the museum: its middle, half
+ * its width and length, how far the glass hall stands out (river side, street side) and the round end's radius. */
+export const HUB = { x: -323, z: -40, w: 5.5, l: 28, hall: { l: 8, out: 3.4, back: 3.4 }, round: 5.5 };
+/** The cafe under two white tents beside it. */
+export const TENTS = { x: -323, z: 18, w: 8, d: 13 };
+/** Taman Mahkota Jubli Emas, the eco corridor, laid out after OpenStreetMap: a strip of green along the river from Yayasan to
+ * the Kedayan's mouth, widening there to an almost round garden with the bridge landing on its rim. The garden's middle
+ * and half-axes, and what stands in it. */
+export const PARK = { x: -344, z: 196, rx: 33, rz: 34 };
+const inPark = (a: number, k: number): { x: number; z: number } => ({ x: PARK.x + Math.cos(a) * PARK.rx * k, z: PARK.z + Math.sin(a) * PARK.rz * k });
+/** Stone globes on white cubes, along the beds. */
+export const GLOBES = Array.from({ length: 9 }, (_, i) => inPark(i * 2.4 + 0.5, 0.3 + 0.055 * i));
+/** Shade trees round the oval, open towards the river and the bridge. */
+export const PARK_TREES = [
+  ...Array.from({ length: 26 }, (_, i) => ({ i, ...inPark(((i + 0.5) / 26) * 2 * Math.PI, 1.13) })).filter(({ x, z }) => x < -318 && z > ROAD.z1 + 4 && z < KEDAYAN.z0 - 9 && !(x > -334 && z > 208)),
+  ...[0.9, 2.2, 3.5, 5.2].map((a, i) => ({ i: i + 40, ...inPark(a, 0.62) })),
+];
+/** The playground's floor, and the climbing frame in it. */
+export const PLAY = { x: PARK.x - 17, z: PARK.z - 17, r: 6.5 };
+
+/** The bridges: the road over the Kianggeh's mouth, the footbridge by the market, and over the Kedayan's mouth the
+ * Sultan Omar Ali Saifuddien pedestrian bridge: two decks that swing apart and meet again, like an eye, with a round
+ * platform in the middle of it (CRESCENT). Middle, width, headroom, ramp, and how far it swings out. */
+export interface Span { over: typeof CANAL; x: number; w: number; clear: number; ramp: number; bow?: number }
+export const SPANS: Span[] = [
+  { over: CANAL, x: -307, w: 9, clear: 5.2, ramp: 24 },
+  { over: CANAL, x: -421, w: 3, clear: 4.8, ramp: 15 },
+  { over: KEDAYAN, x: -318, w: 3.8, clear: 4.8, ramp: 18, bow: 10.5 },
+  { over: KEDAYAN, x: -318, w: 3.8, clear: 4.8, ramp: 18, bow: -10.5 },
+];
+/** The platform between them, over the middle of the river, where the golden crescent stands: its radius, and the
+ * half width and reach of the short ways to it from either deck. */
+export const CRESCENT = { x: -318, z: (KEDAYAN.z0 + KEDAYAN.z1) / 2, r: 5.4, way: 1.4, reach: 8.9 };
+export const onCrescent = (x: number, z: number, m = 0): boolean => {
+  const [dx, dz] = [x - CRESCENT.x, z - CRESCENT.z];
+  return Math.hypot(dx, dz) < CRESCENT.r - m || (Math.abs(dz) < CRESCENT.way - m && Math.abs(dx) < CRESCENT.reach);
+};
+/** Where a bridge begins and ends, ramps and all. */
+export const spanEnds = ({ over, ramp }: Span): [number, number] => [over.z0 - 1 - ramp, over.z1 + 1 + ramp];
+/** Middle of its roadway at z. */
+export function spanX(b: Span, z: number): number {
+  const [z0, z1] = spanEnds(b);
+  return b.x + (b.bow ?? 0) * (1 - ((2 * z - z0 - z1) / (z1 - z0)) ** 2);
+}
+/** Height of its roadway at z: a gentle arc, down a ramp at each bank. */
+export function spanY({ over, clear, ramp }: Span, z: number): number {
+  const [z0, z1] = [over.z0 - 1, over.z1 + 1];
   const zm = (z0 + z1) / 2;
   const out = Math.max(0, Math.abs(z - zm) - (z1 - z0) / 2);
   return DECK_Y + (clear + 0.9 - DECK_Y) * Math.max(0, 1 - out / ramp) + 0.5 * Math.max(0, 1 - ((z - zm) / (z1 - z0)) ** 2 * 4) + 0.06;
 }
-const offBridges = (x: number) => SPANS.every((b) => Math.abs(x - b.x) > b.w / 2 + 1.7);
+const offBridges = (x: number) => SPANS.every((b) => b.over !== CANAL || Math.abs(x - b.x) > b.w / 2 + 1.7);
 /** Tamu Kianggeh's two halls, from x to x, and the stalls in them (`i` along the hall, `e` metres in). */
 export const HALLS: [number, number][] = [[TAMU.x0, -359], [-371, TAMU.x1]];
 export const STALLS = HALLS.flatMap(([a, b]) => Array.from({ length: Math.ceil((a - b - 4.1) / 4.1) }, (_, i) => ({ i, x: a - 2.6 - i * 4.1 })))
@@ -59,7 +109,7 @@ export const URNS = Array.from({ length: 6 }, (_, i) => ({ i, x: YAYASAN.x0 - 3 
 export function cityPalms(): { x: number; y: number; z: number; s: number; r: number }[] {
   const out: { x: number; y: number; z: number; s: number; r: number }[] = [];
   const put = (x: number, z: number, s = 1) => out.push({ x, y: DECK_Y, z, s, r: (x * 7.3 + z * 3.1) % 6.28 });
-  for (let z = CANAL.z1 + 12; z < QUAY.z1 - 4; z += 13) if (Math.abs(z - YAYASAN.z) > 34 && Math.abs(z - 160) > 9 && Math.abs(z + 55) > 9 && Math.abs(z - 10) > 5) put(-304.5, z, 0.85);
+  for (let z = CANAL.z1 + 12; z < QUAY.z1 - 4; z += 13) if (Math.abs(z - YAYASAN.z) > 34 && Math.abs(z - 160) > 9 && (z < HUB.z - 24 || z > HUB.z + 34) && !CITY_DOCKS.some((d) => d.yaw && Math.abs(z - d.pos[2]) < 5) && z < KEDAYAN.z0 - 4) put(-304.5, z, 0.85);
   for (let x = YAYASAN.x0 - 8; x > YAYASAN.x1 + 2; x -= 11) for (const s of [-1, 1]) put(x, YAYASAN.z + s * 7, 0.8);
   for (let z = QUAY.z0 + 8; z < CANAL.z0 - 8; z += 11) put(-306, z);
   for (let x = -330; x > -500; x -= 14) put(x, TAMU.z - TAMU.depth - 9 - ((x * 7) % 5));
@@ -76,6 +126,10 @@ export const CITY_DOCKS: Dock[] = [
   jetty('Waterfront BSB', QUAY.x + 11, 10, HALF_PI),
   // Cut into the canal bank, so its steps stand in the canal but its deck does not.
   jetty('Tamu Kianggeh', -365, CANAL.z0 - STAIR.hi, 0),
+  jetty('Dermaga Diraja', QUAY.x + 11, -33, HALF_PI),
+  jetty('Taman Mahkota Jubli Emas', QUAY.x + 11, 210, HALF_PI),
+  jetty('Jeti Darussalam', -396, KEDAYAN.z0 - STAIR.hi, 0),
+  jetty('Jeti Residency', QUAY.x + 11, -158, HALF_PI),
 ];
 
 const along = (d: Dock, t: number, side = 0): [number, number] => [d.pos[0] + Math.sin(d.yaw) * t + Math.cos(d.yaw) * side, d.pos[2] + Math.cos(d.yaw) * t - Math.sin(d.yaw) * side];
@@ -86,12 +140,21 @@ function cityLayouts(): DockLayout[] {
   const at = (centre: [number, number], ...path: [number, number][]): BuildingPoint => ({ centre, path: [centre, ...path] });
   const { x0, z, gap } = YAYASAN;
   const wings = [-1, 1].flatMap((s) => [10, 32, 54].map((d) => at([x0 - d, z + s * (gap + 2)], [x0 - d, z + s * 4], [x0, z])));
-  const shops = SHOPS.map((sz) => at([SHOP_X, sz], [-308, sz], [-308, 10]));
+  // Over Jalan McArthur and between the museum and the tents.
+  const shops = (to: number) => SHOPS.map((sz) => at([SHOP_X, sz], [-338, sz], [-338, 1], [-308, 1], [-308, to]));
+  const hub = at([HUB.x + HUB.w + HUB.hall.out + 0.5, HUB.z], [-308, HUB.z]);
+  const [mercu, tents] = [[-12, 0, 12].map((e) => at([MERCU.x + 8, MERCU.z + e], [-308, MERCU.z + e])), at([TENTS.x + TENTS.w, TENTS.z], [-308, TENTS.z])];
+  const lawn = [0.4, 1.3, 2.4, 3.6, 5.6].map((a) => inPark(a, 0.8)).map(({ x, z: pz }): [number, number] => [x, pz]);
+  const bank = KEDAYAN.z0 - 4;
   const stalls = [-338, -350, -380, -395, -412].map((x) => at([x, TAMU.z - 6], [x, TAMU.z + 3], [-365, TAMU.z + 3]));
   return [
     [...wings, at([-398, z], [x0, z])],
-    shops,
+    [...shops(10), ...mercu, tents],
     stalls,
+    [hub, hub, tents, ...shops(-33).slice(1, 4)],
+    lawn.map((p) => at(p, [PARK.x + PARK.rx - 2, PARK.z], [-308, 210])),
+    lawn.map((p) => at(p, [PARK.x, PARK.z + PARK.rz], [PARK.x, bank], [-396, bank])),
+    [at([-325, -182], [-309, -182], [-309, -158]), at([-352, -184], [-352, -170], [-309, -170], [-309, -158])],
   ].map((buildings, i) => ({ wait: along(CITY_DOCKS[i], topOf(CITY_DOCKS[i]) - (CITY_DOCKS[i].half ? 0.8 : 0)), buildings }));
 }
 
@@ -108,8 +171,11 @@ function cityCollision(): { colliders: Collider[]; walls: Wall[]; stairs: WorldS
     return [{ x1, z1, x2, z2, r: STAIR_HALF }];
   });
   const bank = (x1: number, z1: number, x2: number, z2: number): Wall => ({ x1, z1, x2, z2, r: 0.5 });
-  const [x, end, z0, z1] = [QUAY.x, CANAL.x1, CANAL.z0, CANAL.z1];
-  const banks = [bank(x, QUAY.z0, x, z0), bank(x, z0, end, z0), bank(end, z0, end, z1), bank(end, z1, x, z1), bank(x, z1, x, QUAY.z1)];
+  const x = QUAY.x;
+  const banks = [
+    ...CANALS.flatMap(({ x1: end, z0, z1 }) => [bank(x, z0, end, z0), bank(end, z0, end, z1), bank(end, z1, x, z1)]),
+    bank(x, QUAY.z0, x, CANAL.z0), bank(x, CANAL.z1, x, KEDAYAN.z0), bank(x, KEDAYAN.z1, x, QUAY.z1),
+  ];
   return { colliders: jettyPiles(), walls: [...steps, ...banks], stairs };
 }
 
@@ -125,6 +191,6 @@ export const worldDocks = (): Dock[] => [...villageDocks(), ...CITY_DOCKS];
 export const worldLayouts = (): DockLayout[] => [...villageLayouts(), ...cityLayouts()];
 export function worldCollision(): { colliders: Collider[]; walls: Wall[]; stairs: (WorldStair | null)[] } {
   const [v, c] = [villageCollision(), cityCollision()];
-  return { colliders: [...v.colliders, ...c.colliders], walls: [...v.walls, ...c.walls, ...serviceWalls(), ...homeWalls()], stairs: [...v.stairs, ...c.stairs] };
+  return { colliders: [...v.colliders, ...c.colliders], walls: [...v.walls, ...c.walls, ...serviceWalls(), ...homeWalls(), jongWall()], stairs: [...v.stairs, ...c.stairs] };
 }
 export { DECK_Y };

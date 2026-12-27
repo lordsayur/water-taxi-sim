@@ -1,6 +1,6 @@
 import type { Wall } from './boat';
 import { DECK_Y } from './prefabs';
-import { CANAL, ISLANDS, JONG_BATU, QUAY } from './islands';
+import { ISLANDS, JONG_BATU, QUAY, upCanal } from './islands';
 import { HULLS, type HullKey } from './rig';
 
 // The player's home: a stilt house reached from its own islet, with a jetty where the boats lie.
@@ -169,7 +169,7 @@ export function walk(w: Walker, du: number, dv: number, land = HERE): number {
 
 /** Whether a float thrown to (x, z), in the world, comes down in the river: not on the city, an islet, the rock or this jetty. */
 export function wet(x: number, z: number): boolean {
-  if (x < QUAY.x && !(x > CANAL.x1 && z > CANAL.z0 && z < CANAL.z1)) return false;
+  if (x < QUAY.x && !upCanal(x, z)) return false;
   if (Math.hypot(x - JONG_BATU.x, z - JONG_BATU.z) < 10) return false;
   return !ISLANDS.some((i) => Math.hypot(i.x - x, i.z - z) < i.r) && groundAt(...toHome(x, z)) === null;
 }
