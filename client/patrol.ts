@@ -13,8 +13,8 @@ export const POLICE: Omit<Look, 'wear'> = {
   style: { ...newStyle(), name: '', paint: { strake: WHITE, stripe: '#f2c41d', band: NAVY, inside: '#cfd6da', seat: '#4a5563', wood: '#dfe4e8', cowl: '#1b1e23' } },
 };
 
-/** Works her lamps, every frame, faster with the siren going; answers with the colour now on the water. */
-export type Beacon = (siren: boolean) => string;
+/** Works her lamps, every frame, faster with the siren going, or puts them out; answers with the colour now on the water. */
+export type Beacon = (siren: boolean, lit?: boolean) => string;
 
 const CALM = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const HALO = typeof document === 'undefined' ? null : (() => {
@@ -208,7 +208,7 @@ function fitOut(root: THREE.Group, gear: THREE.Object3D, sides: THREE.Object3D, 
     return pivot;
   });
   g.add(radar, port, starboard, sweep);
-  return (siren) => {
+  return (siren, lit = true) => {
     const ms = performance.now();
     radar.rotation.y = ms / 420;
     // Turn and turn about; with the siren, two quick flashes a side. Never more than about four
@@ -216,10 +216,10 @@ function fitOut(root: THREE.Group, gear: THREE.Object3D, sides: THREE.Object3D, 
     const k = (ms / (siren ? 960 : 1500)) % 1;
     const half = (k * 2) % 1;
     const on = siren && !CALM ? half < 0.32 || (half > 0.5 && half < 0.82) : half < 0.7;
-    port.visible = on && k < 0.5;
-    starboard.visible = on && k >= 0.5;
+    port.visible = lit && on && k < 0.5;
+    starboard.visible = lit && on && k >= 0.5;
     sweep.rotation.y = ms / (siren ? 260 : 620);
-    for (const r of rays) r.visible = beamsOn();
-    return colors[k < 0.5 ? 0 : 1];
+    for (const r of rays) r.visible = lit && beamsOn();
+    return lit ? colors[k < 0.5 ? 0 : 1] : '#000000';
   };
 }

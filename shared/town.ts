@@ -1,4 +1,4 @@
-import { CITY_DOCKS, MOSQUE, OFFICES, RIVER_STEPS, SHOPS, SHOP_X, SPANS, STALLS, UMBRELLAS, URNS, YAYASAN, cityPalms, spanY, worldCollision } from './city';
+import { CAR, CITY_DOCKS, MOSQUE, OFFICES, RIVER_STEPS, SHOPS, SHOP_X, SPANS, STALLS, UMBRELLAS, URNS, YAYASAN, cityPalms, spanY, worldCollision } from './city';
 import { STAIR_HALF } from './docks';
 import type { Land, Walker } from './home';
 import { BILLBOARDS, CANAL, QUAY, boardPosts } from './islands';
@@ -81,6 +81,7 @@ const BOXES: Box[] = [
       ...[-4.4, -6.2].map((p) => box(QUAY.x + p, z + s * 10.5, 0.5, 5.4, 0.5)),
       box(CITY_DOCKS[1].pos[0] - 2.6, CITY_DOCKS[1].pos[2] + s * 2.2, 3.6, 0.5, 0.5)];
   }),
+  box(CAR.x, CAR.z, CAR.w, CAR.d, 1.5),
   box(-306.9, -14, 0.9, 18, 2.5), // the city's name in letters
   ...STALLS.map(({ x, z }) => box(x, z, 3, 1.5, 1.2)),
   ...UMBRELLAS.map(({ x, z }) => box(x, z, 2.4, 1.2, 1)),

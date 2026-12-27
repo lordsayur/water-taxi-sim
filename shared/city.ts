@@ -13,7 +13,7 @@ import { villageCollision, villageDocks, villageLayouts } from './villageManifes
 // This is the plan (jetties, walks, what a hull hits); client/city.ts draws it.
 
 /** The river's compass here: the city faces +x, and downstream is -z. */
-export const YAYASAN = { x0: -314, x1: -380, z: 110, gap: 13, wing: 20 };
+export const YAYASAN = { x0: -328, x1: -394, z: 110, gap: 13, wing: 20 };
 export const TAMU = { x0: -330, x1: -428, z: -131, depth: 15 };
 /** Shops and offices along the Waterfront: centre z of each frontage, at x = SHOP_X. */
 export const SHOP_X = -326;
@@ -23,8 +23,14 @@ export const SHOPS = [-62, -38, -14, 34, 58];
  * landing rules (shared/docks.ts) hold for both. */
 export const STAIR = { hi: 1.24, lo: 4.03, hiY: 2.4 };
 const HALF_PI = Math.PI / 2;
+/** Jalan Masjid Omar Ali Saifuddien, between the river steps and Yayasan. As in life (OpenStreetMap): two
+ * one-way carriageways of two lanes with a strip between them, and a zebra crossing at the steps. From
+ * kerb to kerb in x, end to end in z; `link` is the short street from it to Jalan McArthur. */
+export const ROAD = { x0: -310, x1: -324, median: 2, z0: 68.5, z1: 213, link: 6, zebra: { z: YAYASAN.z, half: 2.6 } };
+/** A small blue car at the kerb by the crossing: the way to another game. */
+export const CAR = { x: ROAD.x0 - 1.15, z: YAYASAN.z + 7, w: 1.75, d: 3.9 };
 /** Omar Ali Saifuddien Mosque, on Yayasan's axis, and its lagoon towards the river. */
-export const MOSQUE = { x: -440, z: YAYASAN.z };
+export const MOSQUE = { x: -454, z: YAYASAN.z };
 /** Downtown behind the Waterfront: x, z, width, depth, height, colour. */
 export const OFFICES: [number, number, number, number, number, string][] = [
   [-368, -70, 24, 22, 34, '#d8dcda'], [-366, -34, 20, 26, 24, '#e6dcc8'], [-372, 2, 26, 20, 42, '#c7d2d6'], [-366, 36, 20, 24, 20, '#ead9c0'],
@@ -54,7 +60,7 @@ export function cityPalms(): { x: number; y: number; z: number; s: number; r: nu
   const out: { x: number; y: number; z: number; s: number; r: number }[] = [];
   const put = (x: number, z: number, s = 1) => out.push({ x, y: DECK_Y, z, s, r: (x * 7.3 + z * 3.1) % 6.28 });
   for (let z = CANAL.z1 + 12; z < QUAY.z1 - 4; z += 13) if (Math.abs(z - YAYASAN.z) > 34 && Math.abs(z - 160) > 9 && Math.abs(z + 55) > 9 && Math.abs(z - 10) > 5) put(-304.5, z, 0.85);
-  for (let x = -322; x > -378; x -= 11) for (const s of [-1, 1]) put(x, YAYASAN.z + s * 7, 0.8);
+  for (let x = YAYASAN.x0 - 8; x > YAYASAN.x1 + 2; x -= 11) for (const s of [-1, 1]) put(x, YAYASAN.z + s * 7, 0.8);
   for (let z = QUAY.z0 + 8; z < CANAL.z0 - 8; z += 11) put(-306, z);
   for (let x = -330; x > -500; x -= 14) put(x, TAMU.z - TAMU.depth - 9 - ((x * 7) % 5));
   return out;

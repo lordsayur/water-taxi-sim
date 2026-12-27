@@ -97,7 +97,7 @@ export function makeRadio(ctx: AudioContext): { play: (tune: Tune | null) => voi
   };
 }
 
-/** A siren, the police's or the assistance launch's. Call `play` every frame with how loud, 0 (off) to 1: it wails for a while, then
+/** The police siren; the assistance launch has only her lights. Call `play` every frame with how loud, 0 (off) to 1: it wails for a while, then
  * yelps for a while, through the small hard horn on her roof, and comes back off the far bank. */
 export function makeSiren(ctx: AudioContext): { play: (loud: number) => void } {
   const [voice, twin] = [note(ctx, 'sawtooth', 960), note(ctx, 'square', 960)];

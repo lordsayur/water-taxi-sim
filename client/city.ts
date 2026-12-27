@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CITY_DOCKS, HALLS, OFFICES, RIVER_STEPS, SHOPS, SHOP_X, SPANS, STAIR, STALLS, TAMU, UMBRELLAS, URNS, YAYASAN, jettyPiles, spanY } from '../shared/city';
+import { CAR, CITY_DOCKS, HALLS, OFFICES, RIVER_STEPS, ROAD, SHOPS, SHOP_X, SPANS, STAIR, STALLS, TAMU, UMBRELLAS, URNS, YAYASAN, jettyPiles, spanY } from '../shared/city';
 import { CANAL, QUAY } from '../shared/islands';
 import { DECK_Y } from '../shared/prefabs';
 import { lettering } from './boatModel';
@@ -12,7 +12,7 @@ import { lightAtNight } from './weather';
 // ponytail: an impression from descriptions, not surveyed; upgrade path is measured photos.
 
 const Y = DECK_Y;
-const [STONE, CREAM, TRIM, PAVE, GRASS, ROAD] = ['#b9b2a2', '#ece2cc', '#cdbf9f', '#c2b6a0', '#5c8240', '#55575a'];
+const [STONE, CREAM, TRIM, PAVE, GRASS, ASPHALT] = ['#b9b2a2', '#ece2cc', '#cdbf9f', '#c2b6a0', '#5c8240', '#55575a'];
 /** Walls that are floodlit after dark, and windows and lamps that light up. */
 export const floodlit = (strength = 0.16): THREE.MeshStandardMaterial =>
   lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), 0xffd9a0, strength);
@@ -66,10 +66,10 @@ function ground({ solid: k }: Kit): void {
   const pave = (x0: number, x1: number, z0: number, z1: number, color = PAVE, y = 0.02) => k.box([(x0 + x1) / 2, Y + y, (z0 + z1) / 2], [Math.abs(x0 - x1), 0.05, z1 - z0], color);
   pave(QUAY.x, -313, CANAL.z1, QUAY.z1); // the promenade
   pave(QUAY.x, -313, QUAY.z0, CANAL.z0);
-  pave(-313, YAYASAN.x1 - 8, YAYASAN.z - YAYASAN.gap - 2, YAYASAN.z + YAYASAN.gap + 2, '#d3c6ab'); // the court
+  pave(ROAD.x1, YAYASAN.x1 - 8, YAYASAN.z - YAYASAN.gap - 2, YAYASAN.z + YAYASAN.gap + 2, '#d3c6ab'); // the court
   pave(-313, -441, TAMU.z - TAMU.depth - 5, CANAL.z0); // market side
   pave(-313, -441, CANAL.z1, CANAL.z1 + 6);
-  pave(-341, -350, CANAL.z1 + 6, 70, ROAD, 0.03); // Jalan McArthur
+  pave(-341, -350, CANAL.z1 + 6, ROAD.z0 + 1, ASPHALT, 0.03); // Jalan McArthur
   for (let z = CANAL.z1 + 10; z < 66; z += 8) pave(-345.3, -345.7, z, z + 3, '#e8e4d8', 0.05);
   // Coping along every edge a boat can reach.
   const cope = (a: V, b: V) => k.bar(a, b, 0.7, 0.35, '#d9d3c4');
@@ -239,6 +239,90 @@ function yayasan(k: Kit): void {
   sign(k.root, 'KOMPLEKS YAYASAN SULTAN HAJI HASSANAL BOLKIAH', [x0 + 0.6, Y + 5.9, z - gap - wing / 2], 15, 0.8, Math.PI / 2, '#f6e3a8');
   sign(k.root, 'YAYASAN', [x0 + 0.6, Y + 5.9, z + gap + wing / 2], 8, 1, Math.PI / 2, '#f6e3a8');
   riverSteps(k);
+  street(k);
+  car(k);
+}
+
+/** Jalan Masjid Omar Ali Saifuddien (ROAD), and its zebra crossing from the river steps to the court. */
+function street(k: Kit): void {
+  const { x0, x1, median, z0, z1, link, zebra } = ROAD;
+  const [LINE, KERB] = ['#eceade', '#d9d3c4'];
+  const flat = (a: number, b: number, c: number, d: number, color: string, y: number) => k.solid.box([(a + b) / 2, Y + y, (c + d) / 2], [Math.abs(a - b), 0.05, Math.abs(c - d)], color);
+  const mid = (x0 + x1) / 2;
+  flat(x0, x1, z0, z1, ASPHALT, 0.06);
+  flat(x1, -350, z0, z0 + link, ASPHALT, 0.06); // to Jalan McArthur
+  for (let x = x1 - 3; x > -341; x -= 5) flat(x, x - 2.4, z0 + link / 2 - 0.07, z0 + link / 2 + 0.07, LINE, 0.075);
+  flat(x1, x1 - 3.4, z0 + link, z1, PAVE, 0.05); // the pavement before Yayasan
+  const clear = (z: number, m: number) => Math.abs(z - zebra.z) > zebra.half + m;
+  for (let z = z0 + link + 2; z < z1 - 2; z += 5) if (clear(z + 1, 2.5)) for (const s of [-1, 1]) flat(mid + s * 4 - 0.07, mid + s * 4 + 0.07, z, z + 2.2, LINE, 0.075);
+  for (const [a, b] of [[z0 + link + 1, zebra.z - zebra.half - 0.6], [zebra.z + zebra.half + 0.6, z1 - 2]]) {
+    // The strip between: kerbed, clipped hedges and flowers, tall lamps.
+    k.solid.box([mid, Y + 0.09, (a + b) / 2], [median, 0.18, b - a], KERB);
+    k.solid.box([mid, Y + 0.12, (a + b) / 2], [median - 0.3, 0.18, b - a - 0.3], GRASS);
+    for (let z = a + 1.6, i = 0; z < b - 1; z += 2.6, i++) k.solid.ball([mid, Y + 0.45, z], 0.55, i % 3 ? '#3f7a35' : '#c93a86', [1, 0.8, 1.5], 8);
+    for (let z = a + 9; z < b - 4; z += 22) {
+      k.solid.rod([mid, Y, z], [mid, Y + 6.4, z], 0.1, 0.07, '#2f3a3a', 8);
+      for (const s of [-1, 1]) {
+        k.solid.bar([mid, Y + 6.3, z], [mid + s * 1.7, Y + 6.6, z], 0.07, 0.07, '#2f3a3a');
+        k.lamp.box([mid + s * 1.7, Y + 6.55, z], [0.7, 0.1, 0.26], '#fff3d6');
+      }
+    }
+  }
+  // The crossing: bars along the traffic, stop lines, and a sign each side.
+  for (let x = x0 - 0.7; x > x1; x -= 1.05) if (Math.abs(x - mid) > median / 2 + 0.2) flat(x - 0.27, x + 0.27, zebra.z - zebra.half, zebra.z + zebra.half, LINE, 0.075);
+  flat(mid - median / 2, mid + median / 2, zebra.z - zebra.half - 0.6, zebra.z + zebra.half + 0.6, PAVE, 0.075);
+  for (const s of [-1, 1]) flat(mid + s * (median / 2 + 0.2), mid + s * 6.8, zebra.z + s * (zebra.half + 1), zebra.z + s * (zebra.half + 1.3), LINE, 0.075);
+  for (const [x, s] of [[x0 + 0.5, 1], [x1 - 0.5, -1]]) {
+    const z = zebra.z + s * (zebra.half + 0.6);
+    k.solid.rod([x, Y, z], [x, Y + 2.7, z], 0.045, 0.045, '#e9e6dc', 6);
+    k.solid.box([x, Y + 2.7, z], [0.72, 0.72, 0.05], '#1f5fb8');
+    for (const f of [-1, 1]) k.solid.quad([x - 0.27, Y + 2.45, z + f * 0.03], [x + 0.27, Y + 2.45, z + f * 0.03], [x, Y + 2.98, z + f * 0.03], [x, Y + 2.98, z + f * 0.03], '#f4f6f8', true);
+  }
+  // Its name, to be read from the steps and from the court.
+  const [nx, nz] = [x1 - 1, zebra.z - 9];
+  for (const e of [-2.4, 2.4]) k.solid.rod([nx, Y, nz + e], [nx, Y + 2.6, nz + e], 0.05, 0.05, '#cfd3d4', 6);
+  k.solid.box([nx, Y + 2.45, nz], [0.08, 0.62, 5.4], '#176b3c');
+  for (const s of [-1, 1]) sign(k.root, 'JALAN MASJID OMAR ALI SAIFUDDIEN', [nx + s * 0.06, Y + 2.45, nz], 5, 0.42, (s * Math.PI) / 2, '#ffffff');
+  for (const n of k.root.children.slice(-2)) if (n instanceof THREE.Mesh) Object.assign(n.material, { emissive: new THREE.Color('#8a8a8a'), emissiveMap: n.material.map }); // road signs shine back
+}
+
+/** A little blue hatchback of our own design, nose towards +z. */
+function car(k: Kit): void {
+  const [BLUE, DEEP, DARK, GLASS, CHROME] = ['#1f63d6', '#174da8', '#17191d', '#20303c', '#cfd5da'];
+  const [s, lamp] = [new Solid(), new Solid()];
+  const { w, d } = CAR;
+  const half = w / 2;
+  s.pad([0, 0.5, 0], [w, 0.44, d], 0.13, BLUE);
+  s.pad([0, 0.71, -0.1], [w - 0.1, 0.24, d - 0.5], 0.1, BLUE);
+  s.pad([0, 0.78, 1.28], [w - 0.18, 0.12, 1.1], 0.06, BLUE); // the bonnet
+  s.box([0, 0.3, 0], [w - 0.08, 0.14, d - 0.24], DARK);
+  // The cabin: four leaning sides of glass under a white roof.
+  const low: V[] = [[-half + 0.1, 0.8, 0.95], [half - 0.1, 0.8, 0.95], [half - 0.1, 0.8, -1.72], [-half + 0.1, 0.8, -1.72]];
+  const top: V[] = [[-half + 0.24, 1.36, 0.22], [half - 0.24, 1.36, 0.22], [half - 0.24, 1.36, -1.42], [-half + 0.24, 1.36, -1.42]];
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    s.quad(low[i], low[j], top[j], top[i], GLASS, true);
+    s.bar(low[i], top[i], 0.07, 0.07, BLUE);
+  }
+  s.pad([0, 1.39, -0.6], [w - 0.4, 0.09, 1.74], 0.04, '#f2f4f5');
+  for (const e of [-1, 1]) {
+    s.bar([e * (half - 0.1), 0.8, -0.42], [e * (half - 0.24), 1.36, -0.45], 0.05, 0.09, BLUE); // the pillar behind the door
+    s.box([e * (half + 0.002), 0.62, 0], [0.012, 0.05, d - 0.7], '#f2f4f5'); // a stripe
+    s.box([e * (half + 0.004), 0.72, -0.2], [0.02, 0.03, 0.16], CHROME);
+    s.pad([e * (half + 0.07), 0.9, 0.72], [0.16, 0.11, 0.08], 0.03, DEEP);
+    for (const z of [-1.2, 1.2]) {
+      s.rod([e * (half - 0.2), 0.31, z], [e * (half + 0.015), 0.31, z], 0.31, 0.31, DARK, 18);
+      s.rod([e * (half + 0.01), 0.31, z], [e * (half + 0.03), 0.31, z], 0.19, 0.17, CHROME, 10);
+    }
+    s.rod([e * 0.6, 0.62, d / 2 - 0.05], [e * 0.6, 0.62, d / 2 + 0.01], 0.15, 0.15, CHROME, 14);
+    lamp.rod([e * 0.6, 0.62, d / 2], [e * 0.6, 0.62, d / 2 + 0.025], 0.12, 0.12, '#fff6dc', 14);
+    lamp.box([e * 0.66, 0.66, -d / 2 - 0.005], [0.24, 0.13, 0.03], '#d8231c');
+  }
+  s.box([0, 0.5, d / 2 + 0.005], [0.7, 0.13, 0.03], DARK);
+  for (const e of [-1, 1]) s.box([0, 0.42, e * (d / 2 + 0.012)], [0.46, 0.12, 0.02], '#111317');
+  const m = new THREE.Matrix4().setPosition(CAR.x, Y + 0.08, CAR.z);
+  k.solid.take(s.geometry().applyMatrix4(m));
+  k.lamp.take(lamp.geometry().applyMatrix4(m));
 }
 
 /** The broad flight running straight into the river, after photographs: fine concrete treads with

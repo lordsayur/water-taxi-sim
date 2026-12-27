@@ -60,7 +60,7 @@ import { callTow, createTraffic, isCapsized, ropeEnds, shipWall, smallBoats, ste
 import { addLandmarks, landHeight } from './landmarks';
 import { skyAt } from './daylight';
 import { VILLAGE_MANIFEST, archLift } from '../shared/villageManifest';
-import { STALLS, worldCollision, worldDocks, worldLayouts } from '../shared/city';
+import { CAR, STALLS, worldCollision, worldDocks, worldLayouts } from '../shared/city';
 import { COURSES, PRIZES, RIVALS, createRace, gridSlot, navGrid, racePower, standings, stepRace, type Course, type Race, type Racer } from '../shared/race';
 import { PACES, newCrew, pull, stepCrew, strike, type Crew } from '../shared/regatta';
 import { RAMP, RAMPS, collideRamps, overRamps } from '../shared/ramps';
@@ -618,7 +618,7 @@ function syncPassengers() {
   const starts = net || race ? [] : COURSES;
   showStarts(!!starts.length);
   const seen = sights();
-  setLabels(race || ashore ? [] : [
+  setLabels(ashore?.town && !bird ? (Math.hypot(ashore.w.u - CAR.x, ashore.w.v - CAR.z) < 45 ? [{ text: '🚙 Round Bandar', look: 'sight', x: CAR.x, y: 4.5, z: CAR.z }] : []) : race || ashore ? [] : [
     ...calls(),
     ...grumbles(),
     ...starts.filter((c) => Math.hypot(boat.pos[0] - c.start.x, boat.pos[2] - c.start.z) < 300).map((c): Label => ({ text: c.name, look: 'race', x: c.start.x, y: 7.5, z: c.start.z })),
@@ -960,6 +960,8 @@ interface Panel {
   story?: boolean;
   buttons: { label: string; price?: string; off?: boolean; act: () => void }[];
   shot?: Shot;
+  /** The picture another site gives out for links to it, straight from there: never keep a copy. */
+  preview?: string;
   /** Buttons side by side, to leave what it is about in sight. */
   low?: boolean;
 }
@@ -1161,8 +1163,13 @@ function updatePanel() {
   picker.classList.toggle('low', !!panel.low);
   pickerTitle.textContent = panel.title;
   pickerNote.textContent = panel.note ?? '';
-  picker.querySelector('canvas')?.remove();
+  picker.querySelector('canvas, img')?.remove();
   if (panel.shot) picker.insertBefore(studio.picture(panel.shot), pickerList);
+  if (panel.preview) {
+    const img = el('img', { alt: '', referrerPolicy: 'no-referrer', onerror: () => img.remove(), onclick: () => panel?.buttons[0].act() }); // no internet, no picture
+    img.src = panel.preview;
+    picker.insertBefore(img, pickerList);
+  }
   pickerList.replaceChildren(...panel.buttons.map((p, i) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -3478,10 +3485,7 @@ function updateAudio(throttle: number, speed: number): void {
   audio.filter.frequency.setTargetAtTime(250 + speed * 60 + load * 200, now, 0.1);
   audio.gain.gain.setTargetAtTime(ashore || bird || fishing.on || HULLS[rig.boat].paddled ? 0 : 0.05 + load * 0.07, now, 0.1);
   audio.wash.gain.setTargetAtTime(Math.min(0.12, speed * 0.012) + wetness * 0.09, now, 0.2);
-  // The launch sounds hers on the way to him, louder as she comes.
-  const { tow } = traffic;
-  const coming = !net && tow?.phase === 'coming' ? 0.6 * Math.max(0, 1 - Math.hypot(tow.v.at[0] - boat.pos[0], tow.v.at[1] - boat.pos[2]) / 110) : 0;
-  audio.siren.play(siren && !bird && !ashore ? 1 : coming);
+  audio.siren.play(siren && !bird && !ashore ? 1 : 0);
   audio.radio.play(rig.style.props.includes('speaker') ? TUNES[tune] ?? null : null);
 }
 // The horn, and the speaker's button once there is a speaker: each tap is the next tune, then off.
@@ -3491,6 +3495,7 @@ const tuneBtn = document.getElementById('tune-btn')!;
 const hornBtn = document.getElementById('horn-btn')!;
 function horn(): void {
   startAudio();
+  if (bird || ashore) return;
   if (police) return setSiren(!siren);
   if (audio && !muted) honk(audio.ctx);
 }
@@ -3523,6 +3528,7 @@ addEventListener('keydown', (e) => {
   }
   else if (promptOpen || document.activeElement?.tagName === 'INPUT') return;
   else if (e.code === 'KeyH' && !e.repeat) horn();
+  else if (e.code === 'KeyL' && !e.repeat && police && !bird && !ashore) MODES.police.controls[1].act();
   else if (e.code === 'KeyN' && !e.repeat) nextTune();
   else if (e.code === 'KeyV' && !e.repeat) toggleEyes();
   else if (crew && (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp')) {
@@ -3908,10 +3914,13 @@ function stepAboard(): void {
   goAshore(false, Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] ** 2 + boat.q[0] ** 2)));
   ashore = null;
 }
+/** The blue car by Yayasan: someone else's game, about driving through the same city. */
+const openDrive = () => askToLeave(new URL('https://getbandar.kitamao.dev/'), '🚙 Round Bandar, by Kitamao. Your boat stays where she is');
 /** What can be done on foot away from home. */
 function townPanel({ w }: Ashore, town: NonNullable<Ashore['town']>): Panel | null {
   const sell = atTamu() && rig.hoard.basket.length ? [{ label: '🧺 Sell your catch', price: `${rig.hoard.basket.length}`, act: () => showCatch('basket') }] : [];
   if (atLanding(town, w)) return { title: HULLS[rig.boat].name, low: true, buttons: [{ label: '🛶 Get back in', act: stepAboard }, ...sell] };
+  if (Math.hypot(Math.max(0, Math.abs(w.u - CAR.x) - CAR.w / 2), Math.max(0, Math.abs(w.v - CAR.z) - CAR.d / 2)) < 2.4) return { title: '🚙 Round Bandar', note: 'By Kitamao, free', preview: 'https://getbandar.kitamao.dev/share.jpg', low: true, buttons: [{ label: '🏁 Play it', act: openDrive }] };
   return sell.length && STALLS.some((s) => Math.hypot(s.x - w.u, s.z - w.v) < 3) ? { title: TAMU_DOCK, low: true, buttons: sell } : null;
 }
 /** Set off from the jetty, in this boat or another of hers. */
@@ -3980,14 +3989,56 @@ duty.visible = false;
 const dutyLamps = onDuty(duty);
 boatGroup.add(duty);
 let siren = false;
-/** The horn button is the siren's switch while he is on duty. */
+let lampsOn = true;
 function setSiren(on: boolean): void {
   siren = on;
-  hornBtn.textContent = police ? '🚨' : '📣';
-  hornBtn.title = `${police ? 'Siren' : 'Horn'} (H)`;
-  hornBtn.setAttribute('aria-label', police ? 'Siren' : 'Horn');
-  if (police) hornBtn.setAttribute('aria-pressed', String(on));
-  else hornBtn.removeAttribute('aria-pressed');
+  if (on) lampsOn = true;
+}
+
+/** What each kind of boat has of its own to work, shown under the money; and what the throttle does in it. */
+interface Control { icon: string; label: string; short?: string; key?: string; on?: () => boolean; act: () => void }
+const back = (label: string, act: () => void): Control => ({ icon: '🛶', label, short: 'My boat', act });
+const MODES: Record<'taxi' | 'police' | 'bird' | 'jetski' | 'regatta', { name: string; note?: string; up: string; down: string; controls: Control[] }> = {
+  taxi: { name: '', up: 'Go', down: 'Back', controls: [] },
+  police: { name: '🚓 Police boat', up: 'Go', down: 'Back', controls: [
+    { icon: '🚨', label: 'Siren', key: 'H', on: () => siren, act: () => horn() },
+    { icon: '💡', label: 'Lights', key: 'L', on: () => lampsOn, act: () => { lampsOn = !lampsOn; if (!lampsOn) siren = false; } },
+    back('Off duty', () => become('taxi')),
+  ] },
+  bird: { name: '🐦 Bird', up: 'Climb', down: 'Dive', controls: [back('Back to my boat', () => land())] },
+  jetski: { name: '🌊 Jet ski', note: 'Hit ramps straight, land upright', up: 'Go', down: 'Back', controls: [] },
+  regatta: { name: '🥁 Regatta perahu', note: 'Paddled: no engine', up: 'Paddle', down: 'Back', controls: [] },
+};
+const modeBox = document.getElementById('mode')!;
+const modeList = document.getElementById('mode-list')!;
+if (isTouch) document.getElementById('toots')!.prepend(modeList); // under the thumb, with the other small buttons
+let modeShown = '';
+function showMode(): void {
+  const { jet, paddled } = HULLS[rig.boat];
+  const mode = bird ? 'bird' : police ? 'police' : jet ? 'jetski' : paddled ? 'regatta' : 'taxi';
+  const { name, note = '', up, down, controls } = MODES[mode];
+  const hidden = !name || (!!ashore && !bird) || (!!race && !controls.length) || !!orbitWas;
+  const key = `${mode} ${hidden} ${controls.map((c) => c.on?.())}`;
+  if (key === modeShown) return;
+  const same = modeShown.startsWith(`${mode} `);
+  modeShown = key;
+  document.body.dataset.mode = mode;
+  modeBox.hidden = modeList.hidden = hidden;
+  if (!same) {
+    modeBox.setAttribute('aria-label', name);
+    document.getElementById('mode-name')!.textContent = name;
+    document.getElementById('mode-note')!.textContent = note;
+    document.getElementById('throttle')!.dataset.up = up;
+    document.getElementById('throttle-down')!.textContent = down;
+    if (isTouch && note && !hidden) say(note, 5);
+    modeList.replaceChildren(...controls.map((c) => {
+      const b = el('button', { type: 'button', onclick: () => { c.act(); canvas.focus(); } }, ...(isTouch ? [el('i', { ariaHidden: 'true' }, c.icon), c.short ?? c.label] : [`${c.icon} ${c.label}`, ...(c.key ? [el('kbd', {}, c.key)] : [])]));
+      if (c.short) b.setAttribute('aria-label', c.label);
+      if (c.on) b.setAttribute('role', 'switch');
+      return b;
+    }));
+  }
+  controls.forEach((c, i) => c.on && modeList.children[i].setAttribute('aria-checked', String(c.on())));
 }
 
 /** Why he cannot be anything else just now, or ''. Back to being a boatman always works. */
@@ -4008,7 +4059,8 @@ function become(role: Role): void {
     police = true;
   }
   setSiren(false);
-  say(police ? (net ? '🚓 You are the river police. 🚨 is your siren' : '🚓 You are the river police. 🚨 is your siren: boats slow down for it, then come alongside to check their life vests') : '🛶 You are a boatman again', 7);
+  lampsOn = true;
+  say(police ? (net ? '🚓 You are the river police. The switches are your siren and lights' : '🚓 River police: boats slow down for your siren. Come alongside to check life vests') : '🛶 You are a boatman again', 7);
 }
 /** The view as it was before he flew. */
 let perched = { distance: 0, home: 0, minDistance: 0, maxDistance: 0 };
@@ -4056,7 +4108,7 @@ function stepFlight(b: Bird, dt: number, throttle: number, steer: number): void 
 function drawBeacon(): void {
   duty.visible = police;
   if (!police) return;
-  neonGlow.set(dutyLamps(siren)).multiplyScalar(siren ? 1 : 0.55);
+  neonGlow.set(dutyLamps(siren, lampsOn)).multiplyScalar(siren ? 1 : 0.55);
 }
 
 const [eyeAt, level, look] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Quaternion()];
@@ -4145,6 +4197,7 @@ function frame() {
   boatGroup.quaternion.set(boat.q[0], boat.q[1], boat.q[2], boat.q[3]);
   boatGroup.updateMatrixWorld();
   drawBeacon();
+  showMode();
   setHull(boatGroup.matrixWorld, HULLS[fitted().boat].shape, neonGlow, bigLamp() ? 1 : 0.6);
   spotlight.intensity = (bigLamp() ? 420 : 170) * (1 - day);
   setBeam(1 - day);

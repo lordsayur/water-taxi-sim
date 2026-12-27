@@ -37,7 +37,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Water Taxi" />
-    <link rel="stylesheet" href="./style.css?v=23" />
+    <link rel="stylesheet" href="./style.css?v=27" />
   </head>
   <body>
     <canvas id="app"></canvas>
@@ -47,6 +47,7 @@
         <div class="gauge"><span aria-hidden="true">⛽</span><i role="meter" aria-label="Fuel" aria-valuemin="0" aria-valuemax="100"><b id="fuel-bar"></b></i></div>
         <div class="gauge" hidden><span aria-hidden="true">🛠️</span><i role="meter" aria-label="Hull" aria-valuemin="0" aria-valuemax="100"><b id="hull-bar"></b></i></div>
       </div>
+      <div id="mode" role="group" hidden><div id="mode-head"><b id="mode-name"></b><span id="mode-note"></span></div><div id="mode-list"></div></div>
       <div id="hud-job">
         <div id="guide" hidden><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span></div>
         <div id="hud-prompt"></div>
@@ -375,7 +376,8 @@
       <button id="phone-home" type="button" aria-label="Phone home screen"></button>
     </div>
     <div id="touch">
-      <div id="throttle" class="thumb" aria-label="Throttle">
+      <div id="throttle" class="thumb" aria-label="Throttle" data-up="Go">
+        <span id="throttle-down" aria-hidden="true">Back</span>
         <div class="knob"></div>
       </div>
       <div id="steer" class="thumb" aria-label="Steer">

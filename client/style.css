@@ -307,7 +307,7 @@ input:focus-visible {
 /* The phone: a button top-right, and the handset it brings up. */
 #phone-btn {
   position: fixed;
-  top: 0.8rem;
+  top: calc(0.8rem + env(safe-area-inset-top));
   right: calc(0.9rem + env(safe-area-inset-right));
   z-index: 15;
   display: grid;
@@ -1265,6 +1265,123 @@ body.yard :is(#hud, #toots, #picker, #guide, #touch, #minimap, #hud-speed) {
 /* Money owed. */
 #hud-score.owed {
   color: #ff9d8c;
+}
+/* What this boat, or bird, has that the others have not: its name and its switches. */
+#mode {
+  display: grid;
+  gap: 0.4rem;
+  max-width: calc(100vw - 11rem); /* one row held sideways, clear of the throttle and the small map */
+}
+#mode[hidden] {
+  display: none;
+}
+#mode-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  font-weight: 700;
+}
+#mode-note {
+  font-weight: 500;
+}
+#mode-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+#mode button {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  padding: 0 0.7rem;
+  border: 0;
+  border-radius: 1.4rem;
+  background: var(--glass);
+  box-shadow: var(--lift);
+  color: #eef4f8;
+  font: 700 14px/1 var(--type);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+#mode kbd {
+  font-size: 11px;
+}
+/* A switch: a knob in a groove, and the word, so that it does not depend on colour. */
+#mode [role='switch']::after {
+  content: 'Off';
+  min-width: 1.7rem;
+  padding: 0.28rem 0.3rem;
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.16);
+  text-align: center;
+  font-size: 12px;
+}
+#mode [role='switch'][aria-checked='true'] {
+  box-shadow: var(--lift), 0 0 0 2px var(--gold);
+}
+#mode [role='switch'][aria-checked='true']::after {
+  content: 'On';
+  background: var(--gold);
+  color: var(--ink);
+}
+body:is(.yard, .fishing) #mode,
+body[data-mode='bird'] :is(#horn-btn, #fish-btn, #tune-btn),
+body[data-mode='police'] #horn-btn,
+body[data-mode='police']:not(.ashore) #fish-btn,
+body:is([data-mode='jetski'], [data-mode='regatta']) #fish-btn {
+  display: none;
+}
+/* By touch they are small tiles in the row above the steering (#toots), clear of the throttle and the news. */
+body.touch #mode {
+  display: none;
+}
+#toots #mode-list {
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+}
+#toots #mode-list[hidden] {
+  display: none;
+}
+#toots #mode-list button {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.2rem;
+  padding: 0;
+  border-radius: 0.9rem;
+  color: #eef4f8;
+  font: 700 10px/1 var(--type);
+  white-space: nowrap;
+}
+#toots #mode-list i {
+  font-size: 18px;
+  font-style: normal;
+}
+#toots #mode-list [aria-checked='true'] {
+  background: var(--brass);
+  color: var(--ink);
+}
+/* What the ends of the throttle do. */
+body.touch #throttle::after {
+  content: attr(data-up);
+  position: absolute;
+  inset: -0.5rem 0 auto;
+  color: #eef4f8;
+  font: 700 12px/1 var(--type);
+  text-align: center;
+  text-shadow: var(--ink-edge);
+  pointer-events: none;
+}
+#throttle-down {
+  position: absolute;
+  inset: auto 0 -0.4rem;
+  color: #eef4f8;
+  font: 700 12px/1 var(--type);
+  text-align: center;
+  text-shadow: var(--ink-edge);
+  pointer-events: none;
 }
 /* The horn, and the speaker's button beside it. */
 #toots {
@@ -2269,7 +2386,7 @@ body.touch .fish-card {
 }
 
 /* A picture on the panel: what has just been landed. */
-#picker canvas {
+#picker :is(canvas, img) {
   display: block;
   width: 100%;
   max-height: min(11rem, 30dvh);
@@ -2277,6 +2394,15 @@ body.touch .fish-card {
   border-radius: 0.8rem;
   background: #2f6377;
   object-fit: contain;
+}
+/* Someone else's link picture, all of it: a tap on it is a tap on the button. */
+#picker img {
+  width: auto;
+  max-width: 100%;
+  max-height: min(11rem, 27dvh);
+  margin-inline: auto;
+  aspect-ratio: 1200 / 630;
+  cursor: pointer;
 }
 
 /* The catch on the phone. */
@@ -2309,6 +2435,9 @@ body.touch .fish-card {
 /* Two buttons side by side, so that the thing itself can be seen. */
 #picker.low #picker-list {
   grid-template-columns: 1fr 1fr;
+}
+#picker.low #picker-list button:only-child {
+  grid-column: 1 / -1;
 }
 #picker.low #picker-list button {
   gap: 0.3rem;
@@ -2491,4 +2620,91 @@ body.touch #crew {
   background: #16232e;
   color: inherit;
   font: inherit;
+}
+
+/* Room for every thumb on small phones, both ways up. Last, so that it wins over the rules above. */
+@media (orientation: portrait) {
+  body.touch.ashore #picker {
+    bottom: calc(14.2rem + env(safe-area-inset-bottom));
+  }
+  /* Never up over the phone button. */
+  body.touch #picker-list {
+    max-height: min(15rem, calc(100dvh - 24.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+  body.touch #crew {
+    right: 1rem;
+    left: 1rem;
+    justify-content: space-between;
+    gap: 0.8rem;
+  }
+  body.touch #crew-side {
+    box-sizing: border-box;
+    flex: 0 1 13rem;
+    min-width: 0;
+  }
+  body.touch.paddling #hud-speed {
+    bottom: calc(16.4rem + env(safe-area-inset-bottom));
+  }
+}
+@media (orientation: portrait) and (max-height: 700px) {
+  body.touch.picking:is(:not(.ashore), :has(#picker img)) #minimap {
+    visibility: hidden;
+  }
+}
+@media (max-width: 359px) {
+  body.touch #throttle {
+    left: 1rem;
+  }
+  body.touch :is(#steer, #toots) {
+    right: 1rem;
+  }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  body.touch #hud-job {
+    max-width: calc(100vw - 21rem - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right)));
+  }
+  body.touch.ashore #picker {
+    right: calc(10.4rem + env(safe-area-inset-right));
+    left: calc(10.4rem + env(safe-area-inset-left));
+  }
+  /* On foot the joystick is taller than the steering: beside the small map instead. */
+  body.touch.ashore #toots {
+    top: 0.8rem;
+    right: calc(1.5rem + 92px + env(safe-area-inset-right));
+    bottom: auto;
+    flex-direction: column;
+  }
+  body.touch #fish-quit {
+    right: calc(9.4rem + env(safe-area-inset-right));
+    bottom: 5.4rem;
+  }
+  body.touch.paddling #hud-speed {
+    right: calc(1.7rem + env(safe-area-inset-right));
+    bottom: calc(7.1rem + env(safe-area-inset-bottom));
+    left: auto;
+    transform: none;
+  }
+}
+@media (orientation: landscape) and (max-height: 340px) {
+  body.touch #minimap {
+    width: 80px;
+    height: 80px;
+  }
+  body.touch #throttle {
+    height: 11.5rem;
+  }
+}
+@media (orientation: landscape) and (max-width: 620px) {
+  body.touch #crew {
+    left: calc(1rem + env(safe-area-inset-left));
+    gap: 1rem;
+  }
+  #crew-side {
+    box-sizing: border-box;
+    width: 11rem;
+  }
+  #drum {
+    width: 6.2rem;
+    height: 6.2rem;
+  }
 }
