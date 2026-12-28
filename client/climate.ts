@@ -106,7 +106,7 @@ export function buildKite(): { root: THREE.Group; flap: (k: number) => void } {
 }
 
 /** Egrets in loose flocks and a pair of brown kites, circling wherever the boat goes. */
-export function makeBirds(scene: THREE.Scene): (t: number, x: number, z: number, day: number) => void {
+export function makeBirds(scene: THREE.Scene): { draw: (t: number, x: number, z: number, day: number) => void; /** One flock goes up from the water there, as they do for a crocodile. */ flush: (x: number, z: number) => void } {
   const s = new Solid();
   s.ball([0, 0, 0], 0.13, '#ffffff', [0.9, 0.8, 2.6], 8);
   s.rod([0, 0.03, 0.3], [0, 0.05, 0.55], 0.05, 0.02, '#e8c35a', 5);
@@ -133,7 +133,14 @@ export function makeBirds(scene: THREE.Scene): (t: number, x: number, z: number,
   scene.add(mesh);
   const home = new THREE.Vector2(NaN, 0);
   const o = new THREE.Object3D();
-  return (t, x, z, day) => {
+  const from = new THREE.Vector3();
+  let [clock, up] = [0, -99];
+  const flush = (x: number, z: number) => {
+    from.set(x, 0.3, z);
+    up = clock;
+  };
+  const draw = (t: number, x: number, z: number, day: number) => {
+    clock = t;
     mesh.visible = day > 0.25; // they roost at night
     if (!mesh.visible) return;
     if (!(Math.hypot(home.x - x, home.y - z) < 260)) home.set(x, z);
@@ -153,10 +160,18 @@ export function makeBirds(scene: THREE.Scene): (t: number, x: number, z: number,
         home.y + Math.sin(f * 2.4) * 34 + Math.sin(a) * (r + lane),
       );
       o.rotation.set(0, -a + (w > 0 ? 0 : Math.PI), w > 0 ? 0.25 : -0.25, 'YXZ');
+      const k1 = (t - up) / 8;
+      if (f === 0 && k1 < 1) { // from the water to their place in the flock
+        const [ex, ez] = [o.position.x, o.position.z];
+        const rise = THREE.MathUtils.smoothstep(k1, 0, 1);
+        o.position.set(from.x + (k - 3) * 0.9 + (ex - from.x) * rise, from.y + (o.position.y - from.y) * Math.sqrt(rise), from.z + (k % 3) * 0.9 + (ez - from.z) * rise);
+        o.rotation.set(-0.35 * (1 - rise), Math.atan2(ex - from.x, ez - from.z), 0, 'YXZ');
+      }
       o.scale.setScalar(kite ? 1.9 : 1.15);
       o.updateMatrix();
       mesh.setMatrixAt(i, o.matrix);
     }
     mesh.instanceMatrix.needsUpdate = true;
   };
+  return { draw, flush };
 }

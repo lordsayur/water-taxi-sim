@@ -50,6 +50,7 @@
       <div id="mode" role="group" hidden><div id="mode-head"><b id="mode-name"></b><span id="mode-note"></span></div><div id="mode-list"></div></div>
       <div id="hud-job">
         <div id="guide" hidden><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span></div>
+        <div id="lens" hidden><span id="lens-face" aria-hidden="true"></span><i><b id="lens-bar"></b></i><span id="lens-note"></span></div>
         <div id="hud-prompt"></div>
       </div>
     </div>
@@ -69,6 +70,12 @@
       <div class="fish-card"><span id="fish-text" role="status"></span><i><b id="fish-bar"></b></i></div>
       <button id="fish-quit" type="button" aria-label="Put the rod away" title="Put the rod away (Esc)">✕</button>
       <button id="fish-go" type="button"><span aria-hidden="true">🎣</span><b>Hold to cast</b></button>
+    </div>
+    <div id="shoot" role="group" aria-label="Taking their picture" hidden>
+      <div id="shoot-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="shoot-card"><span id="shoot-face" aria-hidden="true"></span><span><b id="shoot-note" role="status"></b><span id="shoot-dots"></span></span></div>
+      <button id="shoot-quit" type="button" aria-label="Put the camera away" title="Put the camera away (Esc)">✕</button>
+      <button id="shoot-go" type="button" aria-label="Take the picture" title="Take the picture (Space)">📸</button>
     </div>
     <button id="banner" type="button" hidden><i aria-hidden="true"></i><span><b>Water Taxi</b><span id="banner-text"></span></span></button>
     <dialog id="pad" aria-label="Draw a logo">
@@ -120,7 +127,7 @@
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
           <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
           <li>Most trips cross between town (Yayasan, the Waterfront, the Tamu, the eco corridor) and the water villages.</li>
-          <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
+          <li>Tourists in straw hats pay more for a tour, but it takes patience: at each 📷 sign stop and hold still until they have their pictures. Sometimes they ask you to take one of them: press 📸 when they smile 😁. Then bring them back.</li>
           <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
@@ -130,6 +137,7 @@
           <li>🚶 At any stairs, in the villages or the city, tap <b>Step ashore</b> to go for a walk. Your boat waits; go back to the steps to get in.</li>
           <li>🎣 or <kbd>F</kbd> fishes, from a stopped boat with no passengers or from your jetty. Drag to aim, hold the big button (or <kbd>Space</kbd>) and let go to throw. When the float goes under, press at once. Hold to reel in; lean the rod against the fish with the left joystick (or <kbd>A</kbd>/<kbd>D</kbd>), and let go when the bar turns red.</li>
           <li>Each part of the river has its own fish, junk and, now and then, something old. Sell your catch at Tamu Kianggeh, or take it home: fill the display cabinet, or put things down round the house and island. <b>Fishing</b> on the phone has your basket and the book of what you have found.</li>
+          <li>🐊 Si Buaya, the river's crocodile, lives in Paya Bakau, the mangrove swamp in the north-east, and sometimes visits an islet. With tourists aboard go to him slowly, the closer the slower, and wait when he gets uneasy: the closer the picture, the better they pay. He looks like a log until you are close. He only wants slippers and fish, but be quick if someone falls in near him: save them first and they pay extra. Do not lie still in his water for long; the horn (<kbd>H</kbd>) or a burst of throttle sends him off.</li>
           <li>After dark, by the real clock (7 pm to 5:30 am), fewer people travel but fares are 1.8 times as much: 🌙 marks them.</li>
           <li>On foot, the left joystick walks and the right one looks round (keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, and drag to look).</li>
           <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>
@@ -352,7 +360,7 @@
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
           <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
           <li>Most trips cross between town (Yayasan, the Waterfront, the Tamu, the eco corridor) and the water villages.</li>
-          <li>Tourists in straw hats pay more for a tour: sail to each 📷 sign, then bring them back.</li>
+          <li>Tourists in straw hats pay more for a tour, but it takes patience: at each 📷 sign stop and hold still until they have their pictures. Sometimes they ask you to take one of them: press 📸 when they smile 😁. Then bring them back.</li>
           <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
@@ -362,6 +370,7 @@
           <li>🚶 At any stairs, in the villages or the city, tap <b>Step ashore</b> to go for a walk. Your boat waits; go back to the steps to get in.</li>
           <li>🎣 or <kbd>F</kbd> fishes, from a stopped boat with no passengers or from your jetty. Drag to aim, hold the big button (or <kbd>Space</kbd>) and let go to throw. When the float goes under, press at once. Hold to reel in; lean the rod against the fish with the left joystick (or <kbd>A</kbd>/<kbd>D</kbd>), and let go when the bar turns red.</li>
           <li>Each part of the river has its own fish, junk and, now and then, something old. Sell your catch at Tamu Kianggeh, or take it home: fill the display cabinet, or put things down round the house and island. <b>Fishing</b> on the phone has your basket and the book of what you have found.</li>
+          <li>🐊 Si Buaya, the river's crocodile, lives in Paya Bakau, the mangrove swamp in the north-east, and sometimes visits an islet. With tourists aboard go to him slowly, the closer the slower, and wait when he gets uneasy: the closer the picture, the better they pay. He looks like a log until you are close. He only wants slippers and fish, but be quick if someone falls in near him: save them first and they pay extra. Do not lie still in his water for long; the horn (<kbd>H</kbd>) or a burst of throttle sends him off.</li>
           <li>After dark, by the real clock (7 pm to 5:30 am), fewer people travel but fares are 1.8 times as much: 🌙 marks them.</li>
           <li>On foot, the left joystick walks and the right one looks round (keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, and drag to look).</li>
           <li>👁️ or <kbd>V</kbd> looks through your own eyes.</li>

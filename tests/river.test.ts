@@ -160,7 +160,12 @@ test('a tour pays more than a ride, and only ends once the sights are seen', () 
     g.aboard.push(c);
     stepGame(g, 11, docks, layouts, 1, 1 / 120);
     assert.equal(g.aboard.length, 1, 'stays aboard at the jetty they came from');
-    for (const s of TOURS[tour].stops) assert.equal(stepTours(g, s.x, s.z).length, 1);
+    for (const s of TOURS[tour].stops) {
+      assert.equal(stepTours(g, s.x, s.z, 5, 60).length, 0, 'not from a moving boat');
+      let [sec, seen] = [0, false];
+      for (; !seen && sec < 60; sec++) seen = stepTours(g, s.x, s.z, 0, 1).some((e) => e.type === 'sight');
+      assert.ok(sec >= 15 && sec <= 25, `${s.name}: ${sec} s`);
+    }
     assert.equal(touring(c), false);
     stepGame(g, 11, docks, layouts, 2, 1 / 120);
     assert.equal(c.phase, 'unloading');

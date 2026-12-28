@@ -61,6 +61,7 @@ export const CATCHES = {
   tajau: kind('antique', 'Dragon jar (tajau)', 'Glazed brown, with a dragon round it', 7000, 60, 0, { deep: 1, islets: 2, rock: 1 }),
   keris: kind('antique', 'Keris', 'Thirteen waves in the blade', 9000, 44, 0, { rock: 2, city: 1, islets: 1 }),
   meriam: kind('antique', 'Small bronze cannon', 'A bedil, cast with a crocodile mouth', 12000, 72, 0, { rock: 2, deep: 1, bridge: 1 }),
+  gigi: kind('antique', 'Crocodile tooth', 'Si Buaya has plenty more', 1800, 9, 0, { islets: 0.3 }),
   pearl: kind('antique', 'River pearl', 'They say the ship at Jong Batu was looking for it', 20000, 14, 0, { rock: 1 }),
 } satisfies Record<string, CatchKind>;
 export type CatchKey = keyof typeof CATCHES;
@@ -131,6 +132,8 @@ export interface Line {
   runs: -1 | 0 | 1;
   until: number;
   spirit: number;
+  /** The crocodile has it: he fights for it, and leaves a tooth behind if he loses. */
+  croc?: boolean;
   /** A stronger rod bears more. */
   rod: number;
 }
@@ -145,8 +148,15 @@ export function strike(l: Line): boolean {
   Object.assign(l, { phase: 'fight', t: 0, tension: 0.4, until: 0.6 });
   return true;
 }
+/** Whether it pulls back, or only weighs. */
+export const fights = (l: Line): boolean => !!l.croc || CATCHES[l.what.k].sort === 'fish';
+/** The crocodile takes the fish, hook and all. */
+export function snatch(l: Line): void {
+  Object.assign(l, { croc: true, what: { k: 'gigi', cm: CATCHES.gigi.cm }, spirit: 1, runs: 0, until: l.t + 0.8, strain: 0, tension: Math.min(l.tension, 0.5) });
+}
 /** How hard it fights now. */
 const force = (l: Line): number => {
+  if (l.croc) return 0.95 * (0.35 + 0.65 * l.spirit);
   const c = CATCHES[l.what.k];
   return Math.min(1.1, c.pull * (l.what.cm / c.cm) ** 0.5) * (0.35 + 0.65 * l.spirit);
 };
@@ -163,7 +173,7 @@ export function stepLine(l: Line, { lean, reel }: { lean: number; reel: boolean 
   }
   if (l.phase === 'bite') return l.t > HOLDS ? 'missed' : null;
   const c = CATCHES[l.what.k];
-  const fish = c.sort === 'fish';
+  const fish = fights(l);
   let event: LineEvent | null = null;
   if (fish && l.t > l.until) {
     l.runs = l.runs ? 0 : random() < 0.5 ? -1 : 1;

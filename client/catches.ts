@@ -325,6 +325,12 @@ const OTHERS: Partial<Record<CatchKey, (s: Solid) => void>> = {
     s.tube([[0, 0.18, -0.06], [0, 0.205, -0.02], [0, 0.178, 0.03]], [0.007, 0.008, 0.007], '#a08a45', 7);
     s.ball([0, 0.183, -0.21], 0.007, '#15160f', [1, 0.4, 1], 6);
   },
+  gigi(s) {
+    // A tooth on a little block of wood, as a hunter would show it.
+    s.pad([0, 0.012, 0], [0.07, 0.024, 0.055], 0.006, '#5a3420');
+    s.rod([0, 0.02, 0], [0, 0.034, 0], 0.017, 0.014, '#d9b04a', 14);
+    s.tube([[0, 0.03, 0], [0.001, 0.055, 0.002], [0.004, 0.08, 0.008], [0.009, 0.1, 0.018], [0.013, 0.112, 0.026]], [0.0135, 0.0135, 0.011, 0.0065, 0.0015], '#efe6cf', 14);
+  },
   pearl(s) {
     // In its shell, open like a book.
     const shell = (rot: number, out: string) => {

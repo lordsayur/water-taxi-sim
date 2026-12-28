@@ -1,6 +1,6 @@
 import { NO_CASH, feeOn } from './berangan';
 import type { Dock } from './docks';
-import { TOURS } from './tours';
+import { PICTURES, PORTRAIT, SHOTS, TOURS, UNSEEN_BONUS } from './tours';
 
 /** Seats on the standard boat. */
 export const MAX_ABOARD = 4;
@@ -72,12 +72,24 @@ export interface Customer {
   tour?: number;
   /** Next sight of the tour. */
   stop?: number;
+  /** Pictures taken at this stop, and seconds into the next one. */
+  pics?: number;
+  film?: number;
+  /** The crocodile took fright while they were watching him. */
+  startled?: boolean;
   /** Wearing one of the boat's life vests. */
   vest?: boolean;
   /** Already on a police ticket for having none. */
   fined?: boolean;
   /** Has been in the river: pays half, and no tip. */
   soaked?: boolean;
+  /** In the river the crocodile came for them (shared/croc.ts); and got a slipper. Fished out before that, they are grateful. */
+  hunted?: boolean;
+  robbed?: boolean;
+  /** Sen they add for something special. */
+  extra?: number;
+  /** The bomoh buaya, whom the crocodile listens to. */
+  bomoh?: boolean;
   /** Where they fell in, and when. */
   fell?: { x: number; z: number; at: number };
 }
@@ -115,6 +127,8 @@ export interface GameState {
   roof: boolean;
   /** This boat takes berangan (shared/berangan.ts). */
   cashless: boolean;
+  /** There is a crocodile about: visitors ask to see him, and the bomoh travels. */
+  croc: boolean;
   /** It is night by the real clock, whatever hour the river is showing. */
   night: boolean;
   /** Passengers this boat can take. */
@@ -130,7 +144,9 @@ export type GameEvent =
   | { type: 'pickup'; customer: Customer }
   | { type: 'delivery'; customer: Customer; fare: number; /** What berangan kept of it. */ fee: number }
   | { type: 'gaveup'; customer: Customer }
-  | { type: 'sight'; customer: Customer; name: string; left: number }
+  /** A stop done with, whether they want one of themselves there too, and where it is. */
+  | { type: 'sight'; customer: Customer; name: string; left: number; portrait: boolean; x: number; z: number }
+  | { type: 'picture'; customer: Customer; n: number; of: number; sen: number }
   | { type: 'rescued'; customer: Customer }
   | { type: 'lost'; customer: Customer };
 
@@ -151,12 +167,15 @@ export function quoteFor(c: Customer, docks: Dock[]): number {
 }
 
 /** What the trip pays: the quote, plus up to 50% tip for a quick ride (full tip
- * at the expected time, none at twice that). Expected = distance at 7 m/s + 20 s. */
+ * at the expected time, none at twice that). Expected = distance at 7 m/s + 20 s, and time for the pictures on a tour. Half for a soaking,
+ * unless it was out of the crocodile's reach: then half as much again. */
 export function fareFor(c: Customer, docks: Dock[], now: number): number {
-  if (c.soaked) return round10(quoteFor(c, docks) / 2);
-  const expected = tripMetres(c, docks) / 7 + 20;
+  const extra = c.extra ?? 0;
+  if (c.soaked) return round10(quoteFor(c, docks) * (c.hunted && !c.robbed ? 1.5 : 0.5)) + extra;
+  const posing = c.tour === undefined ? 0 : TOURS[c.tour].stops.reduce((sum, s) => sum + (s.wild ? 110 : 45), 0);
+  const expected = tripMetres(c, docks) / 7 + 20 + posing;
   const tip = Math.min(1, Math.max(0, 2 - (now - c.boardedAt) / expected));
-  return round10(quoteFor(c, docks) * (1 + 0.5 * tip));
+  return round10(quoteFor(c, docks) * (1 + 0.5 * tip)) + extra;
 }
 
 /** Progress of a customer's current walk, 0 at the start, 1 at the end. */
@@ -204,6 +223,8 @@ function randomOther(from: number, docks: Dock[]): number {
  * want a tour rather than a ride to a village. */
 const TOURISTS = 0.3;
 const ON_TOUR = 0.45;
+/** And how many locals are the bomoh buaya. */
+const BOMOH = 0.02;
 
 function pickIndex(length: number): number {
   return Math.max(0, Math.floor(Math.random() * length));
@@ -218,7 +239,8 @@ function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockL
   const layout = layouts[from];
   if (!layout || layout.buildings.length === 0) return null;
   const tourist = !!docks[from].land && Math.random() < TOURISTS;
-  const tour = tourist && Math.random() < ON_TOUR ? pickIndex(TOURS.length) : undefined;
+  const tours = TOURS.map((_, i) => i).filter((i) => g.croc || !TOURS[i].stops.some((s) => s.wild));
+  const tour = tourist && Math.random() < ON_TOUR ? tours[pickIndex(tours.length)] : undefined;
   const to = tour === undefined ? randomOther(from, docks) : from;
   const building = pickIndex(layout.buildings.length);
   const destLayout = layouts[to] ?? layout;
@@ -243,6 +265,7 @@ function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockL
     stop: 0,
     ...(Math.random() < NO_CASH[tourist ? 'tourist' : 'local'] ? { cashless: true } : {}),
     ...(g.night ? { night: true } : {}),
+    ...(g.croc && !tourist && Math.random() < BOMOH ? { bomoh: true } : {}),
   };
   g.moving.push(c);
   return c;
@@ -265,6 +288,7 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
     rain: false,
     roof: false,
     cashless: false,
+    croc: false,
     night: false,
     seats: MAX_ABOARD,
     nextId: 1,
@@ -421,14 +445,42 @@ export function stepGame(
   return events;
 }
 
-/** Tourists aboard see the sights as the boat, at (x, z), brings them past. */
-export function stepTours(g: GameState, x: number, z: number): GameEvent[] {
+/** The first of those waiting at a dock runs home, frightened. */
+export function scareOff(g: GameState, dock: number, layouts: DockLayout[], now: number): Customer | null {
+  const c = g.waiting.find((w) => w.from === dock);
+  if (!c) return null;
+  g.waiting.splice(g.waiting.indexOf(c), 1);
+  startDeparting(c, c.from, c.building, layouts, now);
+  g.moving.push(c);
+  return c;
+}
+
+/** Tourists aboard at a sight take their pictures, while the boat, at (x, z) doing `speed`, lies still enough. A `wild` one is
+ * where `beast` is: there they want closer and closer ones, while he is up and `easy`; without one, its usual place will do. */
+export function stepTours(g: GameState, x: number, z: number, speed: number, dt: number, beast?: { x: number; z: number; up: boolean; easy: boolean }, random = Math.random): GameEvent[] {
   return g.aboard.filter(touring).flatMap((c): GameEvent[] => {
     const { stops } = TOURS[c.tour!];
     const s = stops[c.stop ?? 0];
-    if (Math.hypot(x - s.x, z - s.z) > s.r) return [];
-    c.stop = (c.stop ?? 0) + 1;
-    return [{ type: 'sight', customer: c, name: s.name, left: stops.length - c.stop }];
+    const wild = s.wild && beast;
+    const at = wild || s;
+    const d = Math.hypot(x - at.x, z - at.z);
+    const n = c.pics ?? 0;
+    const done = (): GameEvent => {
+      c.stop = (c.stop ?? 0) + 1;
+      c.pics = c.film = 0;
+      return { type: 'sight', customer: c, name: s.name, left: stops.length - c.stop, portrait: random() < PORTRAIT.asks, x: at.x, z: at.z };
+    };
+    if (wild && n && d > 60) return [done()]; // driven off with what they have
+    if (!(wild ? wild.up && wild.easy && d <= SHOTS[n].within : speed < PICTURES.still && d <= s.r)) return [];
+    c.film = (c.film ?? 0) + dt;
+    if (c.film < PICTURES.each) return [];
+    const of = wild ? SHOTS.length : PICTURES.count;
+    const last = n + 1 >= of;
+    const sen = wild ? SHOTS[n].sen + (last && !c.startled ? UNSEEN_BONUS : 0) : 0;
+    c.extra = (c.extra ?? 0) + sen;
+    c.pics = n + 1;
+    c.film = 0;
+    return [{ type: 'picture', customer: c, n: n + 1, of, sen }, ...(last ? [done()] : [])];
   });
 }
 

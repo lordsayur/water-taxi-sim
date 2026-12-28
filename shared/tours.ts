@@ -1,10 +1,19 @@
-import { JONG_BATU_VIEW } from './islands';
+import { JONG_BATU_VIEW, SWAMP } from './islands';
 
 /** What tourists ask to be shown, from any jetty on the city side and back to it. */
 export interface Tour {
   name: string;
-  stops: { name: string; x: number; z: number; r: number }[];
+  stops: { name: string; x: number; z: number; r: number; /** Not always just there: the crocodile (shared/croc.ts). */ wild?: true }[];
 }
+
+/** Pictures they take at a stop, seconds for each, and metres a second past which every one is a blur. */
+export const PICTURES = { each: 5, count: 4, still: 1.4 };
+/** At the crocodile's: closer for each one, and worth more, sen; and for all of them without once frightening him. */
+export const SHOTS = [{ within: 18, sen: 300 }, { within: 13, sen: 700 }, { within: 9, sen: 1500 }];
+export const UNSEEN_BONUS = 1500;
+/** How often they then ask the boatman to take one of them, how many good ones they want, how many tries they stand for,
+ * and what each is worth, and all of them at the first try, sen. */
+export const PORTRAIT = { asks: 0.5, want: 3, tries: 6, sen: 400, perfect: 800 };
 
 export const TOURS: Tour[] = [
   {
@@ -36,6 +45,13 @@ export const TOURS: Tour[] = [
     stops: [
       { name: 'the heart of Kampong Ayer', x: 0, z: 0, r: 16 },
       { name: 'Jong Batu', ...JONG_BATU_VIEW, r: 16 },
+    ],
+  },
+  {
+    name: 'Mangrove and crocodile tour',
+    stops: [
+      { name: 'Si Buaya, the crocodile of Paya Bakau', ...SWAMP, r: 18, wild: true },
+      { name: 'proboscis monkeys in the mangroves', x: 50, z: -140, r: 16 },
     ],
   },
 ];

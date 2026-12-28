@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import villageUrl from './assets/world/village.glb?url';
 import { createWake, emitWake, waterAt, type Wake } from '../shared/waves';
-import { CANALS, ISLANDS, JONG, JONG_BATU, JONG_BATU_VIEW, QUAY, RIPAS, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
+import { CANALS, ISLANDS, JONG, JONG_BATU, JONG_BATU_VIEW, QUAY, RIPAS, SWAMP, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
 import {
   BOAT,
   createBoat,
@@ -25,7 +25,7 @@ import {
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCK_MAX_SPEED, alongStair, approach, berthPoint, dockedAt, holdStair } from '../shared/docks';
-import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, cannotPay, choices, createGame, isNight, refusing, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
+import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, cannotPay, choices, createGame, isNight, refusing, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, SKYWARD, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
 import { BASE_BOAT, FOREDECK, LAMP, LIVERIES, SCHEMES, SPOT, STICKER_ART, STRUNG, aboard, buildBoat, engineAlone, facing, helmOf, lines, optionsOf, paintFlag, propAlone, seatsOf, setBeam, type Boat } from './boatModel';
@@ -49,7 +49,7 @@ import { newGrip, newSway, jolt, load, poseOf, stepDoll, stepGrip, stepSway, thr
 import { HIP, buildPerson, vestMesh, type Look, type Person } from './people';
 import { setWind } from './cloth';
 import { addJong } from './jong';
-import { PAINT } from './solid';
+import { PAINT, Solid } from './solid';
 import { BOMBA, POLICE, bomba, onDuty, playHoses } from './patrol';
 import { BUCKET, CHARS, HOSE, catches, douse } from '../shared/fire';
 import { addServices, buildCraft, buildShip, float, lay, makeHoops, makeStarts, type Craft, type CraftKind, type Hoop } from './river';
@@ -57,10 +57,12 @@ import { FORMS, lengthOf, type FormKind } from '../shared/feedback';
 import { makeLabels, type Label } from './labels';
 import { buildKite, makeBirds, makeRain } from './climate';
 import { stepBird, takeOff, type Bird } from '../shared/bird';
+import { HAUNTS, SHY, flee, isUp, newCroc, newSwim, quiet, sendHome, stepCroc, stepSwim } from '../shared/croc';
+import { addWarnings, buildBuaya } from './buaya';
 import { askMama, type Role } from './mama';
 import { makeShows } from './shows';
 import { SHOW_FOR, showAt, type ShowKind } from '../shared/shows';
-import { JONG_BATU_LEGEND, JONG_STORY, TOURS } from '../shared/tours';
+import { JONG_BATU_LEGEND, JONG_STORY, PICTURES, PORTRAIT, SHOTS, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
 import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, basketOf, tankOf, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type TankKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
 import { SHIP, callTow, createTraffic, fireOn, ignite, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Taxi, type Vessel } from '../shared/traffic';
@@ -141,9 +143,10 @@ const setHoops = makeHoops(scene);
 const showStarts = makeStarts(scene, COURSES);
 const setLabels = makeLabels(scene);
 const drawRain = makeRain(scene);
-const drawBirds = makeBirds(scene);
+const birds = makeBirds(scene);
+addWarnings(scene);
 const jong = addJong(scene);
-/** What Mama has made of the player (become): a bird in the air, the river police, or the fire brigade. Never saved. */
+/** What Mama has made of the player (become): a bird in the air (or with `swim`, the crocodile), the river police, or the fire brigade. Never saved. */
 let bird: Bird | null = null;
 let police = false;
 let fireman = false;
@@ -365,13 +368,20 @@ function placeCustomer(rider: Rider, customer: Customer, now: number, host: THRE
 // A customer: a man or a woman from the village in their own colour of baju, so a crowd
 // reads as distinct people.
 function makeCustomer(customer: Customer): Rider {
-  const look: Look = customer.tourist ? 'tourist' : customer.id % 2 ? 'woman' : 'man';
-  const shirt = new THREE.Color().setHSL(customer.shirt, 0.5, 0.42);
+  const look: Look = customer.tourist ? 'tourist' : customer.id % 2 && !customer.bomoh ? 'woman' : 'man';
+  const shirt = customer.bomoh ? new THREE.Color('#1d1c22') : new THREE.Color().setHSL(customer.shirt, 0.5, 0.42);
   const [stand, sit] = [buildPerson(look, shirt, { seed: customer.id }), buildPerson(look, shirt, { seed: customer.id, sit: true })];
   const root = new THREE.Group();
   const vest = vestMesh();
   vest.position.y = -sit.trunk.position.y;
   sit.trunk.add(vest);
+  if (customer.bomoh) for (const who of [stand, sit]) { // all in black, with a yellow sash, a white beard and a crocodile's tooth
+    const s = new Solid();
+    s.tube([[-0.14, 0.43, 0.08], [0, 0.27, 0.135], [0.15, 0.06, 0.12]], [[0.04, 0.01], [0.045, 0.01], [0.04, 0.01]], '#e8b32c', 8);
+    s.tube([[0, 0.63, 0.075], [0, 0.58, 0.1], [0, 0.5, 0.115]], [[0.055, 0.035], [0.045, 0.03], [0.012, 0.01]], '#efece4', 10);
+    s.rod([0, 0.4, 0.13], [0, 0.34, 0.15], 0.014, 0.003, '#f3edda', 7);
+    who.trunk.add(s.mesh());
+  }
   root.add(stand.root, sit.root);
   return { root, stand, sit, vest, sway: newSway() };
 }
@@ -642,7 +652,7 @@ function syncPassengers() {
   const sos = game.overboard.filter((c) => !passengers.get(c.id)?.fall).map((c): Beacon => ({ x: c.fell!.x, z: c.fell!.z, kind: 3 }));
   const starts = net || race ? [] : COURSES;
   showStarts(!!starts.length);
-  const seen = sights();
+  const seen = sights().filter((s) => !s.wild || Math.hypot(s.x - boat.pos[0], s.z - boat.pos[2]) > 55); // no sign over him: he is to be looked for
   setLabels(ashore?.town && !bird ? (Math.hypot(ashore.w.u - CAR.x, ashore.w.v - CAR.z) < 45 ? [{ text: '🚙 Round Bandar', look: 'sight', x: CAR.x, y: 4.5, z: CAR.z }] : []) : race || ashore ? [] : [
     ...calls(),
     ...grumbles(),
@@ -677,6 +687,7 @@ const SHOUTS = {
   tourist: ['Hello! Over here! 👋', 'Boat, please! 🛶', 'Is this the queue? 🤔', 'I only have selfies 🤳', 'Take my money! 💵', 'Ambuyat tour? 🥢'],
   late: [['Lakas bang! Lakas! 😫', 'Barakar ku sudah di sini 🌳', 'Sampai babulu ku manunggu 🐒', 'Bah, tidur dulu ku 😴'], ['Hurry, please! 😫', 'I have grown roots 🌳', 'My flight is today! ✈️']],
   wet: [['Mana bumbungnya, bang? ☔', 'Kan mandi kah ku ani? 🚿', 'Rambut ku baru set! 💇'], ['Got a roof? ☔', 'I showered already 🚿']],
+  bomoh: ['Ku bomoh buaya, bang 🧿', 'Kanal ku tu, si Buaya 🐊', 'Jangan takut, ku ada 😌'],
   cashless: [['Berangan saja ku ada 🍌', 'Nada usin tunai, bang 😅', 'Dompet ku tinggal di rumah 🫣'], ['Do you take berangan? 🍌', 'No cash, sorry! 😅']],
 };
 /** Seconds between shouts at one stair, and how long each stays up. */
@@ -692,7 +703,7 @@ function calls(): Label[] {
     const at = c && passengers.get(c.id)?.root.position;
     if (!at || into > CALL_FOR) return [];
     const mood = c.tourist ? 1 : 0;
-    const say = refusing(game) ? SHOUTS.wet[mood] : cannotPay(game, c) ? SHOUTS.cashless[mood] : WAIT_TIMEOUT - (t - c.waitSince) < 20 ? SHOUTS.late[mood] : c.tourist ? SHOUTS.tourist : SHOUTS.local;
+    const say = refusing(game) ? SHOUTS.wet[mood] : cannotPay(game, c) ? SHOUTS.cashless[mood] : WAIT_TIMEOUT - (t - c.waitSince) < 20 ? SHOUTS.late[mood] : c.bomoh ? SHOUTS.bomoh : c.tourist ? SHOUTS.tourist : SHOUTS.local;
     return [{ text: say[(turn + c.id) % say.length], look: 'bubble', x: at.x, y: at.y + 1.8, z: at.z, size: Math.min(1, 0.3 + into * 5) }];
   });
 }
@@ -704,6 +715,10 @@ const GRIPES = {
   crash: [['Aduh, kapala ku! 🤕', 'Mak oi! 😵', 'Lesen beli di mana, bang? 😤', 'Mata di mana, bang? 👀', 'Atu tiang, bukan jalan! 🤦', 'Banjul sudah dahi ku 🥚'], ['Ouch! My head! 🤕', 'Where did you get your licence? 😤', 'That was a whole village! 🤦', 'Can you even drive? 😳']],
   gone: [['Eh! Ada urang gugur! 😱', 'Bang, kurang satu! ☝️', 'Bah, mandi sungai tah ia 🏊'], ['Someone fell in! 😱', 'We are one short! ☝️', 'Was that on purpose? 😳']],
   help: [['Tolong bang! 🆘', 'Ada buaya kah sini? 🐊', 'Basah telefon ku! 📱', 'Nda ku pandai barenang! 😭'], ['Help! 🆘', 'Are there crocodiles? 🐊', 'My phone! 📱']],
+  buaya: [['BUAYAAA! 🐊😱', 'Atu bukan kayu, bang! 🪵', 'Lakas bang! Ia liat ku! 👀', 'Manis ku, bang, jangan ku dulu 😭', 'Angkat kaki! Angkat kaki! 🦶'], ['CROCODILE! 🐊😱', 'That is NOT a log! 🪵', 'It winked at me! 😳', 'I taste terrible! 😭']],
+  robbed: [['Selipar ku! Baru bali! 🩴😭', 'Balikkan selipar ku! 😡', 'Sabalah saja diambilnya! 🩴', 'Bang, ganti selipar ku! 💸'], ['My flip-flop! 🩴😭', 'He took the left one! 😡', 'Is there a refund? 🩴']],
+  bomoh: [['Bah, balik tah kau 🧿', 'Assalamualaikum, Buaya 🐊', 'Kawan lama ku tu 😌', 'Jangan kacau urang ah ☝️'], ['Hello, old friend 🐊']],
+  picture: [['Cantik eh! 📸'], ['Beautiful! 📸', 'One more! 🤳', 'Hold still, please! 📷', 'My mother will love this 🥹', 'Is my finger on the lens? 🤔', 'This one is going on the fridge 🧲']],
   soaked: [['Basah kuyup ku! 🥶', 'Macam ikan masin ku 🐟', 'Minta diskaun, bang! 😤', 'Ganti tilam ku saja 😒'], ['I am soaked! 🥶', 'I want a discount! 😤', 'There is a fish in my shirt 🐟']],
   wet: [['Hujan bang! Basah! 🌧️', 'Mandi parcuma ku 🚿', 'Bajemur sia-sia kain ku 👕'], ['We are getting wet! 🌧️', 'Free shower, thanks 🚿']],
   stuck: [['Napa baranti? 🤨', 'Abis minyak kah? ⛽', 'Bang, tidur kah? 😴', 'Kan mamancing kah kitani? 🎣', 'Lidut jua eh 🐌', 'Gagas jua ku ni ⏰', 'Kan beria ku ni 😣'], ['Why have we stopped? 🤨', 'Is this the tour? 📸', 'Are you asleep? 😴']],
@@ -730,7 +745,7 @@ function listen(dt: number): void {
   if (myFire()) return complain('fire');
   if (grip.lost > 0.25 || load(grip) > 6.5) complain('shaken');
   if (t - moaned < 14) return;
-  const about: Gripe | null = wetness > 0.4 && !hasRoof(rig) ? 'wet' : idle > 10 ? 'stuck' : game.aboard.some((c) => !touring(c) && t - c.boardedAt > 100) ? 'late' : horizontalSpeed(boat) > FAST ? 'fast' : null;
+  const about: Gripe | null = wetness > 0.4 && !hasRoof(rig) ? 'wet' : idle > 10 && !atSight() ? 'stuck' : game.aboard.some((c) => !touring(c) && t - c.boardedAt > 100) ? 'late' : horizontalSpeed(boat) > FAST ? 'fast' : null;
   if (!about) return;
   moaned = t;
   complain(about);
@@ -738,6 +753,7 @@ function listen(dt: number): void {
 /** What the rival boatmen have to say to the player. */
 const TAUNTS = {
   snatch: ['Lambat bang! Ku tapau dulu 😎', 'Sikit saja lagi, bang 🤏', 'Siapa capat, ia dapat! 💨', 'Rezeki ku ani, bang 🤑', 'Tidur kah bang? 😴'],
+  buaya: ['Buayaaa! 🐊😱', 'Selipar ku! 🩴😭', 'Lari! Lari! 💨', 'Ku balik menoreh saja 😭', 'Atu bukan kayu! 🪵'],
   bump: ['Oi! Mata di mana? 😡', 'Baru cat bah ani! 🎨😭', 'Insurans ada kah, bang? 🧾', 'Kan balumba kah? 💪', 'Bang, sungai ani luas! 🤦'],
   fire: ['Tabakar perahu ku! 🔥😭', 'Bomba! Lakas eh! 🚒', 'Bukan ku batanak nasi ani! 🍚🔥', 'Siram! Siram! 🪣'],
   saved: ['Nasib baik ada bomba 🙏', 'Hangus sudah, garing 🍗', 'Ke bengkel tah ku… 😔'],
@@ -777,19 +793,22 @@ function grumbles(): Label[] {
     if (t - at > GRUMBLE_FOR) banter.delete(x);
     else if (Math.hypot(x.v.at[0] - boat.pos[0], x.v.at[1] - boat.pos[2]) < 90) said.push({ text, look: 'bubble', x: x.v.at[0], y: x.v.body.pos[1] + 3.7, z: x.v.at[1], size: up(t - at) });
   }
+  if (scream && t - scream.at < GRUMBLE_FOR) said.push({ text: scream.text, look: 'bubble', x: scream.x, y: scream.y, z: scream.z, size: up(t - scream.at) });
   for (const c of game.overboard) {
     const beat = (t + c.id * 1.3) / 3;
     const into = (beat % 1) * 3;
     const r = passengers.get(c.id);
     if (!r || r.fall || into > 2) continue;
-    const list = GRIPES.help[c.tourist ? 1 : 0];
+    const list = GRIPES[c.robbed ? 'robbed' : c.hunted ? 'buaya' : 'help'][c.tourist ? 1 : 0];
     said.push({ text: list[Math.floor(beat) % list.length], look: 'bubble', x: r.root.position.x, y: r.root.position.y + 1.95, z: r.root.position.z, size: up(into), near: true });
   }
   return said;
 }
 
+/** They are at the sight, or among the crocodile's thickets: lying still is what they want. */
+const atSight = () => !!shoot || sights().some((s) => Math.hypot(s.x - boat.pos[0], s.z - boat.pos[2]) < Math.max(s.r, s.wild ? 60 : 0));
 /** The next sight of every tour aboard. */
-const sights = () => game.aboard.filter(touring).map((c) => TOURS[c.tour!].stops[c.stop ?? 0]);
+const sights = () => game.aboard.filter(touring).map((c) => TOURS[c.tour!].stops[c.stop ?? 0]).map((s) => (s.wild && !net && croc.haunt === 0 ? { ...s, x: croc.x, z: croc.z } : s));
 
 // Where to go: docks a passenger aboard wants (deliver) and docks with someone
 // waiting (pickup). Drives the beacons, the guide arrow and both maps.
@@ -905,6 +924,9 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     c.font = '600 23px system-ui';
     const [px, py] = at(JONG_BATU.x, JONG_BATU.z);
     write('Jong Batu', px - 18 - c.measureText('Jong Batu').width, py);
+    const [sx, sy] = at(SWAMP.x, SWAMP.z);
+    c.fillStyle = '#b9e08a';
+    write('Paya Bakau', sx + 20, sy);
   }
   docks.forEach((d, i) => {
     const want = g.deliver.has(i);
@@ -954,6 +976,7 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
   for (const v of SERVICES) icon(v.x, v.z, SERVICE_ICON[v.kind], '#a83a5e');
   icon(HOME.x + 12, HOME.z, '🏠', '#2f7d6b');
   icon(JONG.x, JONG.z, '⛵', '#8a5a2c');
+  if (!net && !bird?.swim) icon(sighted.x, sighted.z, '🐊', '#4f6b2a'); // where he was last seen
   if (!net) {
     if (!race) for (const q of COURSES) icon(q.start.x, q.start.z, '🏁', '#e0662a');
     for (const x of traffic.taxis) dot(...x.v.at, big ? 5 : 2.5, '#ff8a5c');
@@ -1099,7 +1122,7 @@ function currentPanel(): Panel | null {
     };
   }
   if (fishing.on) return null;
-  if (bird) return Math.hypot(bird.x - boat.pos[0], bird.z - boat.pos[2]) < 14 && bird.y < 14 && !waved.has('perch') ? { title: '🐦 Your boat', low: true, buttons: [{ label: '🛶 Land on her', act: land }, { label: 'Fly on', act: () => void waved.add('perch') }] } : null;
+  if (bird) return Math.hypot(bird.x - boat.pos[0], bird.z - boat.pos[2]) < 14 && bird.y < 14 && !waved.has('perch') ? { title: bird.swim ? '🐊 Your boat' : '🐦 Your boat', low: true, buttons: [{ label: bird.swim ? '🛶 Be a boatman again' : '🛶 Land on her', act: land }, { label: bird.swim ? 'Swim on' : 'Fly on', act: () => void waved.add('perch') }] } : null;
   if (ashore?.town) return townPanel(ashore, ashore.town);
   if (ashore) {
     const { w } = ashore;
@@ -1116,6 +1139,17 @@ function currentPanel(): Panel | null {
   if (race || helped()) return null;
   const stopped = police && suspects().find((s) => s.d < 16);
   if (stopped) return { title: `🚓 ${stopped.name}`, note: 'Stop them for a check?', low: true, buttons: [{ label: '🦺 Check life vests', act: () => checkVests(stopped) }] };
+  if (police && strayed() && isUp(croc) && Math.hypot(croc.x - boat.pos[0], croc.z - boat.pos[2]) < 16) {
+    return { title: '🐊 Si Buaya, far from home', note: 'Send him back to Paya Bakau?', low: true, buttons: [{ label: '🪢 See him home', price: `+${bnd(ESCORT)}`, act: seeHome }] };
+  }
+  if (shoot) return null;
+  if (ask) {
+    const { c, name } = ask;
+    return { title: '🤳 "Can you take one of us?"', note: `With ${name}. Catch them smiling`, low: true, buttons: [
+      { label: '📸 Take their picture', price: `+${bnd(PORTRAIT.sen)} each`, off: horizontalSpeed(boat) > 2.5, act: () => pose(c) },
+      { label: 'Sorry, no time', act: () => { ask = null; } },
+    ] };
+  }
   const off = stepOffButton();
   if (serving()) return off.length ? { title: docks[atStair()!].name, low: true, buttons: off } : null; // on duty: no customers, no races, and the police see to their own boat
   // The legend, told on arrival; it goes away with the boat, and is told again another time.
@@ -1147,7 +1181,7 @@ function currentPanel(): Panel | null {
       buttons: [
         ...(unpaid && !wet ? [{ label: 'No cash? Join berangan', act: () => openPhone('berangan') }] : []),
         ...list.map((c) => ({
-          label: c.tour === undefined ? `${c.tourist ? '🧳 ' : ''}${docks[c.to].name}` : `📷 ${TOURS[c.tour].name}`,
+          label: c.tour === undefined ? `${c.bomoh ? '🧿 Bomoh buaya, to ' : ''}${c.tourist ? '🧳 ' : ''}${docks[c.to].name}` : `📷 ${TOURS[c.tour].name}`,
           price: cannotPay(game, c) ? 'berangan only' : `${c.cashless ? '🍌 ' : ''}${c.night ? '🌙 ' : ''}${bnd(quoteFor(c, docks))}`,
           off: !free || wet || cannotPay(game, c),
           act: () => void board(game, c.id, t),
@@ -1293,6 +1327,7 @@ function updateHud(prompt: string) {
   const metres = (i: number) => `${Math.max(10, Math.round(away(i) / 10) * 10)}\u00a0m`;
   /** The one line on what to do now. Empty: nothing to do. */
   let job = '';
+  let lens: Lens | null = null;
   /** What its arrow points at, if anywhere. */
   let aim: { x: number; z: number; look: '' | 'pickup' | 'race' | 'sos' | 'mine' } | null = null;
   const far = (x: number, z: number) => `${Math.max(10, Math.round(Math.hypot(boat.pos[0] - x, boat.pos[2] - z) / 10) * 10)}\u00a0m`;
@@ -1309,6 +1344,11 @@ function updateHud(prompt: string) {
   if (sos) {
     job = '🛟 Capsized! Open the phone and tap Rescue';
     prompt = '';
+  } else if (bird?.swim) {
+    const { down, breath } = bird.swim;
+    const next = victims()[0];
+    job = `🐊 Buaya 🩴 ${haul}${bestHaul ? ` (best ${bestHaul})` : ''} · ${down ? `🫧 ${Math.ceil(breath)} s of air` : next ? `${next.name} ${Math.max(1, Math.round(next.d))}\u00a0m` : 'nobody about'}`;
+    if (next) aim = { x: next.x, z: next.z, look: 'pickup' };
   } else if (bird) {
     job = `🐦 Flying · ${Math.round(bird.y)} m up · boat ${Math.round(Math.hypot(bird.x - boat.pos[0], bird.z - boat.pos[2]) / 10) * 10}\u00a0m`;
     aim = { x: boat.pos[0], z: boat.pos[2], look: '' };
@@ -1339,12 +1379,27 @@ function updateHud(prompt: string) {
     job = `Overboard! Come slowly · ${far(x, z)} · ${Math.max(0, Math.ceil(SWIM_TIME - (t - at)))}s`;
     aim = { x, z, look: 'sos' };
   } else if (sight) {
-    job = `📷 ${sight.name} · ${far(sight.x, sight.z)}`;
+    const c = game.aboard.find(touring)!;
+    const d = Math.hypot(boat.pos[0] - sight.x, boat.pos[2] - sight.z);
+    const n = c.pics ?? 0;
     aim = { x: sight.x, z: sight.z, look: '' };
+    if (sight.wild && !net && d < 60) {
+      const m = SHOTS[n].within;
+      const doing = !isUp(croc) ? '🫧 Gone under: stop and wait' : croc.wary >= SHY.easy ? '😨 He is uneasy: slower' : croc.mode !== 'look' ? '🪵 Is that a log?' : d > m ? `🐌 Slowly, to within ${m} m` : '📸 Hold still…';
+      job = `📷 ${n}/${SHOTS.length} · ${doing} · ${Math.round(d)}\u00a0m`;
+      lens = { k: croc.wary, face: croc.wary >= SHY.easy ? '😨' : croc.wary > 0.25 ? '👀' : '😌', note: `under ${Math.round(quiet(d) * 3.6)} km/h`, bad: croc.wary >= SHY.easy };
+    } else if (!sight.wild && d <= sight.r) {
+      const still = horizontalSpeed(boat) < PICTURES.still;
+      job = `📸 ${sight.name} · ${still ? 'hold still for the pictures' : 'stop here for pictures'}`;
+      lens = { k: (n + (c.film ?? 0) / PICTURES.each) / PICTURES.count, face: still ? '📸' : '🫨', note: `${n} of ${PICTURES.count}`, bad: !still };
+    } else job = `📷 ${sight.name} · ${far(sight.x, sight.z)}`;
   } else if (police) {
     const [next] = suspects();
-    job = next ? `🚓 On patrol · ${next.name} · ${far(...next.v.at)}` : '🚓 On patrol · all checked';
-    if (next) aim = { x: next.v.at[0], z: next.v.at[1], look: '' };
+    if (strayed() && (!next || Math.hypot(croc.x - boat.pos[0], croc.z - boat.pos[2]) < next.d)) {
+      job = `🐊 Si Buaya is out, by ${HAUNTS[croc.haunt].name} · ${far(croc.x, croc.z)}`;
+      aim = { x: croc.x, z: croc.z, look: '' };
+    } else job = next ? `🚓 On patrol · ${next.name} · ${far(...next.v.at)}` : '🚓 On patrol · all checked';
+    if (next && !aim) aim = { x: next.v.at[0], z: next.v.at[1], look: '' };
   } else if (fireman) {
     const next = alight();
     job = next ? `🚒 ${ownerOf(next.body)} is on fire · ${far(next.body.pos[0], next.body.pos[2])}` : '🚒 On call · no fires just now';
@@ -1367,17 +1422,18 @@ function updateHud(prompt: string) {
   }
   if (!prompt && !race && !sos && !ashore && !fishing.on && !panel && Math.hypot(boat.pos[0] - HOME_GATE.x, boat.pos[2] - HOME_GATE.z) < 28 && boat.vel[0] * (HOME.x - boat.pos[0]) + boat.vel[2] * (HOME.z - boat.pos[2]) > 0) prompt = 'Come in slowly beside the jetty to moor';
   if (!prompt && !race && !sos && !ashore && !fishing.on && !serving()) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
-  if (sos || bird) prompt = '';
+  if (sos || bird || shoot) prompt = '';
   else if (!prompt && !rescue && !traffic.tow && rig.fuel < tankOf(rig) * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
   else if (!prompt && !race && !rescue && !traffic.tow && rig.hull < HOLED) prompt = `🔧 Damaged hull. ${slowed()}. Free tow: phone > Rescue`;
   gauge('fuel', rig.fuel / tankOf(rig));
   gauge('hull', rig.hull / 100);
   const status = !net ? '' : connected ? `online${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}` : 'connecting…';
+  showLens(shoot ? null : lens);
   showMoney();
   const key = `${job}|${prompt}|${status}|${aim?.look}`;
   // Speed changes every frame, so it updates outside the change gate; the rest
   // only touches the DOM when a displayed value actually differs.
-  const kmh = Math.round((bird ? bird.speed : horizontalSpeed(boat)) * 3.6);
+  const kmh = Math.round((bird ? Math.abs(bird.speed) : horizontalSpeed(boat)) * 3.6);
   if (hud.speed && hud.speed.textContent !== String(kmh)) {
     hud.speed.textContent = String(kmh);
   }
@@ -1447,12 +1503,20 @@ function applyEvents(events: GameEvent[]) {
         receive(rig.berangan, { at: Date.now(), from: c.from, to: c.to, sen: e.fare, fee: e.fee });
         if (phonePage === 'berangan') paintBerangan();
       }
-      say(`"${c.soaked ? 'I am soaked!' : 'Terima kasih!'}" +${bnd(e.fare)}${c.cashless ? ` by berangan, less ${bnd(e.fee)}` : ''}`);
+      if (c.bomoh) bless();
+      say(`"${c.bomoh ? 'Buaya will leave you alone today 🧿' : c.robbed ? 'And my slipper?!' : c.soaked && c.hunted ? 'You saved me from the crocodile!' : c.soaked ? 'I am soaked!' : 'Terima kasih!'}" +${bnd(e.fare)}${c.cashless ? ` by berangan, less ${bnd(e.fee)}` : ''}`);
       saveCareer();
-    } else if (e.type === 'sight') say(`📷 Look: ${e.name}! ${e.left ? `${e.left} more to see` : `Now back to ${docks[c.to].name}`}`, 5);
+    } else if (e.type === 'picture') {
+      noise('click');
+      complain('picture', true, c);
+      if (e.sen) say(`📸 ${['Got him!', 'A good one!', 'What a close-up!'][e.n - 1]} +${bnd(e.sen)}${e.n === e.of ? (c.startled ? '' : ', and he never minded you') : `. Now within ${SHOTS[e.n].within} m`}`, 5);
+    } else if (e.type === 'sight') {
+      say(`📷 ${e.left ? `Lovely! ${e.left} more to see` : `Lovely! Now back to ${docks[c.to].name}`}`, 5);
+      if (e.portrait && !net) ask = { c, name: e.name, x: e.x, z: e.z };
+    }
     else if (e.type === 'rescued') {
-      say('Got them! Wet, cross, and paying half', 4);
-      complain('soaked', true, c);
+      say(c.robbed ? 'Got them! Wet, one slipper short, and paying half' : c.hunted ? '🐊 Snatched from his jaws! They will pay extra for that' : 'Got them! Wet, cross, and paying half', 4);
+      complain(c.robbed ? 'robbed' : 'soaked', true, c);
     }
     else if (e.type === 'lost') {
       game.score -= LOST_FINE;
@@ -1697,6 +1761,294 @@ function drawFires(dt: number) {
 function play(guns: THREE.Group[], { pos: [x, y, z] }: Pick<Body, 'pos'>, hot: boolean, dt: number) {
   for (const from of playHoses(guns, [x, y + 0.6, z])) splash.jet(from, [x, y + 0.4, z], hot, dt);
 }
+// --- Pictures (PORTRAIT in shared/tours.ts) ----------------------------------------
+interface Lens { k: number; face: string; note: string; bad: boolean }
+const lensBox = document.getElementById('lens')!;
+let lensWas = '';
+/** The bar under the job: how far they are with their pictures, or how uneasy the crocodile is. */
+function showLens(l: Lens | null): void {
+  const key = l ? `${l.k.toFixed(2)} ${l.face} ${l.note} ${l.bad}` : '';
+  if (key === lensWas) return;
+  lensWas = key;
+  lensBox.hidden = !l;
+  if (!l) return;
+  lensBox.classList.toggle('bad', l.bad);
+  document.getElementById('lens-face')!.textContent = l.face;
+  document.getElementById('lens-note')!.textContent = l.note;
+  document.getElementById('lens-bar')!.style.scale = `${Math.min(1, l.k).toFixed(2)} 1`;
+}
+/** They want a picture of themselves at the sight they have just seen. */
+let ask: { c: Customer; name: string; x: number; z: number } | null = null;
+/** Looking at one of them through the camera: good ones so far, tries, the face made now and until when; `after` is the look at the last one. */
+let shoot: { c: Customer; name: string; x: number; z: number; good: number; tries: number; face: string; until: number; sober: number; after: boolean } | null = null;
+const SMILE = '😁';
+const FACES: [string, string][] = [['😐', 'Ready…'], ['🥱', 'A yawn'], ['🤧', 'Bless you!'], ['😑', 'Eyes shut'], ['🫣', 'Hair in the way'], ['🗣️', 'Still talking']];
+const shootBox = document.getElementById('shoot')!;
+const [faceText, noteText, dots] = ['shoot-face', 'shoot-note', 'shoot-dots'].map((id) => document.getElementById(id)!);
+function pose(c: Customer): void {
+  if (!ask) return;
+  shoot = { ...ask, c, good: 0, tries: 0, face: '😐', until: t + 1.6, sober: 0, after: false };
+  ask = null;
+  noteText.textContent = 'Press when they smile 😁';
+  faceText.textContent = '😐';
+  dots.textContent = '⚪'.repeat(PORTRAIT.want);
+  shootBox.hidden = false;
+  document.body.classList.add('shooting');
+  letGo();
+}
+function endShoot(): void {
+  if (!shoot) return;
+  const { good, tries, c } = shoot;
+  shoot = null;
+  driver.visible = !mySwim && !ashore;
+  shootBox.hidden = true;
+  document.body.classList.remove('shooting');
+  const perfect = good === PORTRAIT.want && tries === good;
+  const sen = good * PORTRAIT.sen + (perfect ? PORTRAIT.perfect : 0);
+  c.extra = (c.extra ?? 0) + sen;
+  say(sen ? `🤳 ${perfect ? 'Every one perfect!' : good === PORTRAIT.want ? 'They love them!' : 'Well, some came out.'} +${bnd(sen)} on the fare` : '🤳 "Never mind, we have the memory"', 5);
+}
+function shutter(): void {
+  if (!shoot || shoot.after) return;
+  const hit = shoot.face === SMILE;
+  shoot.tries++;
+  if (hit) shoot.good++;
+  Object.assign(shoot, { after: true, until: t + 1.4 });
+  noise(hit ? 'win' : 'click');
+  shootBox.classList.remove('flash');
+  void shootBox.offsetWidth; // so that it starts again
+  shootBox.classList.add('flash');
+  noteText.textContent = hit ? 'A lovely one! 💛' : shoot.face === '😐' ? 'Too soon: nobody is smiling' : `${shoot.face} Oh no. Delete that one!`;
+  dots.textContent = '🟡'.repeat(shoot.good) + '⚪'.repeat(PORTRAIT.want - shoot.good);
+}
+document.getElementById('shoot-go')!.addEventListener('pointerdown', (e) => { e.preventDefault(); shutter(); });
+document.getElementById('shoot-go')!.addEventListener('click', (e) => { if (!e.detail) shutter(); }); // from a keyboard or a screen reader
+document.getElementById('shoot-quit')!.addEventListener('click', endShoot);
+const [seatAt, lensAt] = [new THREE.Vector3(), new THREE.Vector3()];
+function stepShoot(): void {
+  const gone = (c: Customer) => !game.aboard.includes(c) || race || helped() || capsized || !!myFire();
+  if (ask && (gone(ask.c) || Math.hypot(ask.x - boat.pos[0], ask.z - boat.pos[2]) > 60)) ask = null;
+  if (!shoot) return;
+  if (gone(shoot.c)) return endShoot();
+  if (t > shoot.until) {
+    if (shoot.after && (shoot.good === PORTRAIT.want || shoot.tries >= PORTRAIT.tries)) return endShoot();
+    shoot.after = false;
+    // A smile after one to three other faces, each a little shorter than the last.
+    const smile = shoot.face !== SMILE && (shoot.sober >= 3 || (shoot.sober > 0 && Math.random() < 0.45));
+    const [face, words] = smile ? [SMILE, 'NOW!'] : FACES.filter(([f]) => f !== shoot!.face)[Math.floor(Math.random() * (FACES.length - 1))];
+    Object.assign(shoot, { face, sober: smile ? 0 : shoot.sober + 1, until: t + (smile ? 1.15 - 0.12 * shoot.good : 0.8 + Math.random() * 0.8) });
+    faceText.textContent = face;
+    noteText.textContent = words;
+  }
+  // From the far side of them, so that the sight is behind; and they turn to the camera.
+  const rider = passengers.get(shoot.c.id);
+  if (!rider) return;
+  rider.root.getWorldPosition(seatAt);
+  const away = Math.atan2(seatAt.x - shoot.x, seatAt.z - shoot.z);
+  const [fx, , fz] = rotate(boat.q, [0, 0, 1]);
+  rider.root.rotation.y = away - Math.atan2(fx, fz);
+  lensAt.set(seatAt.x + Math.sin(away) * 2.3, seatAt.y + 0.85, seatAt.z + Math.cos(away) * 2.3);
+  camera.position.copy(lensAt);
+  camera.lookAt(seatAt.x, seatAt.y + 0.72, seatAt.z);
+  driver.visible = driver.getWorldPosition(new THREE.Vector3()).distanceTo(lensAt) > 1.3;
+}
+
+// --- Si Buaya (shared/croc.ts) ----------------------------------------------------
+// Offline only, like the rest of the traffic.
+const croc = newCroc();
+const buaya = buildBuaya();
+scene.add(buaya.root);
+/** Where he was last seen, for the map. */
+const sighted = { x: croc.x, z: croc.z };
+let hornAt = -9;
+/** When he was last called a log, and sen for seeing him home. */
+let blinked = -99;
+const ESCORT = 2000;
+/** The bomoh has spoken to him: until midnight he bothers nobody. */
+const BLESSED_KEY = 'water-taxi:bomoh';
+let blessed = Number(localStorage.getItem(BLESSED_KEY)) || 0;
+function bless(): void {
+  blessed = new Date().setHours(24, 0, 0, 0);
+  localStorage.setItem(BLESSED_KEY, String(blessed));
+}
+/** Someone ashore cries out. */
+let scream: { text: string; x: number; y: number; z: number; at: number } | null = null;
+const strayed = () => !net && !bird?.swim && croc.haunt !== 0;
+function seeHome(): void {
+  sendHome(croc);
+  splashAt(croc.x, croc.z, 5);
+  game.score += ESCORT;
+  saveCareer();
+  say(`🐊 Off home he goes, grumbling. +${bnd(ESCORT)}`, 5);
+}
+const onCrocTour = (c: Customer) => c.tour !== undefined && TOURS[c.tour].stops.some((s) => s.wild);
+function stepBuaya(input: BoatInput): void {
+  if (bird?.swim) return; // the player is him
+  const [x, z] = self();
+  const fan = game.aboard.find((c) => onCrocTour(c) && touring(c));
+  const bomoh = game.aboard.find((c) => c.bomoh);
+  const speed = horizontalSpeed(boat);
+  const free = !ashore && !bird;
+  const calm = !!bomoh || Date.now() < blessed;
+  const e = stepCroc(croc, {
+    boat: [x, z],
+    speed,
+    revs: free ? Math.abs(input.throttle) : 0,
+    idle: free && speed < 1 && game.docked === null && !fishing.on && !race && !helped() && !capsized && !myFire() && !serving(),
+    loud: free && (t - hornAt < 0.4 || (!fan && Math.abs(input.throttle) > 0.6 && speed > 3.5)),
+    guests: !!fan || police,
+    home: !!fan,
+    calm,
+    swimmers: game.overboard.filter((c) => !c.robbed).map((c) => ({ id: c.id, x: c.fell!.x, z: c.fell!.z })),
+    fish: fishing.fish(),
+  }, STEP);
+  const d = Math.hypot(croc.x - x, croc.z - z);
+  if (isUp(croc) && d < 60) [sighted.x, sighted.z] = [croc.x, croc.z];
+  if (fan && d > 150) waved.delete('shy');
+  if (fan && d < 95 && touring(fan) && TOURS[fan.tour!].stops[fan.stop ?? 0].wild && !waved.has('shy')) {
+    waved.add('shy');
+    say('🤫 Slow down now: he is shy. Come close bit by bit, and wait when he gets uneasy', 8);
+  }
+  if (!e) return;
+  const prey = game.overboard.find((c) => c.id === croc.prey);
+  if (e === 'blink' && !fan && t - blinked > 90) {
+    blinked = t;
+    say('👀 Did that log just blink?', 4);
+  } else if (e === 'sank') splashAt(croc.x, croc.z, 2);
+  else if (e === 'greets') {
+    if (bomoh) complain('bomoh', true, bomoh);
+    say('🐊 Si Buaya comes to say hello. He is in a good mood today', 5);
+  } else if (e === 'hunting' && prey) {
+    prey.hunted = true;
+    birds.flush(croc.x, croc.z);
+    say('🐊 Si Buaya heard the splash! Reach them first. The horn keeps him off for a while', 7);
+    complain('buaya', true);
+  } else if (e === 'stole' && prey) {
+    prey.robbed = true;
+    splashAt(croc.x, croc.z, 8);
+    noise('bite');
+    say('🩴 Ngap! He has a slipper, and he is very pleased with it', 5);
+  } else if (e === 'scared') {
+    splashAt(croc.x, croc.z, 5);
+    say('🐊 That scared him off. For now', 4);
+  } else if (e === 'spooked') {
+    splashAt(croc.x, croc.z, 6);
+    for (const c of game.aboard) if (onCrocTour(c)) c.startled = true;
+    say('🐊 You frightened him! Stop, wait quietly, and he will come up', 5);
+  } else if (e === 'stalks') {
+    birds.flush(croc.x, croc.z);
+    complain('buaya', true);
+    say('🐊 Something is following you… Sound the horn, or go!', 6);
+  } else if (e === 'bump') nudge(x - croc.x, z - croc.z);
+  else if (e === 'grab') fishing.snatched();
+}
+/** He knocks the boat, from below and to one side. */
+function nudge(dx: number, dz: number): void {
+  const d = Math.hypot(dx, dz) || 1;
+  const before: V3 = [...boat.vel];
+  const k = HULLS[rig.boat].jet ? 0.5 : 1;
+  boat.vel = [boat.vel[0] + (dx / d) * 1.3 * k, boat.vel[1] + 0.9 * k, boat.vel[2] + (dz / d) * 1.3 * k];
+  const side = rotate(boat.q, [1, 0, 0]);
+  boat.omega = v3.add(boat.omega, v3.scale(rotate(boat.q, [0, 0, 1]), (side[0] * dx + side[2] * dz > 0 ? -0.8 : 0.8) * k));
+  shake(before);
+  rig.hull = Math.max(1, rig.hull - 2);
+  splashAt(boat.pos[0] - (dx / d) * 1.4, boat.pos[2] - (dz / d) * 1.4, 7);
+  thud(3);
+  complain('buaya', true);
+  say('🐊 DUM! He wants you out of his water', 5);
+}
+
+/** Being him: slippers so far, the most ever, whom he has frightened lately, and until when the police look away. */
+const HAUL_KEY = 'water-taxi:selipar';
+let haul = 0;
+let bestHaul = Math.max(0, Math.floor(Number(localStorage.getItem(HAUL_KEY)) || 0));
+const wary = new Map<object, number>();
+let [snapped, pardoned] = [-9, 0];
+interface Victim { name: string; x: number; z: number; d: number; reach: number; fright: () => number }
+/** Whoever has slippers to lose, the nearest first. */
+function victims(): Victim[] {
+  const [x, z] = self();
+  const add = (name: string, key: object, [vx, vz]: readonly [number, number], reach: number, fright: () => number): Victim[] =>
+    t < (wary.get(key) ?? 0) ? [] : [{ name, x: vx, z: vz, d: Math.hypot(vx - x, vz - z), reach, fright: () => (wary.set(key, t + 40), fright()) }];
+  return [
+    ...traffic.taxis.filter((q) => q.crew.some((c) => c.phase === 'aboard')).flatMap((q) => add(q.v.name, q, q.v.at, 9, () => {
+      const { vel } = q.v.body;
+      q.v.body.vel = [vel[0] * 1.5, vel[1] + 0.8, vel[2] * 1.5];
+      banter.delete(q);
+      quip(q, 'buaya');
+      return q.crew.length;
+    })),
+    ...traffic.fishers.flatMap((f) => add('A fisherman', f, f.at, 9, () => {
+      cry(['Ikan ku! 🐟😭', 'Buaya mancuri! 🐊'], f.at[0], f.body.pos[1] + 3, f.at[1]);
+      return 1;
+    })),
+    ...docks.flatMap((k, i) => {
+      if (!game.waiting.some((c) => c.from === i)) return [];
+      const foot = onStair(i, 0);
+      return add(k.name, k, [foot.x, foot.z], 11, () => {
+        const top = waitPoint(i);
+        cry(TAUNTS.buaya, top.x, top.y + 1.8, top.z);
+        return scareOff(game, i, layouts, t) ? 1 : 0;
+      });
+    }),
+  ].sort((a, b) => a.d - b.d);
+}
+function cry(list: string[], x: number, y: number, z: number): void {
+  scream = { text: list[Math.floor(Math.random() * list.length)], x, y, z, at: t };
+}
+/** The jaws. From below, before anyone has seen him, they frighten twice as well. */
+function ngap(): void {
+  if (!bird?.swim || t - snapped < 0.7) return;
+  snapped = t;
+  const { swim } = bird;
+  const sudden = swim.up < 2.5;
+  swim.down = false;
+  noise('bite');
+  splashAt(bird.x + Math.sin(bird.yaw) * 2, bird.z + Math.cos(bird.yaw) * 2, sudden ? 9 : 5);
+  const [v] = victims();
+  if (!v || v.d > v.reach) return say(v ? `Ngap! Nothing but water. ${v.name} is ${Math.round(v.d)} m away` : 'Ngap! Nothing but water', 2);
+  const got = v.fright() * (sudden ? 2 : 1);
+  haul += got;
+  if (haul > bestHaul) localStorage.setItem(HAUL_KEY, String((bestHaul = haul)));
+  say(`🩴 +${got}${sudden ? ' Surprise! Double!' : ''} ${v.name} will not forget that`, 3);
+}
+function submerge(): void {
+  const s = bird?.swim;
+  if (!bird || !s) return;
+  if (!s.down && s.breath < 3) return say('Breathe first', 2);
+  s.down = !s.down;
+  splashAt(bird.x, bird.z, 3);
+}
+/** The player's own swimming, and the police, who take half of what he has when they see him. */
+function stepPaddle(b: Bird, dt: number, throttle: number, steer: number): void {
+  const swim = b.swim!;
+  stepSwim(b, swim, throttle, steer, dt);
+  b.y = waterAt(b.x, b.z, sea, wake, 0).height;
+  if (Math.hypot(b.x - boat.pos[0], b.z - boat.pos[2]) > 30) waved.delete('perch');
+  if (swim.depth > 0.5 || t < pardoned || !haul || !traffic.police.some((v) => Math.hypot(v.at[0] - b.x, v.at[1] - b.z) < 13)) return;
+  pardoned = t + 15;
+  const lost = Math.ceil(haul / 2);
+  haul -= lost;
+  say(`🚓 Polis Marin saw you! They take back ${lost} slipper${lost > 1 ? 's' : ''}. Dive!`, 5);
+}
+let [lids, gape] = [0, 0];
+function drawBuaya(dt: number, day: number): void {
+  const swim = bird?.swim;
+  const at = swim ? bird! : croc;
+  const near = !net && Math.hypot(at.x - camera.position.x, at.z - camera.position.z) < 240;
+  buaya.root.visible = near && !(swim && eyes);
+  if (!near) return;
+  const loot = swim ? haul > 0 : croc.loot > 0;
+  const depth = swim ? swim.depth : croc.depth;
+  const bites = swim ? t - snapped < 0.5 : croc.mode === 'hooked' || croc.loot > 13;
+  lids += ((swim || croc.mode !== 'log' ? 1 : 0) - lids) * (1 - Math.exp(-dt * 6));
+  gape += ((bites ? 0.55 + 0.45 * Math.sin(t * 13) : loot ? 0.16 : 0) - gape) * (1 - Math.exp(-dt * 16));
+  const water = waterAt(at.x, at.z, sea, wake, 0).height;
+  buaya.pose({ x: at.x, z: at.z, yaw: at.yaw, roll: swim ? bird!.roll : 0, depth, speed: Math.abs(at.speed), eyes: lids, jaws: gape, loot }, water, t, day);
+  // Bubbles give him away.
+  if (depth > 0.15 && Math.random() < dt * 9) splash.drop(at.x + (Math.random() - 0.5) * 0.7, water + 0.03, at.z + (Math.random() - 0.5) * 0.7, 0, 0.5, 0, 0.12 + Math.random() * 0.14, 0.7);
+}
+
 /** What the last step did to those aboard: they sway, then lose their hold, then go. */
 function shake(before: V3): void {
   const was = grip.lost;
@@ -3780,7 +4132,9 @@ const tuneBtn = document.getElementById('tune-btn')!;
 const hornBtn = document.getElementById('horn-btn')!;
 function horn(): void {
   startAudio();
+  if (bird?.swim) return ngap();
   if (bird || ashore) return;
+  hornAt = t;
   if (serving()) return setSiren(!siren);
   if (audio && !muted) honk(audio.ctx);
 }
@@ -3810,12 +4164,16 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (fishing.on && !phonePage) stopFishing();
+    if (shoot && !phonePage) endShoot();
     openPhone(null);
   }
   else if (promptOpen || document.activeElement?.tagName === 'INPUT') return;
   else if (e.code === 'KeyH' && !e.repeat) horn();
   else if (e.code === 'KeyL' && !e.repeat && serving() && !bird && !ashore) lampSwitch.act();
-  else if (e.code === 'KeyJ' && !e.repeat && fireman && !bird && !ashore) hosing = !hosing;
+  else if (bird?.swim && (e.code === 'Space' || e.code === 'KeyJ')) {
+    e.preventDefault();
+    if (!e.repeat) (e.code === 'KeyJ' ? submerge : ngap)();
+  } else if (e.code === 'KeyJ' && !e.repeat && fireman && !bird && !ashore) hosing = !hosing;
   else if (e.code === 'KeyN' && !e.repeat) nextTune();
   else if (e.code === 'KeyV' && !e.repeat) toggleEyes();
   else if (crew && (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp')) {
@@ -3823,7 +4181,10 @@ addEventListener('keydown', (e) => {
     if (!e.repeat) beatDrum();
   } else if (crew && (e.code === 'KeyQ' || e.code === 'KeyE')) changePace(e.code === 'KeyE' ? 1 : -1);
   else if (e.code === 'KeyF' && !e.repeat) toggleFishing();
-  else if (e.code === 'Space' && fishing.on) {
+  else if (e.code === 'Space' && shoot) {
+    e.preventDefault();
+    if (!e.repeat) shutter();
+  } else if (e.code === 'Space' && fishing.on) {
     e.preventDefault(); // or it presses whichever button was last tapped
     if (!e.repeat && !caught) fishing.press(true);
   } else if (e.code === 'KeyM') toggleMap();
@@ -3883,6 +4244,11 @@ if (import.meta.env.DEV) {
     openPhone,
     become,
     bird: () => bird,
+    croc,
+    ngap,
+    submerge,
+    askPortrait(c: Customer) { ask = { c, name: 'test', x: boat.pos[0] + 30, z: boat.pos[2] }; },
+    shoot: () => shoot,
     taxi,
     traffic,
     rain(k: number) {
@@ -3963,7 +4329,7 @@ function tick(input: BoatInput) {
   if (!race && !onRope) holdStair(boat, docks, input.throttle, STEP);
   // Tied up while she is worked on or waits for fuel with an empty tank, and on her anchor while someone fishes.
   // ponytail: online the server moves her, so there she drifts; upgrade path is an `anchor` flag in the input message.
-  if ((phonePage === 'boat' && !input.throttle) || ((fishing.on || bird) && !net) || (rig.fuel <= 0 && !onRope && serviceAt(boat.pos[0], boat.pos[2], 0)?.kind === 'fuel')) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
+  if ((phonePage === 'boat' && !input.throttle) || ((fishing.on || bird || shoot) && !net) || (rig.fuel <= 0 && !onRope && serviceAt(boat.pos[0], boat.pos[2], 0)?.kind === 'fuel')) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
   containBoat(boat);
   capsized = isCapsized(boat) ? capsized + STEP : 0;
   if (!((boat.air ?? 0) > 0.08)) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
@@ -3980,9 +4346,11 @@ function tick(input: BoatInput) {
     meetPolice();
     stepMyFire();
     stepFireman();
+    stepBuaya(input);
   }
+  game.croc = !net;
   const { pos } = boat;
-  applyEvents([...stepTours(game, pos[0], pos[2]), ...stepOverboard(game, pos[0], pos[2], capsized ? Infinity : horizontalSpeed(boat), t)]);
+  applyEvents([...stepTours(game, pos[0], pos[2], horizontalSpeed(boat), STEP, net ? undefined : { x: croc.x, z: croc.z, up: isUp(croc) && croc.mode === 'look', easy: croc.wary < SHY.easy }), ...stepOverboard(game, pos[0], pos[2], capsized ? Infinity : horizontalSpeed(boat), t)]);
   if (rescue && t > rescue.at) {
     const { kind } = rescue;
     rescue = null;
@@ -4097,7 +4465,8 @@ const fishing = makeFishing({
   splash: (x, z, force) => splashAt(x, z, force),
   rod: () => (rig.style.props.includes('rods') ? 1.25 : 1),
   sound: noise,
-  landed(what) {
+  landed(what, croc) {
+    if (croc) say('🐊 He let go, and left a tooth behind!', 5);
     caught = { what, news: enter(rig.hoard, what) };
     saveCareer();
   },
@@ -4114,7 +4483,7 @@ function fishingBlocked(): string {
 }
 function toggleFishing(): void {
   if (fishing.on) return stopFishing();
-  if (bird) return say('Birds fish without a rod');
+  if (bird) return say(bird.swim ? 'You are the one who bites' : 'Birds fish without a rod');
   if (orbitWas) return;
   const why = fishingBlocked() || (rig.hoard.basket.length >= basketOf(rig) ? 'Your basket is full: sell at Tamu Kianggeh, or take it home' : '');
   if (why) return say(why, 4);
@@ -4296,7 +4665,7 @@ function setSiren(on: boolean): void {
 interface Control { icon: string; label: string; short?: string; key?: string; on?: () => boolean; act: () => void }
 const back = (label: string, act: () => void): Control => ({ icon: '🛶', label, short: 'My boat', act });
 const lampSwitch: Control = { icon: '💡', label: 'Lights', key: 'L', on: () => lampsOn, act: () => { lampsOn = !lampsOn; if (!lampsOn) siren = false; } };
-const MODES: Record<'taxi' | 'police' | 'fire' | 'bird' | 'jetski' | 'regatta', { name: string; note?: string; up: string; down: string; controls: Control[] }> = {
+const MODES: Record<'taxi' | 'police' | 'fire' | 'bird' | 'croc' | 'jetski' | 'regatta', { name: string; note?: string; up: string; down: string; controls: Control[] }> = {
   taxi: { name: '', up: 'Go', down: 'Back', controls: [] },
   police: { name: '🚓 Police boat', up: 'Go', down: 'Back', controls: [
     { icon: '🚨', label: 'Siren', key: 'H', on: () => siren, act: () => horn() },
@@ -4310,6 +4679,11 @@ const MODES: Record<'taxi' | 'police' | 'fire' | 'bird' | 'jetski' | 'regatta', 
     back('Off duty', () => become('taxi')),
   ] },
   bird: { name: '🐦 Bird', up: 'Climb', down: 'Dive', controls: [back('Back to my boat', () => land())] },
+  croc: { name: '🐊 Si Buaya', note: 'Dive, come up beside them, and Ngap!', up: 'Swim', down: 'Back', controls: [
+    { icon: '😬', label: 'Ngap!', key: 'Space', act: () => ngap() },
+    { icon: '🫧', label: 'Dive', key: 'J', on: () => !!bird?.swim?.down, act: () => submerge() },
+    back('Back to my boat', () => land()),
+  ] },
   jetski: { name: '🌊 Jet ski', note: 'Hit ramps straight, land upright', up: 'Go', down: 'Back', controls: [] },
   regatta: { name: '🥁 Regatta perahu', note: 'Paddled: no engine', up: 'Paddle', down: 'Back', controls: [] },
 };
@@ -4319,7 +4693,7 @@ if (isTouch) document.getElementById('toots')!.prepend(modeList); // under the t
 let modeShown = '';
 function showMode(): void {
   const { jet, paddled } = HULLS[rig.boat];
-  const mode = bird ? 'bird' : police ? 'police' : fireman ? 'fire' : jet ? 'jetski' : paddled ? 'regatta' : 'taxi';
+  const mode = bird ? (bird.swim ? 'croc' : 'bird') : police ? 'police' : fireman ? 'fire' : jet ? 'jetski' : paddled ? 'regatta' : 'taxi';
   const { name, note = '', up, down, controls } = MODES[mode];
   const hidden = !name || (!!ashore && !bird) || (!!race && !controls.length) || !!orbitWas;
   const key = `${mode} ${hidden} ${controls.map((c) => c.on?.())}`;
@@ -4348,12 +4722,18 @@ function showMode(): void {
 /** Why he cannot be anything else just now, or ''. Back to being a boatman always works. */
 function roleBlocked(role: Role): string {
   if (role === 'taxi') return '';
+  if (role === 'croc' && net) return 'nda bulih masa main sama kawan';
   if (race || roomRace?.racers.some(([id]) => id === myId)) return 'nanti dulu, habiskan lumba atu';
   if (helped() || capsized || myFire() || game.overboard.length) return 'nanti dulu, selamatkan urang dulu';
   return game.aboard.length || game.moving.some((c) => c.phase === 'boarding' || c.phase === 'unloading') ? 'hantar penumpang mu dulu' : '';
 }
 function become(role: Role): void {
-  if (role === 'bird') return fly();
+  if (role === 'bird' || role === 'croc') {
+    const swim = role === 'croc';
+    if (bird && !!bird.swim === swim) return;
+    land();
+    return fly(swim);
+  }
   land();
   if (serving()) giveBack();
   police = fireman = hosing = false;
@@ -4374,25 +4754,34 @@ function become(role: Role): void {
 }
 /** The view as it was before he flew. */
 let perched = { distance: 0, home: 0, minDistance: 0, maxDistance: 0 };
-function fly(): void {
+function fly(swim = false): void {
   if (bird) return;
   stopFishing();
   setEyes(false);
   const { minDistance, maxDistance } = orbitControl.limits;
   perched = { distance: orbit.distance, home: orbitControl.home.distance, minDistance, maxDistance };
   const [x, y, z] = ashore ? walker.root.position.toArray() : boat.pos;
-  bird = takeOff(x, y + 6, z, camHeading);
-  Object.assign(orbit, { yaw: 0, pitch: 0.25, distance: 6 });
+  bird = swim ? { ...takeOff(croc.x, 0, croc.z, (camHeading = croc.yaw)), pitch: 0, speed: 0, swim: newSwim() } : takeOff(x, y + 6, z, camHeading);
+  Object.assign(orbit, { yaw: 0, pitch: swim ? 0.36 : 0.25, distance: swim ? 11 : 6 });
   Object.assign(orbitControl.limits, { minDistance: 3, maxDistance: 40 });
-  orbitControl.home.distance = 6;
+  orbitControl.home.distance = orbit.distance;
   driver.visible = false;
   waved.add('perch'); // not while he is just leaving
   document.body.classList.remove('ashore');
+  if (swim) {
+    haul = 0;
+    return say('🐊 You are Si Buaya! Dive, come up beside a taxi or a stair, and Ngap! Every slipper counts. Mind the police', 8);
+  }
   say(isTouch ? '🐦 You are a bird! Throttle up climbs, down dives; steer to turn' : '🐦 You are a bird! W climbs, S dives, A and D turn', 7);
 }
 /** Back to where he left his body: his boat, or his house. */
 function land(): void {
   if (!bird) return;
+  if (bird.swim) { // the other one carries on from there
+    Object.assign(croc, { x: bird.x, z: bird.z, yaw: bird.yaw, haunt: 0 });
+    flee(croc);
+    if (haul) say(`🐊 ${haul} slipper${haul > 1 ? 's' : ''}! Your best is ${bestHaul}`, 5);
+  }
   bird = null;
   kite.root.visible = false;
   setEyes(false);
@@ -4450,7 +4839,8 @@ function aimCamera(heading: number): void {
     return orbitCamera(camera, eyeAt, camHeading + orbit.yaw, orbitWas ? Math.max(0.05, orbit.pitch) : orbit.pitch, orbit.distance * roomy);
   }
   level.setFromAxisAngle(UP, facing);
-  if (bird) eyeAt.set(0, 0.2, 0.5).applyQuaternion(level).add(kite.root.position);
+  if (bird?.swim) eyeAt.set(0, 0.55, 1.3).applyQuaternion(level).add(buaya.root.position);
+  else if (bird) eyeAt.set(0, 0.2, 0.5).applyQuaternion(level).add(kite.root.position);
   else if (afoot) eyeAt.set(0, 1.58, 0.1).applyQuaternion(level).add(walker.root.position);
   else {
     const [x, y, z] = helmOf(rig.boat);
@@ -4474,10 +4864,11 @@ function frame() {
   const waiting = race !== null && race.t < 0; // for the starting signal
   const throttle = waiting ? 0 : crew ? pull(crew) : keyThrottle !== 0 ? keyThrottle : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
   const steer = keySteer !== 0 ? keySteer : touchInput.steer;
-  const input = ashore || bird || fishing.on ? helm(0, 0) : helm(throttle, steer);
-  if (bird) stepFlight(bird, dt, throttle, steer);
+  const input = ashore || bird || fishing.on || shoot ? helm(0, 0) : helm(throttle, steer);
+  if (bird?.swim) stepPaddle(bird, dt, throttle < 0 ? throttle / -BOAT.reverse : throttle, steer);
+  else if (bird) stepFlight(bird, dt, throttle, steer);
   else if (ashore && !fishing.on) stepAshore(ashore, dt, throttle, steer);
-  pumpInput({ throttle: input.throttle, steer: fishing.on || bird ? 0 : steer });
+  pumpInput({ throttle: input.throttle, steer: fishing.on || bird || shoot ? 0 : steer });
   updateAudio(input.throttle, horizontalSpeed(boat));
 
   // The boat is always simulated here, so it answers the helm at once. Online, the server
@@ -4541,9 +4932,11 @@ function frame() {
   stepFishing(dt, caught ? 0 : keySteer || sticks.walk.x);
 
   aimCamera(heading);
+  stepShoot();
   home.update(camera.position, (x, z) => waterAt(x, z, sea, wake, 0));
   stirMonkeys(sea, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], day);
-  drawBirds(sea, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], day);
+  drawBuaya(dt, day);
+  birds.draw(sea, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], day);
   drawShow(dt);
   if (devEye) {
     camera.position.set(...devEye[0]);

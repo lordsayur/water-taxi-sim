@@ -1,8 +1,9 @@
+import type { Swim } from './croc';
 import { WORLD_CENTER } from './islands';
 
 // Flying as a bird (Mama's "mau burung"): always onward, up and down, and banking into turns.
 
-export interface Bird { x: number; y: number; z: number; yaw: number; pitch: number; roll: number; speed: number }
+export interface Bird { x: number; y: number; z: number; yaw: number; pitch: number; roll: number; speed: number; /** Not a bird at all, but the crocodile (stepSwim in shared/croc.ts). */ swim?: Swim }
 /** Metres: how high, how far from the world's middle, and how close to what is below. */
 export const SKY = { top: 120, reach: 610, clear: 1.2 };
 

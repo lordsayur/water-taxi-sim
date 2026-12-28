@@ -1,17 +1,18 @@
 // Mama, in the phone's Messages. Cheats: ask her for money ("ma mintaku 100") and she gives it; say
-// what you want to be ("mau pulis", "mau bomba", "mau burung", "mau menambang") and you are.
+// what you want to be ("mau pulis", "mau bomba", "mau burung", "mau buaya", "mau menambang") and you are.
 
 /** Most she gives at once, in B$: a longer number would be more than the saved career can hold. */
 const PURSE = 1e9;
 
 import type { ShowKind } from '../shared/shows';
 
-export type Role = 'taxi' | 'police' | 'fire' | 'bird';
+export type Role = 'taxi' | 'police' | 'fire' | 'bird' | 'croc';
 const WISHES: [RegExp, Role, string][] = [
   [/pulis/i, 'police', 'ok, jaga sungai bisai-bisai'],
   [/bomba/i, 'fire', 'ok, siram bisai-bisai, jangan tah luan basah'],
   [/menambang/i, 'taxi', 'ok, menambang tah balik'],
   [/burung/i, 'bird', 'ok, jangan tarabang jauh-jauh'],
+  [/buaya/i, 'croc', 'ok, jangan makan urang ah. Selipar saja'],
 ];
 
 const SHOWS: [RegExp, ShowKind, string][] = [

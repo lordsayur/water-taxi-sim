@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AREAS, CATCHES, FLIGHT, THROW, areaAt, bite, cast, stepLine, strike, type Line, type LineEvent, type Thing } from '../shared/fishing';
+import { AREAS, CATCHES, FLIGHT, THROW, areaAt, bite, cast, fights, snatch, stepLine, strike, type Line, type LineEvent, type Thing } from '../shared/fishing';
 import { wet } from '../shared/home';
 import type { Person } from './people';
 import { PAINT, Solid } from './solid';
@@ -18,7 +18,7 @@ interface Needs {
   rod: () => number;
   sound: (what: 'click' | 'plop' | 'nibble' | 'bite' | 'snap' | 'win') => void;
   /** Something has been landed. */
-  landed: (what: Thing) => void;
+  landed: (what: Thing, croc: boolean) => void;
 }
 
 const GRIP = new THREE.Vector3(0, 1.02, 0.42);
@@ -130,22 +130,23 @@ export function makeFishing({ scene, who, surface, splash, rod, sound, landed }:
   button.addEventListener('contextmenu', (e) => e.preventDefault());
 
   const ENDS: Partial<Record<LineEvent, string>> = { missed: 'Too late: it took the bait and left', snapped: 'The line snapped! Let go of the button when the bar turns red', slipped: 'It got off the hook. Keep the line tight' };
+  const pullOf = (l: Line) => (l.croc ? 1.4 : CATCHES[l.what.k].pull);
   function happened(e: LineEvent): void {
     if (e === 'plop') sound('plop'), splash(at.x, at.z, 2.2);
     if (e === 'nibble') sound('nibble'), (dip = 0.35), buzz(20);
     if (e === 'bite') sound('bite'), splash(at.x, at.z, 3), buzz([70, 50, 70]);
-    if (e === 'run') splash(at.x, at.z, 2 + 4 * CATCHES[line!.what.k].pull), buzz(35);
+    if (e === 'run') splash(at.x, at.z, 2 + 4 * pullOf(line!)), buzz(35);
     if (ENDS[e]) {
       if (e === 'snapped') sound('snap'), buzz(150);
-      tell(ENDS[e]!, 4);
+      tell(line?.croc ? 'Si Buaya got away with your fish! 🐊' : ENDS[e]!, 4);
       wind();
     }
     if (e === 'landed') {
-      const { what } = line!;
+      const { what, croc = false } = line!;
       splash(at.x, at.z, 3);
       sound('win');
       wind();
-      landed(what);
+      landed(what, croc);
     }
   }
 
@@ -158,10 +159,11 @@ export function makeFishing({ scene, who, surface, splash, rod, sound, landed }:
     else if (l?.phase === 'bite') [doing, tip_, k, look] = ['PULL!', 'A bite! Press now', 1, 'bite'];
     else if (l) {
       k = Math.min(1, l.tension);
-      look = l.tension > 0.88 ? 'tight' : CATCHES[l.what.k].sort === 'fish' && l.tension < 0.22 ? 'slack' : 'good';
+      look = l.tension > 0.88 ? 'tight' : fights(l) && l.tension < 0.22 ? 'slack' : 'good';
       doing = reel ? 'Reeling' : 'Hold to reel';
-      const pull = l.runs ? `${l.runs < 0 ? '👉 It runs left: lean right' : '👈 It runs right: lean left'}` : CATCHES[l.what.k].sort === 'fish' ? 'It is resting: reel it in' : 'Heavy, and it does not fight…';
+      const pull = l.runs ? `${l.runs < 0 ? '👉 It runs left: lean right' : '👈 It runs right: lean left'}` : fights(l) ? 'It is resting: reel it in' : 'Heavy, and it does not fight…';
       tip_ = look === 'tight' ? '⚠️ Too tight: let go of the button' : pull;
+      if (l.croc) tip_ = `🐊 ${tip_}`;
       tip_ += ` · ${Math.max(1, Math.round(l.far))} m`;
     }
     if (since < stays && (!l || (l.phase === 'fight' && look === 'good')) && drawn === null) tip_ = said;
@@ -177,6 +179,16 @@ export function makeFishing({ scene, who, surface, splash, rod, sound, landed }:
   return {
     get on() { return on; },
     line: () => line,
+    /** Where the hook is, with a fish on it for the crocodile to come for, or with him on it. */
+    fish: (): [number, number] | null => (line?.phase === 'fight' && fights(line) && (line.croc || line.t > 2) ? [at.x, at.z] : null),
+    snatched(): void {
+      if (line?.phase !== 'fight') return;
+      snatch(line);
+      splash(at.x, at.z, 8);
+      sound('bite');
+      buzz([90, 40, 160]);
+      tell('Si Buaya has your fish! Pull! 🐊', 2);
+    },
     press,
     start(): void {
       if (on) return;
@@ -248,7 +260,7 @@ export function makeFishing({ scene, who, surface, splash, rod, sound, landed }:
         }
         p.needsUpdate = true;
         if (now.phase === 'fight') {
-          if (now.runs && Math.random() < dt * 5 * CATCHES[now.what.k].pull) splash(at.x, at.z, 1.5);
+          if (now.runs && Math.random() < dt * 5 * pullOf(now)) splash(at.x, at.z, 1.5);
           // The reel ticks: in when wound, out when it runs.
           clicks += dt * (reel ? 14 : now.runs ? 20 : 0);
           if (clicks > 1) clicks = 0, sound('click');

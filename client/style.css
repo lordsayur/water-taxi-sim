@@ -795,6 +795,142 @@ body.touch #minimap {
   color: #ff9a5c;
 }
 
+/* Under the job at a sight: how far they are with their pictures, or how uneasy the crocodile is. */
+#lens {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0.8rem;
+  border-radius: 999px;
+  background: rgba(7, 24, 36, 0.62);
+  color: #eef4f8;
+  font: 700 13px/1.2 var(--type);
+}
+#lens[hidden] {
+  display: none;
+}
+#lens-note {
+  white-space: nowrap;
+}
+#lens i {
+  flex: 0 1 7rem;
+  width: 7rem;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: rgba(4, 14, 22, 0.75);
+}
+#lens b {
+  display: block;
+  height: 100%;
+  background: #57c97a;
+  transform-origin: left;
+}
+#lens.bad b {
+  background: #ff5a4a;
+}
+/* Taking the tourists' picture: the frame, the face they are making, and the shutter. */
+#shoot {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+#shoot[hidden],
+body.shooting :is(#hud, #toots, #touch, #minimap, #hud-speed, #sky-btn, #picker, #phone-btn) {
+  display: none !important;
+}
+#shoot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+}
+#shoot.flash::after {
+  animation: flash 0.45s ease-out;
+}
+@keyframes flash {
+  from { opacity: 0.85; }
+}
+#shoot-frame i {
+  position: absolute;
+  width: 2.6rem;
+  height: 2.6rem;
+  border: 3px solid #fff;
+  opacity: 0.85;
+}
+#shoot-frame i:nth-child(1) { top: 12%; left: 14%; border-width: 3px 0 0 3px; }
+#shoot-frame i:nth-child(2) { top: 12%; right: 14%; border-width: 3px 3px 0 0; }
+#shoot-frame i:nth-child(3) { bottom: 24%; left: 14%; border-width: 0 0 3px 3px; }
+#shoot-frame i:nth-child(4) { bottom: 24%; right: 14%; border-width: 0 3px 3px 0; }
+#shoot-card {
+  position: absolute;
+  top: calc(0.8rem + env(safe-area-inset-top));
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 13rem;
+  padding: 0.4rem 0.9rem;
+  border-radius: 1.2rem;
+  background: rgba(7, 24, 36, 0.8);
+  color: #eef4f8;
+  font: 700 15px/1.3 var(--type);
+}
+#shoot-card > span:last-child {
+  display: grid;
+}
+#shoot-face {
+  font-size: 40px;
+  line-height: 1.1;
+}
+#shoot button {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(1.2rem + env(safe-area-inset-bottom));
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+#shoot-go {
+  left: 50%;
+  translate: -50% 0;
+  width: 5.2rem;
+  height: 5.2rem;
+  background: var(--gold);
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.85);
+  font-size: 34px;
+}
+#shoot-quit {
+  left: calc(50% + 4.6rem);
+  width: 3rem;
+  height: 3rem;
+  background: rgba(7, 24, 36, 0.8);
+  color: #fff;
+  font-size: 18px;
+}
+
+/* Held sideways the shutter is under the right thumb, clear of the faces. */
+@media (max-height: 480px) {
+  #shoot-go {
+    left: auto;
+    right: calc(1.4rem + env(safe-area-inset-right));
+    translate: none;
+  }
+  #shoot-quit {
+    left: calc(1.4rem + env(safe-area-inset-left));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #shoot.flash::after {
+    animation: none;
+  }
+}
+
 /* Up until the first frame: the village is downloading and its shaders compiling. Everything
    that moves here is a transform, which keeps going while the page itself is busy. */
 #loading {
@@ -1346,7 +1482,7 @@ body.yard :is(#sky-btn, #hud, #toots, #picker, #guide, #touch, #minimap, #hud-sp
   color: var(--ink);
 }
 body:is(.yard, .fishing) #mode,
-body[data-mode='bird'] :is(#horn-btn, #fish-btn, #tune-btn),
+body:is([data-mode='bird'], [data-mode='croc']) :is(#horn-btn, #fish-btn, #tune-btn),
 body:is([data-mode='police'], [data-mode='fire']) #horn-btn,
 body:is([data-mode='police'], [data-mode='fire']):not(.ashore) #fish-btn,
 body:is([data-mode='jetski'], [data-mode='regatta']) #fish-btn {

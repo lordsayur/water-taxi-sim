@@ -16,7 +16,16 @@ export const ISLANDS: Collider[] = [
   { x: 340, z: -60, r: 14 },
   { x: 500, z: -230, r: 22 },
   { x: 440, z: 330, r: 16 },
+  // Paya Bakau, the mangrove swamp where the crocodile lives (shared/croc.ts): thickets round a pool, open to the west.
+  { x: 179, z: -154, r: 10 },
+  { x: 213, z: -150, r: 11 },
+  { x: 235, z: -174, r: 10 },
+  { x: 230, z: -207, r: 11 },
+  { x: 200, z: -222, r: 10 },
+  { x: 173, z: -212, r: 9 },
 ];
+/** The middle of its pool. */
+export const SWAMP = { x: 200, z: -186 };
 
 /** Jong Batu, the rock like a sinking ship: 20 m by 15 m in life. Its photographed side (+z before
  * `yaw`) looks north-east, to the city and the Kampong. `light` is the river light beside it.
