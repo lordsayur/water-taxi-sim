@@ -1485,7 +1485,7 @@ body:is(.yard, .fishing) #mode,
 body:is([data-mode='bird'], [data-mode='croc']) :is(#horn-btn, #fish-btn, #tune-btn),
 body:is([data-mode='police'], [data-mode='fire']) #horn-btn,
 body:is([data-mode='police'], [data-mode='fire']):not(.ashore) #fish-btn,
-body:is([data-mode='jetski'], [data-mode='regatta']) #fish-btn {
+body:is([data-mode='jetski'], [data-mode='regatta'], [data-mode='air']) #fish-btn {
   display: none;
 }
 /* By touch they are small tiles in the row above the steering (#toots), clear of the throttle and the news. */

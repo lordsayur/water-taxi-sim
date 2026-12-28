@@ -1,6 +1,6 @@
 import { NO_CASH, feeOn } from './berangan';
 import type { Dock } from './docks';
-import { PICTURES, PORTRAIT, SHOTS, TOURS, UNSEEN_BONUS } from './tours';
+import { ALOFT, PICTURES, PORTRAIT, SHOTS, TOURS, UNSEEN_BONUS } from './tours';
 
 /** Seats on the standard boat. */
 export const MAX_ABOARD = 4;
@@ -72,6 +72,8 @@ export interface Customer {
   tour?: number;
   /** Next sight of the tour. */
   stop?: number;
+  /** Has been up in the seaplane: tourists pay for that. */
+  flown?: boolean;
   /** Pictures taken at this stop, and seconds into the next one. */
   pics?: number;
   film?: number;
@@ -131,6 +133,8 @@ export interface GameState {
   croc: boolean;
   /** It is night by the real clock, whatever hour the river is showing. */
   night: boolean;
+  /** The boat is in the air. */
+  aloft: boolean;
   /** Passengers this boat can take. */
   seats: number;
   nextId: number;
@@ -159,9 +163,9 @@ const tripMetres = (c: Customer, docks: Dock[]): number => {
 };
 
 /** The agreed fare in sen (NIGHT.pay times as much after dark): B$1 plus B$0.50 per 100 m between the two Tambings, or for a tour
- * B$30 plus B$8 per 100 m round the sights. */
+ * B$30 plus B$8 per 100 m round the sights. Tourists who have flown pay ALOFT.fare times that. */
 export function quoteFor(c: Customer, docks: Dock[]): number {
-  const k = c.night ? NIGHT.pay : 1;
+  const k = (c.night ? NIGHT.pay : 1) * (c.tourist && c.flown ? ALOFT.fare : 1);
   if (c.tour !== undefined) return round10(k * (3000 + 8 * tripMetres(c, docks)));
   return round10(k * (100 + 5 * tripMetres(c, docks)));
 }
@@ -290,6 +294,7 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
     cashless: false,
     croc: false,
     night: false,
+    aloft: false,
     seats: MAX_ABOARD,
     nextId: 1,
     docked: null,
@@ -455,9 +460,10 @@ export function scareOff(g: GameState, dock: number, layouts: DockLayout[], now:
   return c;
 }
 
-/** Tourists aboard at a sight take their pictures, while the boat, at (x, z) doing `speed`, lies still enough. A `wild` one is
+/** Tourists aboard at a sight take their pictures, while the boat, at (x, z) doing `speed`, lies still enough, or from the air as she passes. A `wild` one is
  * where `beast` is: there they want closer and closer ones, while he is up and `easy`; without one, its usual place will do. */
 export function stepTours(g: GameState, x: number, z: number, speed: number, dt: number, beast?: { x: number; z: number; up: boolean; easy: boolean }, random = Math.random): GameEvent[] {
+  if (g.aloft) for (const c of g.aboard) c.flown = true;
   return g.aboard.filter(touring).flatMap((c): GameEvent[] => {
     const { stops } = TOURS[c.tour!];
     const s = stops[c.stop ?? 0];
@@ -468,12 +474,12 @@ export function stepTours(g: GameState, x: number, z: number, speed: number, dt:
     const done = (): GameEvent => {
       c.stop = (c.stop ?? 0) + 1;
       c.pics = c.film = 0;
-      return { type: 'sight', customer: c, name: s.name, left: stops.length - c.stop, portrait: random() < PORTRAIT.asks, x: at.x, z: at.z };
+      return { type: 'sight', customer: c, name: s.name, left: stops.length - c.stop, portrait: !g.aloft && random() < PORTRAIT.asks, x: at.x, z: at.z };
     };
     if (wild && n && d > 60) return [done()]; // driven off with what they have
-    if (!(wild ? wild.up && wild.easy && d <= SHOTS[n].within : speed < PICTURES.still && d <= s.r)) return [];
+    if (!(wild ? wild.up && wild.easy && d <= SHOTS[n].within : g.aloft ? !s.wild && d <= ALOFT.within : speed < PICTURES.still && d <= s.r)) return [];
     c.film = (c.film ?? 0) + dt;
-    if (c.film < PICTURES.each) return [];
+    if (c.film < (g.aloft ? ALOFT.each : PICTURES.each)) return [];
     const of = wild ? SHOTS.length : PICTURES.count;
     const last = n + 1 >= of;
     const sen = wild ? SHOTS[n].sen + (last && !c.startled ? UNSEEN_BONUS : 0) : 0;

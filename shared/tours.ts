@@ -8,6 +8,8 @@ export interface Tour {
 
 /** Pictures they take at a stop, seconds for each, and metres a second past which every one is a blur. */
 export const PICTURES = { each: 5, count: 4, still: 1.4 };
+/** From the air: metres off at which a sight fills the window, seconds for each picture, and times the fare tourists pay to have flown. */
+export const ALOFT = { within: 95, each: 1.5, fare: 3 };
 /** At the crocodile's: closer for each one, and worth more, sen; and for all of them without once frightening him. */
 export const SHOTS = [{ within: 18, sen: 300 }, { within: 13, sen: 700 }, { within: 9, sen: 1500 }];
 export const UNSEEN_BONUS = 1500;

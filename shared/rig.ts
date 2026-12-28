@@ -43,10 +43,15 @@ export interface HullKind {
   paddled?: number;
   /** A water jet built into her, at this share of the standard engine's push, with this thirst: no engine or roof to choose. */
   jet?: { power: number; thirst: number };
+  /** She flies (shared/plane.ts): an engine over the wing, at this share of the standard engine's push on the water, with this
+   * thirst. No engine or roof to choose, and nowhere to stand things. */
+  wings?: { power: number; thirst: number };
   /** Her colours when new, where they are not the standard boat's. */
   paint?: Partial<Record<PaintKey | 'bottom', string>>;
 }
-export type HullKey = 'plank' | 'temuai' | 'speed' | 'racer' | 'tourist' | 'regatta' | 'jetski';
+/** The floats under her wing tips: she stands wider in the water, and the wing is slow to roll. */
+const onFloats = (h: HullShape): HullShape => ({ ...h, spec: { ...h.spec, points: h.spec.points.map(([x, y, z]) => [x * 1.8, y, z]), inertia: [h.spec.inertia[0], h.spec.inertia[1], h.spec.inertia[2] * 3] } });
+export type HullKey = 'plank' | 'temuai' | 'speed' | 'racer' | 'tourist' | 'regatta' | 'jetski' | 'seaplane';
 /** Keys are hull parts of client/boatModel.ts.
  * ponytail: no published measurements of a Brunei racing perahu were found, only crews of 10 to 30;
  * 14 m by 1.3 m for a crew of 14 is judged by eye. */
@@ -57,10 +62,11 @@ export const HULLS: Record<HullKey, HullKind> = {
   racer: { name: 'Slim racer', about: '2 seats, light and fast', price: 80000, seats: 2, shape: shapeHull(1.06, 0.92, 740, 70), paint: { strake: '#a8382b', band: '#23303f', stripe: '#f0e6cf', inside: '#6f9aa8', seat: '#c98a4b' } },
   tourist: { name: 'River cruise boat', about: '12 seats and a canopy, 12 m, too wide for the lanes', price: 180000, seats: 12, roofed: true, shape: shapeHull(1.5, 1.5, 2300, 92), paint: { strake: '#20407a', band: '#16294d', stripe: '#f2efe4', wood: '#e8e4d8', inside: '#cfd8dc', seat: '#c98a4b', canopy: '#2b5fa3' } },
   regatta: { name: 'Regatta perahu', about: 'crew of 14 with paddles, 14 m: no passengers, no fuel', price: 120000, seats: 0, paddled: 0.5, shape: shapeHull(1.75, 0.9, 1500, 90), paint: { strake: '#f0c22e', band: '#1a1a1a', stripe: '#f4f1e6', wood: '#8a4f28', inside: '#8a5a34', seat: '#b98350' } },
+  seaplane: { name: 'Seaplane', about: '4 seats under a wing, 8 m: takes off and lands on the river. Tourists pay 3 times as much to fly', price: 500000, seats: 4, roofed: true, wings: { power: 1.3, thirst: 2 }, shape: onFloats(shapeHull(1, 1, 950, 62)), paint: { strake: '#f4f1e6', band: '#d8432b', stripe: '#1f3a5f', wood: '#e6e4dc', inside: '#dfe3e2', seat: '#b5653a', canopy: '#f2b824', cowl: '#d8432b' } },
   jetski: { name: 'Jet ski', about: 'rider only, 3.2 m, the fastest thing on the river: she leaps over waves', price: 90000, seats: 0, jet: { power: 0.66, thirst: 1.1 }, shape: { ...shapeHull(0.4, 0.8, 380, 15, 330), ridden: true }, paint: { strake: '#f4f5f6', band: '#0f8fb8', stripe: '#ff5a1f', wood: '#1b1e23', bottom: '#1b1e23', inside: '#2a2f36', seat: '#16181c' } },
 };
 /** Nothing about her can be swapped: no engine, no roof, nowhere to stand things. */
-export const fixed = (k: HullKey): boolean => !!HULLS[k].paddled || !!HULLS[k].jet;
+export const fixed = (k: HullKey): boolean => !!HULLS[k].paddled || !!HULLS[k].jet || !!HULLS[k].wings;
 
 export const VEST_PRICE = 1000;
 export const MAX_VESTS = 12;
@@ -260,7 +266,7 @@ export function takeOut(rig: Rig, key: HullKey): void {
   Object.assign(rig, next, { boat: key });
 }
 /** The push of whatever drives her, as a share of the standard engine's. */
-export const powerOf = ({ boat, engine }: Pick<Rig, 'boat' | 'engine'>): number => HULLS[boat].paddled ?? HULLS[boat].jet?.power ?? ENGINES[engine].power;
+export const powerOf = ({ boat, engine }: Pick<Rig, 'boat' | 'engine'>): number => HULLS[boat].paddled ?? HULLS[boat].jet?.power ?? HULLS[boat].wings?.power ?? ENGINES[engine].power;
 /** Whether passengers stay dry in her. */
 export const hasRoof = ({ boat, roof }: Pick<Rig, 'boat' | 'roof'>): boolean => !!HULLS[boat].roofed || (roof !== 'none' && !fixed(boat));
 
@@ -297,7 +303,7 @@ export const soundness = (hull: number): number => 0.4 + 0.6 * Math.min(1, hull 
 /** Burn fuel for `dt` seconds at this throttle. */
 export function burn(rig: Rig, throttle: number, dt: number): void {
   if (HULLS[rig.boat].paddled) return;
-  rig.fuel = Math.max(0, rig.fuel - BURN * (HULLS[rig.boat].jet ?? ENGINES[rig.engine]).thirst * Math.abs(throttle) * dt);
+  rig.fuel = Math.max(0, rig.fuel - BURN * (HULLS[rig.boat].jet ?? HULLS[rig.boat].wings ?? ENGINES[rig.engine]).thirst * Math.abs(throttle) * dt);
 }
 
 /** Speed in m/s a hull shrugs off: landing at a stair is under this. */

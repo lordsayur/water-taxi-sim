@@ -180,23 +180,26 @@ export const indoors = (u: number, v: number): boolean => v > HOUSE.v0 - 0.7 && 
 // --- the boats ----------------------------------------------------------------------------
 
 export interface Berth { x: number; z: number; yaw: number }
-/** Every kind of boat has a place of her own, three a side and one at the end, bow to the jetty. */
-const SLOTS: HullKey[] = ['plank', 'speed', 'temuai', 'tourist', 'racer', 'regatta', 'jetski'];
+/** Every kind of boat has a place of her own, three a side and two at the end, bow to the jetty. */
+const SLOTS: HullKey[] = ['plank', 'speed', 'temuai', 'tourist', 'racer', 'regatta'];
+/** At the jetty's head: one small, and one whose wings need the room. */
+const AT_HEAD: Partial<Record<HullKey, number>> = { jetski: 1, seaplane: -1 };
 const slotOf = (key: HullKey) => {
-  if (key === 'jetski') return { side: 1, v: 37.8 }; // at the jetty's head, where there is room for one so small
+  const head = AT_HEAD[key];
+  if (head) return { side: head, v: 37.8 };
   const i = SLOTS.indexOf(key);
   return { side: i % 2 ? 1 : -1, v: 21.6 + Math.floor(i / 2) * 5.4 };
 };
 export function homeBerth(key: HullKey): Berth {
   const { side, v } = slotOf(key);
-  const [x, z] = toWorld(side * ((key === 'jetski' ? FLOORS.head : FLOORS.jetty).u1 + 0.6 + 4 * HULLS[key].shape.length), v);
+  const [x, z] = toWorld(side * ((AT_HEAD[key] ? FLOORS.head : FLOORS.jetty).u1 + 0.6 + 4 * HULLS[key].shape.length), v);
   const [bx, bz] = toWorld(0, v);
   return { x, z, yaw: Math.atan2(bx - x, bz - z) };
 }
 /** Where one stands on the jetty to step into her. */
 export function boardingSpot(key: HullKey): Walker {
   const { side, v } = slotOf(key);
-  return { u: key === 'jetski' ? 2.3 : side * 0.7, v, y: JETTY_Y };
+  return { u: side * (AT_HEAD[key] ? 2.3 : 0.7), v, y: JETTY_Y };
 }
 
 /** Metres from the jetty at which, nearly stopped, one can moor. */

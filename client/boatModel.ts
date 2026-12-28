@@ -5,6 +5,7 @@ import { SHEET } from '../shared/drawing';
 import { paintDrawing } from './pad';
 import { buildPerson } from './people';
 import { SADDLE, jetskiHull } from './jetski';
+import { rudder, wings } from './seaplane';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PAINT, Solid, baked, place, type V } from './solid';
 
@@ -466,7 +467,7 @@ function crewOf(hull: HullKey, paint: BoatPaint): { root: THREE.Group; stroke: (
 const COWL: [number, number][] = [[0.13, 0.27], [0.15, 0.5], [0.07, 0.6], [-0.36, 0.645], [-0.46, 0.57], [-0.41, 0.27]];
 
 /** How far forward of its swivel the tiller has to reach to come to the boatman's hand. */
-const tillerOf = (o: BoatOptions): number => 0.72 * HULLS[o.hull].shape.length + 0.04;
+export const tillerOf = (o: BoatOptions): number => 0.72 * HULLS[o.hull].shape.length + 0.04;
 
 /** An outboard, `k` times the size of a 60, with its horsepower on the cowl. The group's origin is its swivel, so steering is `rotation.y`. */
 function outboard(p: BoatPaint, k: number, hp: string, reach: number): THREE.Object3D {
@@ -556,7 +557,7 @@ const badge = (p: BoatPaint, cowl: string, flash: string): BoatPaint => (p.cowl 
 
 /** Every slot and what can go in it. `none` leaves the slot empty. */
 export const PARTS = {
-  hull: { plank: (p) => hull(p), temuai: temuaiHull, speed: speedHull, racer: racerHull, tourist: touristHull, regatta: regattaHull, jetski: jetskiHull } satisfies Record<HullKey, Part>,
+  hull: { plank: (p) => hull(p), temuai: temuaiHull, speed: speedHull, racer: racerHull, tourist: touristHull, regatta: regattaHull, jetski: jetskiHull, seaplane: speedHull } satisfies Record<HullKey, Part>,
   deck: { none: () => new THREE.Group(), boards: deck },
   bow: { none: () => new THREE.Group(), foredeck },
   seats: {
@@ -571,6 +572,7 @@ export const PARTS = {
   },
   canopy: {
     none: () => new THREE.Group(),
+    wings,
     // Canvas stretched tight over aluminium hoops, on legs that cross, and strapped down to bow and stern.
     awning: (p) => {
       const s = new Solid();
@@ -621,6 +623,7 @@ export const PARTS = {
     outboard150: (p, o) => outboard(badge(p, '#e9ecee', '#c4242b'), 1.36, '150', tillerOf(o)),
     longtail,
     oar,
+    rudder,
   },
   extras: {
     none: () => new THREE.Group(),
@@ -1323,7 +1326,8 @@ function trimmings(o: BoatOptions): THREE.Group {
   const [s, lit] = [new Solid(), new Solid()];
   const { beam: wide, length } = HULLS[o.hull].shape;
   const stretch = new THREE.Matrix4().makeScale(wide, 1, length);
-  if (!HULLS[o.hull].jet) for (const k of o.props) {
+  const { jet, wings } = HULLS[o.hull];
+  if (!jet && !wings) for (const k of o.props) {
     const [a, b] = [new Solid(), new Solid()];
     PROPS[k](a, b, o);
     const made = [[a, s], [b, lit]].flatMap(([from, to]) => (from.empty ? [] : [{ geo: from.geometry(), to }]));
@@ -1346,8 +1350,8 @@ function trimmings(o: BoatOptions): THREE.Group {
   }
   if (!s.empty) g.add(s.mesh());
   if (!lit.empty) g.add(lit.mesh(LIT));
-  if (HULLS[o.hull].jet) return g; // no flat sides to letter
-  if (o.props.includes('banner')) {
+  if (jet) return g; // no flat sides to letter
+  if (o.props.includes('banner') && !wings) {
     const cloth = bannerCloth(o);
     cloth.position.set(BANNER[0] * wide, BANNER[1], BANNER[2] * length);
     g.add(cloth);
@@ -1402,11 +1406,12 @@ export interface Boat {
 
 /** A boat as someone has her: for buildBoat, or `wear` on one already built. */
 export const optionsOf = ({ boat, engine, roof, style: { paint, ...trim }, wear }: Look): Partial<Omit<BoatOptions, 'paint'>> & { paint: Partial<BoatPaint> } => ({ ...fitOf(boat, engine, roof), paint, ...trim, wear });
-/** What goes in the slots of this hull: a rowed boat has thwarts and an oar, a cruiser her own canopy. */
+/** What goes in the slots of this hull: a rowed boat has thwarts and an oar, a cruiser her own canopy, a seaplane her wings. */
 export const fitOf = (hull: HullKey, engine: EngineKey, roof: RoofKey): Pick<Fit, 'hull' | 'deck' | 'bow' | 'engine' | 'canopy' | 'seats' | 'extras'> => {
-  const { paddled, roofed, jet } = HULLS[hull];
+  const { paddled, roofed, jet, wings } = HULLS[hull];
   if (jet) return { hull, deck: 'none', bow: 'none', engine: 'none', canopy: 'none', seats: 'none', extras: 'none' };
   const deck = { deck: 'boards', bow: 'foredeck' } as const;
+  if (wings) return { ...deck, hull, engine: 'rudder', canopy: 'wings', seats: 'cushions', extras: 'none' };
   return paddled
     ? { ...deck, hull, engine: 'oar', canopy: 'none', seats: 'thwarts', extras: 'none' }
     : { ...deck, hull, engine, canopy: roofed && roof === 'none' ? 'awning' : roof, seats: hull === 'tourist' ? 'cushions' : 'benches', extras: 'working' };

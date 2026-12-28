@@ -57,12 +57,14 @@ import { FORMS, lengthOf, type FormKind } from '../shared/feedback';
 import { makeLabels, type Label } from './labels';
 import { buildKite, makeBirds, makeRain } from './climate';
 import { stepBird, takeOff, type Bird } from '../shared/bird';
+import { AIR, clearAhead, liftOff, poseFlight, stepFlight as flyOn, worldBelow, type Below, type Flight } from '../shared/plane';
+import { AIRSCREW } from './seaplane';
 import { HAUNTS, SHY, flee, isUp, newCroc, newSwim, quiet, sendHome, stepCroc, stepSwim } from '../shared/croc';
 import { addWarnings, buildBuaya } from './buaya';
 import { askMama, type Role } from './mama';
 import { makeShows } from './shows';
 import { SHOW_FOR, showAt, type ShowKind } from '../shared/shows';
-import { JONG_BATU_LEGEND, JONG_STORY, PICTURES, PORTRAIT, SHOTS, TOURS } from '../shared/tours';
+import { ALOFT, JONG_BATU_LEGEND, JONG_STORY, PICTURES, PORTRAIT, SHOTS, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
 import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, basketOf, tankOf, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type TankKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
 import { SHIP, callTow, createTraffic, fireOn, ignite, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Taxi, type Vessel } from '../shared/traffic';
@@ -148,6 +150,9 @@ addWarnings(scene);
 const jong = addJong(scene);
 /** What Mama has made of the player (become): a bird in the air (or with `swim`, the crocodile), the river police, or the fire brigade. Never saved. */
 let bird: Bird | null = null;
+/** The seaplane while she is in the air (shared/plane.ts), and whether she is to lift off as soon as she is fast enough. */
+let flight: Flight | null = null;
+let rolling = false;
 let police = false;
 let fireman = false;
 /** On duty in a boat that is lent: no customers, no races. */
@@ -1123,6 +1128,7 @@ function currentPanel(): Panel | null {
   }
   if (fishing.on) return null;
   if (bird) return Math.hypot(bird.x - boat.pos[0], bird.z - boat.pos[2]) < 14 && bird.y < 14 && !waved.has('perch') ? { title: bird.swim ? '🐊 Your boat' : '🐦 Your boat', low: true, buttons: [{ label: bird.swim ? '🛶 Be a boatman again' : '🛶 Land on her', act: land }, { label: bird.swim ? 'Swim on' : 'Fly on', act: () => void waved.add('perch') }] } : null;
+  if (flight) return null;
   if (ashore?.town) return townPanel(ashore, ashore.town);
   if (ashore) {
     const { w } = ashore;
@@ -1182,7 +1188,7 @@ function currentPanel(): Panel | null {
         ...(unpaid && !wet ? [{ label: 'No cash? Join berangan', act: () => openPhone('berangan') }] : []),
         ...list.map((c) => ({
           label: c.tour === undefined ? `${c.bomoh ? '🧿 Bomoh buaya, to ' : ''}${c.tourist ? '🧳 ' : ''}${docks[c.to].name}` : `📷 ${TOURS[c.tour].name}`,
-          price: cannotPay(game, c) ? 'berangan only' : `${c.cashless ? '🍌 ' : ''}${c.night ? '🌙 ' : ''}${bnd(quoteFor(c, docks))}`,
+          price: cannotPay(game, c) ? 'berangan only' : `${c.cashless ? '🍌 ' : ''}${c.night ? '🌙 ' : ''}${bnd(quoted(c))}`,
           off: !free || wet || cannotPay(game, c),
           act: () => void board(game, c.id, t),
         })),
@@ -1388,7 +1394,11 @@ function updateHud(prompt: string) {
       const doing = !isUp(croc) ? '🫧 Gone under: stop and wait' : croc.wary >= SHY.easy ? '😨 He is uneasy: slower' : croc.mode !== 'look' ? '🪵 Is that a log?' : d > m ? `🐌 Slowly, to within ${m} m` : '📸 Hold still…';
       job = `📷 ${n}/${SHOTS.length} · ${doing} · ${Math.round(d)}\u00a0m`;
       lens = { k: croc.wary, face: croc.wary >= SHY.easy ? '😨' : croc.wary > 0.25 ? '👀' : '😌', note: `under ${Math.round(quiet(d) * 3.6)} km/h`, bad: croc.wary >= SHY.easy };
-    } else if (!sight.wild && d <= sight.r) {
+    } else if (flight && sight.wild) job = `📷 ${sight.name} · ${far(sight.x, sight.z)} · land near him`;
+    else if (flight && d <= ALOFT.within) {
+      job = `📸 ${sight.name} · stay close for the pictures`;
+      lens = { k: (n + (c.film ?? 0) / ALOFT.each) / PICTURES.count, face: '📸', note: `${n} of ${PICTURES.count}`, bad: false };
+    } else if (!flight && !sight.wild && d <= sight.r) {
       const still = horizontalSpeed(boat) < PICTURES.still;
       job = `📸 ${sight.name} · ${still ? 'hold still for the pictures' : 'stop here for pictures'}`;
       lens = { k: (n + (c.film ?? 0) / PICTURES.each) / PICTURES.count, face: still ? '📸' : '🫨', note: `${n} of ${PICTURES.count}`, bad: !still };
@@ -1423,6 +1433,9 @@ function updateHud(prompt: string) {
   if (!prompt && !race && !sos && !ashore && !fishing.on && !panel && Math.hypot(boat.pos[0] - HOME_GATE.x, boat.pos[2] - HOME_GATE.z) < 28 && boat.vel[0] * (HOME.x - boat.pos[0]) + boat.vel[2] * (HOME.z - boat.pos[2]) > 0) prompt = 'Come in slowly beside the jetty to moor';
   if (!prompt && !race && !sos && !ashore && !fishing.on && !serving()) prompt = landingHint(docks.findIndex((_, i) => away(i) < 12));
   if (sos || bird || shoot) prompt = '';
+  else if (flight) prompt = flight.landing ? `🛬 ${Math.round(flight.y)} m up, coming down on open water` : `🛩️ ${Math.round(flight.y)} m up. ${isTouch ? 'Tap Fly' : 'Press T'} again to land`;
+  else if (rolling) prompt = '🛫 Full throttle: she lifts off by herself';
+  else if (!prompt && canFly() && game.aboard.some((c) => c.tourist && !c.flown)) prompt = `🧳 Tourists pay ${ALOFT.fare} times as much if you take them up`;
   else if (!prompt && !rescue && !traffic.tow && rig.fuel < tankOf(rig) * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
   else if (!prompt && !race && !rescue && !traffic.tow && rig.hull < HOLED) prompt = `🔧 Damaged hull. ${slowed()}. Free tow: phone > Rescue`;
   gauge('fuel', rig.fuel / tankOf(rig));
@@ -1495,7 +1508,7 @@ let myFares = 0; // sen earned from passengers this session, for the taxi table
 function applyEvents(events: GameEvent[]) {
   for (const e of events) {
     const { customer: c } = e;
-    if (e.type === 'pickup') say(c.tour !== undefined ? `"The ${TOURS[c.tour].name.toLowerCase()}, please!" · ${bnd(quoteFor(c, docks))}` : `${docks[c.from].name}: "${c.tourist ? 'Can you take us to' : 'Saya mahu pergi ke'} ${docks[c.to].name}${c.tourist ? '?' : '.'}" · ${bnd(quoteFor(c, docks))}`);
+    if (e.type === 'pickup') say(c.tour !== undefined ? `"The ${TOURS[c.tour].name.toLowerCase()}, please!" · ${bnd(quoted(c))}` : `${docks[c.from].name}: "${c.tourist ? 'Can you take us to' : 'Saya mahu pergi ke'} ${docks[c.to].name}${c.tourist ? '?' : '.'}" · ${bnd(quoted(c))}`);
     else if (e.type === 'delivery') {
       myFares += e.fare - e.fee;
       if (c.tour !== undefined) earned('tours');
@@ -1888,7 +1901,7 @@ function stepBuaya(input: BoatInput): void {
   const fan = game.aboard.find((c) => onCrocTour(c) && touring(c));
   const bomoh = game.aboard.find((c) => c.bomoh);
   const speed = horizontalSpeed(boat);
-  const free = !ashore && !bird;
+  const free = !ashore && !bird && !flight;
   const calm = !!bomoh || Date.now() < blessed;
   const e = stepCroc(croc, {
     boat: [x, z],
@@ -2066,6 +2079,7 @@ let rescue: { at: number; kind: Help } | null = null;
 /** What a damaged hull is doing to the boat, in words. */
 const slowed = () => `Engine power down ${Math.round((1 - soundness(rig.hull)) * 100)}%`;
 function callForHelp(kind: Help) {
+  if (flight) return say('Land first', 3);
   if (ashore) castOff(); // they come for the boat, and whoever sails her
   endRace();
   if (!net && callTow(traffic, [boat.pos[0], boat.pos[2]], kind)) return say('River assistance is on the way', 5);
@@ -2186,7 +2200,7 @@ function checkVests({ v, name }: { v: Vessel; name: string }): void {
 let ticket = 0;
 /** A police boat close by looks for life vests. */
 function meetPolice() {
-  if (t < ticket || !traffic.police.some((p) => Math.hypot(p.at[0] - boat.pos[0], p.at[1] - boat.pos[2]) < 24)) return;
+  if (flight || t < ticket || !traffic.police.some((p) => Math.hypot(p.at[0] - boat.pos[0], p.at[1] - boat.pos[2]) < 24)) return;
   const fine = inspect(game.aboard);
   if (!fine) return;
   ticket = t + 5;
@@ -2273,7 +2287,7 @@ const orbitControl = attachOrbit(canvas, { yaw: 0, pitch: 0.33, distance: 15 });
 const orbit = orbitControl.state;
 /** The camera comes in closer behind a jet ski. */
 function frameBoat() {
-  orbitControl.home.distance = HULLS[rig.boat].jet ? 9 : 15;
+  orbitControl.home.distance = HULLS[rig.boat].jet ? 9 : HULLS[rig.boat].wings ? 18 : 15;
   if (!ashore && !fishing.on) orbit.distance = orbitControl.home.distance;
 }
 let camHeading = 0;
@@ -2424,6 +2438,9 @@ function keepBest({ name }: Course, time: number): boolean {
   try { localStorage.setItem(BEST_KEY, JSON.stringify(bestTimes)); } catch { /* best-effort */ }
   return true;
 }
+
+/** The fare agreed as they board: tourists take it that a seaplane flies. */
+const quoted = (c: Customer): number => quoteFor({ ...c, flown: canFly() }, docks);
 
 /** Why a race cannot start now, or ''. */
 function raceBlocked(): string {
@@ -2678,6 +2695,7 @@ function savedPose(): SpawnPose | null {
 }
 
 function savePose() {
+  if (flight) return; // from up there she could come back in somebody's kitchen
   const [x, y, z, w] = boat.q;
   const yaw = Math.atan2(2 * (w * y + x * z), 1 - 2 * (y * y + x * x));
   try {
@@ -2689,6 +2707,8 @@ function savePose() {
 /** Put this player's boat at a pose, and have the server do the same when online. */
 function place(p: SpawnPose) {
   if (bird) land(); // wherever she is taken, he is aboard
+  flight = null;
+  rolling = false;
   Object.assign(boat, createBoat([p.x, 0, p.z], p.yaw));
   containBoat(boat);
   if (!connected) return;
@@ -3138,7 +3158,7 @@ function visitYard(on: boolean): void {
   frameYard();
 }
 /** Room for all of her, whatever her length. */
-const yardDistance = () => (innerWidth < innerHeight ? 14 : 9.5) * Math.max(1, HULLS[fitted().boat].shape.length * 0.92);
+const yardDistance = () => (innerWidth < innerHeight ? 14 : 9.5) * Math.max(HULLS[fitted().boat].wings ? 1.35 : 1, HULLS[fitted().boat].shape.length * 0.92);
 /** That way round, or the same from her other side if the workshop itself is in the way. */
 function clearSide(yaw: number): number {
   const s = nearestService('workshop', boat.pos[0], boat.pos[2]);
@@ -3369,7 +3389,7 @@ function paintYard(): void {
     } });
     return el('label', {}, label, box);
   };
-  const { paddled, jet } = HULLS[rig.boat];
+  const { paddled, jet, wings } = HULLS[rig.boat];
   const paints = { ...BASE_BOAT.paint, ...style.paint };
   const drawn = () => {
     const c = el('canvas', { width: 480, height: 320, className: 'drawn' });
@@ -3404,7 +3424,7 @@ function paintYard(): void {
     props: () => [shelf(goods.prop((Object.keys(PROPS) as PropKey[]).filter((k) => k !== 'banner')))],
     vests: () => [el('div', { className: 'hint' }, 'The river police fine you for every passenger without one.'), shelf(goods.vest())],
   };
-  const shown = (Object.keys(TABS) as Tab[]).filter((k) => (jet ? ['boat', 'paint', 'neon', 'vests'].includes(k) : !paddled || (k !== 'engine' && k !== 'roof')));
+  const shown = (Object.keys(TABS) as Tab[]).filter((k) => (jet ? ['boat', 'paint', 'neon', 'vests'].includes(k) : wings ? ['boat', 'paint', 'sticker', 'neon', 'vests'].includes(k) : !paddled || (k !== 'engine' && k !== 'roof')));
   if (!shown.includes(tab)) tab = 'boat';
   const [screen, row] = [page.parentElement!, page.querySelector('.tabs')];
   const [down, along] = [screen.scrollTop, row?.scrollLeft ?? 0];
@@ -3432,7 +3452,7 @@ const boatBlocked = (k: HullKey) => (seatsFree(game) < game.seats && HULLS[k].se
 function atBoats(): { here: boolean; yard: boolean } {
   const [x, z] = [boat.pos[0], boat.pos[2]];
   const yard = serviceAt(x, z, 0)?.kind === 'workshop';
-  return { yard, here: !serving() && (yard || (!net && (!!homeOnFoot() || atHome(x, z, 0)))) };
+  return { yard: yard && !flight, here: !serving() && !flight && (yard || (!net && (!!homeOnFoot() || atHome(x, z, 0)))) };
 }
 /** Every kind of boat, hers or to buy: a tap opens one. */
 function paintGarage(): void {
@@ -3452,7 +3472,7 @@ function paintGarage(): void {
 let viewed: HullKey = 'plank';
 function paintHull(): void {
   const k = viewed;
-  const { name: label, about, price, seats, paddled, roofed, jet } = HULLS[k];
+  const { name: label, about, price, seats, paddled, roofed, jet, wings } = HULLS[k];
   const [mine, out, { here, yard }] = [rig.owned.includes(k), rig.boat === k, atBoats()];
   phoneTitle.textContent = label;
   studio.turn(document.getElementById('hull-view') as HTMLCanvasElement, lookFor(k));
@@ -3460,7 +3480,7 @@ function paintHull(): void {
   document.getElementById('hull-about')!.textContent = about;
   document.getElementById('hull-facts')!.replaceChildren(...[
     `👥 ${seats || 'No'} passengers`,
-    paddled ? '🛶 Paddles, no fuel' : jet ? '🌊 Water jet, leaps over waves' : `⚙️ ${ENGINES[kept.engine].name}`,
+    paddled ? '🛶 Paddles, no fuel' : jet ? '🌊 Water jet, leaps over waves' : wings ? '🛩️ Flies, with no engine to choose' : `⚙️ ${ENGINES[kept.engine].name}`,
     roofed || (!paddled && !jet && kept.roof !== 'none') ? '⛱️ Roofed' : '🌧️ Open to the rain',
     ...(mine ? [`🔧 Hull ${Math.round(kept.hull)}%`, ...(paddled ? [] : [`⛽ Tank ${Math.round((kept.fuel / tankOf(rig)) * 100)}%`])] : []),
   ].map((t) => el('span', {}, t)));
@@ -4115,10 +4135,11 @@ function noise(what: keyof typeof NOISES): void {
 }
 function updateAudio(throttle: number, speed: number): void {
   if (!audio) return;
+  if (flight) [throttle, speed] = [flight.landing ? 0.3 : 0.8, speed * 0.6];
   const now = audio.ctx.currentTime;
   const load = Math.min(1, Math.abs(throttle));
   // A jet ski sings higher, and races when her jet is out of the water.
-  audio.osc.frequency.setTargetAtTime((38 + load * 22 + speed * 3) * (HULLS[rig.boat].jet ? (boat.air ? 2.3 : 1.7) : 1), now, 0.1);
+  audio.osc.frequency.setTargetAtTime((38 + load * 22 + speed * 3) * (HULLS[rig.boat].jet ? (boat.air ? 2.3 : 1.7) : HULLS[rig.boat].wings ? 1.4 : 1), now, 0.1);
   audio.filter.frequency.setTargetAtTime(250 + speed * 60 + load * 200, now, 0.1);
   audio.gain.gain.setTargetAtTime(ashore || bird || fishing.on || HULLS[rig.boat].paddled ? 0 : 0.05 + load * 0.07, now, 0.1);
   audio.wash.gain.setTargetAtTime(Math.min(0.12, speed * 0.012) + wetness * 0.09, now, 0.2);
@@ -4174,6 +4195,7 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     if (!e.repeat) (e.code === 'KeyJ' ? submerge : ngap)();
   } else if (e.code === 'KeyJ' && !e.repeat && fireman && !bird && !ashore) hosing = !hosing;
+  else if (e.code === 'KeyT' && !e.repeat && HULLS[rig.boat].wings) toggleFlight();
   else if (e.code === 'KeyN' && !e.repeat) nextTune();
   else if (e.code === 'KeyV' && !e.repeat) toggleEyes();
   else if (crew && (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp')) {
@@ -4244,6 +4266,8 @@ if (import.meta.env.DEV) {
     openPhone,
     become,
     bird: () => bird,
+    flight: () => flight,
+    toggleFlight,
     croc,
     ngap,
     submerge,
@@ -4297,28 +4321,90 @@ function touchDown(flown: number) {
   if (flown > 0.8) say(`🌊 ${flown.toFixed(1)} s in the air!${boat.boost ? ' Boost!' : ''}`, 2);
 }
 
+/** Whether what she sails now can leave the water at all.
+ * ponytail: offline only; upgrade path is the climb in the input message and stepFlight in shared/world.ts. */
+const canFly = () => !!HULLS[rig.boat].wings && !net;
+/** What is below her, boats and tall ships too. */
+const below: Below = (x, z, y) => {
+  const by = (b: Body, r: number) => Math.hypot(b.pos[0] - x, b.pos[2] - z) < r;
+  if (Math.hypot(x - JONG.x, z - JONG.z) < JONG.length / 2 + 8) return 48;
+  if (by(traffic.ship.body, 34)) return 26;
+  return Math.max(worldBelow(x, z, y), smallBoats(traffic).some((v) => by(v.body, 11)) ? 5 : 0);
+};
+/** The Fly switch: off the water when she is fast enough, and down again. */
+function toggleFlight(): void {
+  if (flight) {
+    flight.landing = !flight.landing;
+    return;
+  }
+  if (rolling) {
+    rolling = false;
+    return;
+  }
+  const why = net ? 'She only flies when you play alone' : race ? 'Not during a race' : ashore || bird || fishing.on || shoot ? 'Get in first'
+    : helped() || capsized || myFire() || game.overboard.length ? 'Not just now' : rig.fuel <= 0 ? 'The tank is empty' : rig.hull < HOLED ? 'Her hull is too damaged to fly' : '';
+  if (why) return say(why, 4);
+  rolling = true;
+}
+let blockedAt = -9;
+function stepPlane(input: BoatInput): void {
+  const f = rotate(boat.q, [0, 0, 1]);
+  const yaw = Math.atan2(f[0], f[2]);
+  if (!flight) {
+    if (!canFly() || race || ashore || helped() || capsized || myFire()) rolling = false;
+    if (!rolling || horizontalSpeed(boat) < AIR.off) return;
+    if (!clearAhead(boat.pos[0], boat.pos[2], yaw, below)) {
+      if (t - blockedAt > 6) {
+        blockedAt = t;
+        say('No room to take off this way: turn to open water', 4);
+      }
+      return;
+    }
+    rolling = false;
+    flight = liftOff(boat.pos[0], boat.pos[1], boat.pos[2], yaw, horizontalSpeed(boat));
+    say(isTouch ? '🛫 Up she goes! Throttle up climbs, down dives' : '🛫 Up she goes! W climbs, S dives, A and D turn', 5);
+  }
+  if (rig.fuel <= 0 && !flight.landing) {
+    flight.landing = true;
+    say('⛽ The tank is empty: gliding down', 5);
+  }
+  const climb = input.throttle < 0 ? input.throttle / -BOAT.reverse : input.throttle;
+  const down = flyOn(flight, climb, input.steer, STEP, waterAt(boat.pos[0], boat.pos[2], sea).height, below);
+  poseFlight(flight, boat);
+  boat.air = 0.1; // clear of the water: no wake, and no word about the jump
+  if (!down) return;
+  flight = null;
+  boat.air = 0;
+  for (const side of [-0.7, 0.7]) splashAt(...hullSide(side, 0.5), 5, 0.6);
+  thud(1.5);
+}
+
 /** One step of everything on the water. */
 function tick(input: BoatInput) {
   const onRope = !net && runTow();
   const before: V3 = [...boat.vel];
   const flown = boat.air ?? 0;
-  stepBoat(boat, STEP, sea, input, boatWater);
+  if (rolling || flight) stepPlane(input);
+  const up = !!flight;
+  if (!up) stepBoat(boat, STEP, sea, input, boatWater);
   if (flown > 0.3 && !boat.air) touchDown(flown);
-  burn(rig, input.throttle, STEP);
+  burn(rig, up ? 0.8 : input.throttle, STEP);
   if (serving()) Object.assign(rig, { fuel: tankOf(rig), hull: 100 });
   // Whoever has not been checked yet shuts the throttle for a siren close behind.
   if (siren && police && !bird && !ashore) for (const { v, d } of suspects()) if (d < 45) v.body.vel = [v.body.vel[0] * (1 - 2.5 * STEP), v.body.vel[1], v.body.vel[2] * (1 - 2.5 * STEP)];
   const [vx, , vz] = boat.vel;
-  collidePillars(boat, pillarColliders);
-  collideWalls(boat, stairWalls);
-  collideRamps(boat);
-  if (!net) meetTraffic();
+  if (!up) {
+    collidePillars(boat, pillarColliders);
+    collideWalls(boat, stairWalls);
+    collideRamps(boat);
+    if (!net) meetTraffic();
+  }
   if (ashore) { // made fast at the jetty, or at the steps
     const { x, z } = ashore.town ? { x: ashore.town.boat[0], z: ashore.town.boat[1] } : homeBerth(rig.boat);
     boat.pos = [x, boat.pos[1], z];
     boat.vel = [0, boat.vel[1], 0];
     boat.omega = [boat.omega[0], 0, boat.omega[2]];
-  } else if (!onRope) { // the launch answers for her
+  } else if (!onRope && !up) { // the launch answers for her
     const hit = Math.hypot(boat.vel[0] - vx, boat.vel[2] - vz) / 1.3;
     if (hit > 1) {
       splashAt(...hullEdge(vx - boat.vel[0], vz - boat.vel[2]), hit);
@@ -4326,16 +4412,16 @@ function tick(input: BoatInput) {
     }
     shake(before);
   }
-  if (!race && !onRope) holdStair(boat, docks, input.throttle, STEP);
+  if (!race && !onRope && !up) holdStair(boat, docks, input.throttle, STEP);
   // Tied up while she is worked on or waits for fuel with an empty tank, and on her anchor while someone fishes.
   // ponytail: online the server moves her, so there she drifts; upgrade path is an `anchor` flag in the input message.
   if ((phonePage === 'boat' && !input.throttle) || ((fishing.on || bird || shoot) && !net) || (rig.fuel <= 0 && !onRope && serviceAt(boat.pos[0], boat.pos[2], 0)?.kind === 'fuel')) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
-  containBoat(boat);
+  if (!up) containBoat(boat);
   capsized = isCapsized(boat) ? capsized + STEP : 0;
   if (!((boat.air ?? 0) > 0.08)) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
   for (const d of debris) {
     stepBody(d.spec, d.body, STEP, sea, debrisWater);
-    if (!pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2) || onRope || t - d.hitAt < 2) continue; // the launch looks after her
+    if (up || !pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2) || onRope || t - d.hitAt < 2) continue; // the launch looks after her
     d.hitAt = t;
     if (horizontalSpeed(boat) > 2) splashAt(d.body.pos[0], d.body.pos[2], horizontalSpeed(boat) * 0.5);
     // Driftwood does harm, a coconut does not.
@@ -4349,6 +4435,7 @@ function tick(input: BoatInput) {
     stepBuaya(input);
   }
   game.croc = !net;
+  game.aloft = up;
   const { pos } = boat;
   applyEvents([...stepTours(game, pos[0], pos[2], horizontalSpeed(boat), STEP, net ? undefined : { x: croc.x, z: croc.z, up: isUp(croc) && croc.mode === 'look', easy: croc.wary < SHY.easy }), ...stepOverboard(game, pos[0], pos[2], capsized ? Infinity : horizontalSpeed(boat), t)]);
   if (rescue && t > rescue.at) {
@@ -4374,7 +4461,7 @@ function tick(input: BoatInput) {
     if (roomRace) stepRoomRace(race);
     else stepRivals(race);
   }
-  applyEvents(stepGame(game, race || serving() || bird ? null : dockedAt(boat, docks, game.docked), docks, layouts, t, STEP));
+  applyEvents(stepGame(game, race || serving() || bird || up ? null : dockedAt(boat, docks, game.docked), docks, layouts, t, STEP));
   t += STEP;
   sea += STEP;
 }
@@ -4484,6 +4571,7 @@ function fishingBlocked(): string {
 function toggleFishing(): void {
   if (fishing.on) return stopFishing();
   if (bird) return say(bird.swim ? 'You are the one who bites' : 'Birds fish without a rod');
+  if (flight) return say('Not from up here');
   if (orbitWas) return;
   const why = fishingBlocked() || (rig.hoard.basket.length >= basketOf(rig) ? 'Your basket is full: sell at Tamu Kianggeh, or take it home' : '');
   if (why) return say(why, 4);
@@ -4665,7 +4753,8 @@ function setSiren(on: boolean): void {
 interface Control { icon: string; label: string; short?: string; key?: string; on?: () => boolean; act: () => void }
 const back = (label: string, act: () => void): Control => ({ icon: '🛶', label, short: 'My boat', act });
 const lampSwitch: Control = { icon: '💡', label: 'Lights', key: 'L', on: () => lampsOn, act: () => { lampsOn = !lampsOn; if (!lampsOn) siren = false; } };
-const MODES: Record<'taxi' | 'police' | 'fire' | 'bird' | 'croc' | 'jetski' | 'regatta', { name: string; note?: string; up: string; down: string; controls: Control[] }> = {
+const flySwitch: Control = { icon: '🛫', label: 'Fly', key: 'T', on: () => rolling || (!!flight && !flight.landing), act: () => toggleFlight() };
+const MODES: Record<'taxi' | 'police' | 'fire' | 'bird' | 'croc' | 'jetski' | 'regatta' | 'plane' | 'air', { name: string; note?: string; up: string; down: string; controls: Control[] }> = {
   taxi: { name: '', up: 'Go', down: 'Back', controls: [] },
   police: { name: '🚓 Police boat', up: 'Go', down: 'Back', controls: [
     { icon: '🚨', label: 'Siren', key: 'H', on: () => siren, act: () => horn() },
@@ -4685,6 +4774,8 @@ const MODES: Record<'taxi' | 'police' | 'fire' | 'bird' | 'croc' | 'jetski' | 'r
     back('Back to my boat', () => land()),
   ] },
   jetski: { name: '🌊 Jet ski', note: 'Hit ramps straight, land upright', up: 'Go', down: 'Back', controls: [] },
+  plane: { name: '🛩️ Seaplane', note: 'Tap Fly, then full throttle over open water', up: 'Go', down: 'Back', controls: [flySwitch] },
+  air: { name: '🛩️ Flying', note: 'Fly again comes down to land', up: 'Climb', down: 'Dive', controls: [flySwitch] },
   regatta: { name: '🥁 Regatta perahu', note: 'Paddled: no engine', up: 'Paddle', down: 'Back', controls: [] },
 };
 const modeBox = document.getElementById('mode')!;
@@ -4692,8 +4783,8 @@ const modeList = document.getElementById('mode-list')!;
 if (isTouch) document.getElementById('toots')!.prepend(modeList); // under the thumb, with the other small buttons
 let modeShown = '';
 function showMode(): void {
-  const { jet, paddled } = HULLS[rig.boat];
-  const mode = bird ? (bird.swim ? 'croc' : 'bird') : police ? 'police' : fireman ? 'fire' : jet ? 'jetski' : paddled ? 'regatta' : 'taxi';
+  const { jet, paddled, wings } = HULLS[rig.boat];
+  const mode = bird ? (bird.swim ? 'croc' : 'bird') : police ? 'police' : fireman ? 'fire' : jet ? 'jetski' : flight ? 'air' : wings ? 'plane' : paddled ? 'regatta' : 'taxi';
   const { name, note = '', up, down, controls } = MODES[mode];
   const hidden = !name || (!!ashore && !bird) || (!!race && !controls.length) || !!orbitWas;
   const key = `${mode} ${hidden} ${controls.map((c) => c.on?.())}`;
@@ -4724,6 +4815,7 @@ function roleBlocked(role: Role): string {
   if (role === 'taxi') return '';
   if (role === 'croc' && net) return 'nda bulih masa main sama kawan';
   if (race || roomRace?.racers.some(([id]) => id === myId)) return 'nanti dulu, habiskan lumba atu';
+  if (flight) return 'turun dulu, kau masih di langit';
   if (helped() || capsized || myFire() || game.overboard.length) return 'nanti dulu, selamatkan urang dulu';
   return game.aboard.length || game.moving.some((c) => c.phase === 'boarding' || c.phase === 'unloading') ? 'hantar penumpang mu dulu' : '';
 }
@@ -4910,6 +5002,7 @@ function frame() {
   if (crew) strokes = crew.phase;
   else strokes += dt * (0.3 + 0.8 * rowing) * Math.min(1, rowing * 5);
   taxi.stroke(strokes, rowing);
+  if (HULLS[fitted().boat].wings) taxi.root.getObjectByName(AIRSCREW)?.rotateZ(dt * (ashore || rig.fuel <= 0 ? 0 : flight ? 34 : 7 + 27 * Math.min(1, Math.abs(input.throttle))));
   engineAngle += ((ashore || bird || fishing.on ? 0 : steer) * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
   taxi.engine.rotation.y = engineAngle;
   floatMoored((x, z) => waterAt(x, z, sea, wake, 0).height, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], camera, isLight() ? 130 : 420);
