@@ -670,3 +670,10 @@ export function collideWalls(boat: Body, walls: Wall[]): number {
   }
   return hits;
 }
+
+/** Stabiliser fins: they slow her rolling and pitching the more, the faster the water goes past; turning is left alone. */
+export function steady(boat: Body, dt: number): void {
+  const turn = boat.omega[1];
+  const keep = Math.exp(-dt * 6 * Math.min(1, horizontalSpeed(boat) / 8));
+  boat.omega = [boat.omega[0] * keep, turn, boat.omega[2] * keep];
+}

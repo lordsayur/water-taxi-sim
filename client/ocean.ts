@@ -26,6 +26,8 @@ const SCENE = sceneJson as unknown as SceneEnv;
 export type Graphics = 'auto' | 'high' | 'low';
 
 export interface SceneBuild {
+  /** Draws the waves at this share of their height. */
+  setSwell: (share: number) => void;
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -649,7 +651,9 @@ export function buildOceanScene(
     camera.updateProjectionMatrix();
   }
 
-  return { renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, isLight: () => quality === 0, setHour, setRain, setHull };
+  /** The waves drawn, as `setSea` (shared/waves.ts) has them. */
+  const setSwell = (share: number) => waveUniforms.forEach((w, i) => { w.z = waveUniform[i][2] * share; });
+  return { setSwell, renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, isLight: () => quality === 0, setHour, setRain, setHull };
 }
 
 const LOWEST = 0.05;
@@ -770,6 +774,8 @@ export function attachOrbit(
   el: HTMLElement,
   initial: OrbitState,
   limits: OrbitLimits = {},
+  /** While this says so, dragging and zooming do nothing. */
+  locked: () => boolean = () => false,
 ): { state: OrbitState; home: OrbitState; limits: Required<OrbitLimits>; reset: () => void; dispose: () => void } {
   const l = { ...ORBIT_DEFAULTS, ...limits };
   const state: OrbitState = { ...initial };
@@ -800,6 +806,12 @@ export function attachOrbit(
   function onMove(e: PointerEvent) {
     const prev = pointers.get(e.pointerId);
     if (!prev) return;
+    if (locked()) {
+      // Followed all the same, so the view does not leap once it is free.
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) pinchDist = distance();
+      return;
+    }
     if (pointers.size === 1) {
       state.yaw -= (e.clientX - prev.x) * 0.006;
       state.pitch = Math.min(l.maxPitch, Math.max(l.minPitch, state.pitch + (e.clientY - prev.y) * 0.006));
@@ -817,6 +829,7 @@ export function attachOrbit(
 
   function onWheel(e: WheelEvent) {
     e.preventDefault();
+    if (locked()) return;
     state.distance = Math.min(l.maxDistance, Math.max(l.minDistance, state.distance * Math.exp(e.deltaY * 0.001)));
   }
 
@@ -825,7 +838,7 @@ export function attachOrbit(
   }
 
   function onDouble() {
-    reset();
+    if (!locked()) reset();
   }
 
   el.addEventListener('pointerdown', onDown);

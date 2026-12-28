@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBoat, stepBoat, type Q, type V3 } from '../shared/boat';
-import { HULLS } from '../shared/rig';
-import { waterAt } from '../shared/waves';
+import { createBoat, steady, stepBoat, type Q, type V3 } from '../shared/boat';
+import { ENGINES, HULLS, holdOf } from '../shared/rig';
+import { setSea, waterAt } from '../shared/waves';
 import { jolt, newGrip, newSway, poseOf, stepDoll, stepGrip, stepSway, throwDoll } from '../shared/ragdoll';
 
 const S = 1 / 120;
@@ -62,4 +62,31 @@ test('thrown, a body holds together, falls in the river and floats head up', () 
     assert.ok(hips[1] > -1.4 && hips[1] < 0.2, `floats, hips at ${hips[1]}`);
     assert.ok(up[1] > 0.3, `head up: ${up[1]}`);
   }
+});
+
+test('handrails and fins keep passengers aboard for longer, and calm water is calmer', () => {
+  /** Seconds till one falls in a hard turn at full speed, and how much she rolls and pitches straight ahead. */
+  const go = (owned: string[], steer: number) => {
+    const b = createBoat([0, 0, 0], 0.7, HULLS.plank.shape);
+    const g = newGrip();
+    let rock = 0;
+    for (let t = 0; t < 30; t += S) {
+      const before: V3 = [...b.vel];
+      stepBoat(b, S, t, { throttle: 1, steer, power: ENGINES.outboard200.power }, (x, z, at) => waterAt(x, z, at));
+      if (owned.includes('fins')) steady(b, S);
+      rock += Math.hypot(b.omega[0], b.omega[2]) * S;
+      if (stepGrip(g, jolt(b.q, before, b.vel, S), S, holdOf({ owned })) && steer) return { fell: t, rock };
+    }
+    return { fell: 30, rock };
+  };
+  const [bare, rails, straight, fins] = [go([], 1), go(['rails'], 1), go([], 0), go(['fins'], 0)];
+  console.log({ bare: bare.fell, rails: rails.fell, straight: straight.rock, fins: fins.rock });
+  assert.ok(rails.fell > bare.fell * 1.2);
+  assert.ok(fins.rock < straight.rock * 0.8);
+  const swell = () => Math.max(...Array.from({ length: 200 }, (_, i) => Math.abs(waterAt(i, i * 0.7, 3).height)));
+  const full = swell();
+  setSea(0.45);
+  const calm = swell();
+  setSea(1);
+  assert.ok(calm < full * 0.6 && Math.abs(swell() - full) < 1e-9);
 });

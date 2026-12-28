@@ -29,12 +29,12 @@ export const newGrip = (): Grip => ({ felt: [0, 0, 0], lost: 0 });
 export const EASY = 5;
 /** How hard the boat shakes them: sideways and lengthways, and part of the up and down. */
 export const load = ({ felt: [x, y, z] }: Grip): number => Math.hypot(x, z, y * 0.6);
-/** One step; true when a hand slips and someone goes. */
-export function stepGrip(g: Grip, push: V3, dt: number): boolean {
+/** One step, `hold` times as firm a hold as on a bare bench; true when a hand slips and someone goes. */
+export function stepGrip(g: Grip, push: V3, dt: number, hold = 1): boolean {
   const k = 1 - Math.exp(-dt / 0.1);
   g.felt = g.felt.map((v, i) => v + (push[i] - v) * k) as V3;
   const hard = Math.min(20, load(g)) - EASY;
-  g.lost = Math.max(0, g.lost + dt * (hard > 0 ? 0.45 + hard * 0.09 : -0.35));
+  g.lost = Math.max(0, g.lost + dt * (hard > 0 ? (0.45 + hard * 0.09) / hold : -0.35));
   if (g.lost < 1) return false;
   g.lost = 0;
   return true;

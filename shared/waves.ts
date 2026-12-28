@@ -48,6 +48,11 @@ export function prepareWaves(waves: Wave[]): PreparedWave[] {
 }
 
 const PREPARED = prepareWaves(WAVES);
+/** The river as it is, or calmer: a share of its waves' height, for everything that floats here. The water drawn follows
+ * with `setSwell` in client/ocean.ts. Only for a river nobody shares. */
+export function setSea(share: number): void {
+  prepareWaves(WAVES).forEach((w, i) => Object.assign(PREPARED[i], { q: w.q * share, a: w.a * share }));
+}
 
 export function gerstner(x: number, z: number, t: number, waves: PreparedWave[] = PREPARED): GerstnerSample {
   let dx = 0;

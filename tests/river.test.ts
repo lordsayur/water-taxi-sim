@@ -5,7 +5,7 @@ import { worldCollision, worldDocks, worldLayouts } from '../shared/city';
 import { board, createGame, fareFor, quoteFor, spill, stepGame, stepOverboard, stepTours, touring, SWIM_TIME, type Customer } from '../shared/game';
 import { SERVICES, alongside, serviceAt } from '../shared/harbour';
 import { COURSES, findPath, navGrid } from '../shared/race';
-import { ENGINES, HOLED, HULLS, MAX_VESTS, STICKERS, TANK, burn, fillUp, handOutVests, inspect, knock, mend, newRig, readLook, readRig, soundness, stickerNeeds, type HullKey, type StickerKey } from '../shared/rig';
+import { ENGINES, HOLED, HULLS, MAX_VESTS, STICKERS, TANK, burn, fillUp, fixed, handOutVests, inspect, knock, mend, newRig, powerOf, readLook, readRig, soundness, stickerNeeds, type HullKey, type StickerKey } from '../shared/rig';
 import { TOURS } from '../shared/tours';
 import { SHIP, callTow, isCapsized, createTraffic, smallBoats, stepTow, stepTraffic, type Point } from '../shared/traffic';
 import { createWake, waterAt } from '../shared/waves';
@@ -234,9 +234,8 @@ test('fuel, repairs and storage never strand or cheat the boatman', () => {
 test('bigger engines are faster and still stable in a hard turn', () => {
   for (const hull of Object.keys(HULLS) as HullKey[]) {
   let last = 0;
-  const { paddled } = HULLS[hull];
-  // A racing crew is all the engine she has.
-  for (const [key, e] of paddled ? [['paddles', { power: paddled }] as const] : Object.entries(ENGINES).sort((a, b) => a[1].power - b[1].power)) {
+  // A racing crew, a water jet or an engine over the wing is all the engine she has.
+  for (const [key, e] of fixed(hull) ? [['her own', { power: powerOf({ boat: hull, engine: 'outboard60' }) }] as const] : Object.entries(ENGINES).sort((a, b) => a[1].power - b[1].power)) {
     const boat = createBoat([0, 0, 0], 0, HULLS[hull].shape);
     const wake = createWake();
     const run = (from: number, sec: number, steer: number) => {

@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.11.0",
+    "date": "2026-12-28",
+    "title": "Steadier boats, and an anchor",
+    "notes": [
+      "Handrails, at a workshop under Safety: passengers hold on twice as long. Buy them once and every boat has them.",
+      "Stabiliser fins and a 200 hp outboard, under Engine & fuel. The fins stop her rolling and pitching so much at speed, when you play alone.",
+      "New ⚓ button: drop the anchor from a slow boat and she stays where she is. Give throttle and it comes up by itself. For now only when you play alone.",
+      "In Settings you can lock the view at the helm, so a finger on the screen no longer turns it.",
+      "Also in Settings: calm waves, when you play alone.",
+      "Friends: if your phone closes the game while you send the code, your room opens again with the same code when you come back."
+    ]
+  },
+  {
     "version": "1.10.0",
     "date": "2026-12-28",
     "title": "A seaplane",

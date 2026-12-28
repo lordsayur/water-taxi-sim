@@ -20,6 +20,7 @@ export const ENGINES = {
   outboard60: { name: 'Outboard 60 hp', price: 0, power: 1, thirst: 1 },
   outboard90: { name: 'Outboard 90 hp', price: 25000, power: 1.15, thirst: 1.3 },
   outboard150: { name: 'Outboard 150 hp', price: 70000, power: 1.3, thirst: 1.7 },
+  outboard200: { name: 'Outboard 200 hp', price: 150000, power: 1.45, thirst: 2.2 },
 } satisfies Record<string, Engine>;
 export type EngineKey = keyof typeof ENGINES;
 
@@ -80,6 +81,14 @@ export const TANKS = {
 export type TankKey = keyof typeof TANKS;
 /** Litres she can carry. */
 export const tankOf = ({ owned }: Pick<Rig, 'owned'>): number => Math.max(TANK, ...Object.entries(TANKS).map(([k, { litres }]) => (owned.includes(k) ? litres : 0)));
+/** Fitted once, and in whichever boat she sails, like a bigger tank. */
+export const FITTINGS = {
+  rails: { name: 'Handrails', about: 'passengers hold on twice as long', price: 15000 },
+  fins: { name: 'Stabiliser fins', about: 'less rolling and pitching at speed, when you play alone', price: 40000 },
+};
+export type FittingKey = keyof typeof FITTINGS;
+/** How well passengers hold on, for stepGrip. */
+export const holdOf = ({ owned }: Pick<Rig, 'owned'>): number => (owned.includes('rails') ? 2 : 1);
 const BURN = 0.085;
 export const FUEL_PRICE = 53;
 /** Sen to mend one per cent of the hull. */

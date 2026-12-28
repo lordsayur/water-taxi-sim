@@ -2858,6 +2858,14 @@ body.touch #crew {
     visibility: hidden;
   }
 }
+/* The row of round buttons is as wide as there is room for beside the throttle: the anchor goes above it. */
+@media (orientation: portrait) and (max-width: 430px) {
+  body.touch #anchor-btn {
+    position: absolute;
+    right: 7rem;
+    bottom: calc(100% + 0.5rem);
+  }
+}
 @media (max-width: 359px) {
   body.touch #throttle {
     left: 1rem;

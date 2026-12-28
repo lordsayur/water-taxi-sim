@@ -100,13 +100,16 @@ function session(handlers: RoomHandlers) {
   };
 }
 
-/** Open a room and play in it: this browser owns the world until it leaves. */
-export function hostRoom(handlers: RoomHandlers): Net {
+/** Open a room and play in it: this browser owns the world until it leaves. `kept` is the code it had before the page
+ * was loaded again, as phones do to a game left for another app: friends still hold that code. */
+export function hostRoom(handlers: RoomHandlers, kept = ''): Net {
   const s = session(handlers);
   let mine: Seat | null = null;
 
+  let tries = 0;
   const begin = (PeerClass: typeof Peer, options: { config: RTCConfiguration }) => {
-    const code = newCode();
+    // The room service may think for a minute that the old page is still there.
+    const code = kept && tries < 15 ? kept : newCode();
     const peer = new PeerClass(peerId(code), options);
     let retry: ReturnType<typeof setTimeout> | undefined;
     s.onClose(() => {
@@ -155,7 +158,9 @@ export function hostRoom(handlers: RoomHandlers): Net {
     document.addEventListener('visibilitychange', back); // from sending the code: at once
     s.onClose(() => document.removeEventListener('visibilitychange', back));
     peer.on('error', (e) => {
-      if (!room) s.end(reason(e.type));
+      if (room || s.over()) return;
+      if (e.type !== 'unavailable-id' || ++tries > 20) return s.end(reason(e.type));
+      retry = setTimeout(() => begin(PeerClass, options), kept && tries < 15 ? 5000 : 0);
     });
   };
   void s.start(begin);
@@ -197,7 +202,7 @@ export function joinRoom(code: string, handlers: RoomHandlers): Net {
       const mine = peer.connect(peerId(code), { reliable: true, serialization: 'json' });
       line = mine;
       let met = false;
-      timer = setTimeout(() => again('Your friend did not answer. Ask them to keep the game open on the screen, or try another network: one of yours may block this.'), Math.min(PATIENCE, until - Date.now()));
+      timer = setTimeout(() => again('Your friend did not answer. Ask them to keep the game open on the screen, and try both on the same Wi-Fi: one of your networks may block this.'), Math.min(PATIENCE, until - Date.now()));
       mine.on('open', () => {
         if (s.over() || line !== mine) return;
         met = true;

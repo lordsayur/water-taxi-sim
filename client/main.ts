@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import villageUrl from './assets/world/village.glb?url';
-import { createWake, emitWake, waterAt, type Wake } from '../shared/waves';
+import { createWake, emitWake, setSea, waterAt, type Wake } from '../shared/waves';
 import { CANALS, ISLANDS, JONG, JONG_BATU, JONG_BATU_VIEW, QUAY, RIPAS, SWAMP, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
 import {
   BOAT,
@@ -13,7 +13,7 @@ import {
   horizontalSpeed,
   pushAside,
   stepBody,
-  stepBoat,
+  steady, stepBoat,
   type Body,
   type BoatInput,
   type FloaterSpec,
@@ -39,7 +39,7 @@ import { AREAS, CABINET_HOLDS, CATCHES, CATCH_KEYS, COOLER, MAX_PLACED, enter, w
 import { POSE, catchModel } from './catches';
 import { makeFishing } from './fishing';
 import { addBillboards, type Ad } from './billboards';
-import { INSTALL_ID, isRead, loadNotices, markRead, type Notice } from './news';
+import { INSTALL_ID, VERSION, isRead, loadNotices, markRead, type Notice } from './news';
 import { askToLeave, setUpLeaving, showHtml } from './pane';
 import { packSave, readSave } from './keep';
 import { FEE, receive } from '../shared/berangan';
@@ -66,7 +66,7 @@ import { makeShows } from './shows';
 import { SHOW_FOR, showAt, type ShowKind } from '../shared/shows';
 import { ALOFT, JONG_BATU_LEGEND, JONG_STORY, PICTURES, PORTRAIT, SHOTS, TOURS } from '../shared/tours';
 import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
-import { ENGINES, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, basketOf, tankOf, burn, fillUp, handOutVests, hasRoof, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type TankKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
+import { ENGINES, FITTINGS, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, basketOf, tankOf, burn, fillUp, handOutVests, hasRoof, holdOf, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type FittingKey, type TankKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
 import { SHIP, callTow, createTraffic, fireOn, ignite, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Taxi, type Vessel } from '../shared/traffic';
 import { addLandmarks, landHeight } from './landmarks';
 import { skyAt } from './daylight';
@@ -105,6 +105,7 @@ const {
   setHour,
   setRain,
   setHull,
+  setSwell,
 } = buildOceanScene(canvas);
 
 const pillarColliders: Collider[] = [];
@@ -2065,7 +2066,7 @@ function drawBuaya(dt: number, day: number): void {
 /** What the last step did to those aboard: they sway, then lose their hold, then go. */
 function shake(before: V3): void {
   const was = grip.lost;
-  const slipped = stepGrip(grip, jolt(boat.q, before, boat.vel, STEP), STEP);
+  const slipped = stepGrip(grip, jolt(boat.q, before, boat.vel, STEP), STEP, holdOf(rig));
   if (!game.aboard.length) grip.lost = 0;
   else if (capsized > 0.3) overboard('Capsized! Everyone is in the water', 0.35);
   else if (slipped) overboard('Shaken too hard: someone went over the side!');
@@ -2283,7 +2284,10 @@ const trafficWakes = () => (net ? [] : [...fleet.flatMap((f) => (f.wake ? [f.wak
 
 // Drag to orbit, wheel or pinch to zoom, double-click to reset. Shared with the
 // Storybook stories via client/ocean.ts.
-const orbitControl = attachOrbit(canvas, { yaw: 0, pitch: 0.33, distance: 15 });
+const LOCK_KEY = 'water-taxi:view-lock';
+let viewLocked = localStorage.getItem(LOCK_KEY) === '1';
+// Only at the helm: on foot, fishing and in the workshop, dragging is how one looks round.
+const orbitControl = attachOrbit(canvas, { yaw: 0, pitch: 0.33, distance: 15 }, {}, () => viewLocked && !ashore && !bird && !fishing.on && !shoot && !orbitWas);
 const orbit = orbitControl.state;
 /** The camera comes in closer behind a jet ski. */
 function frameBoat() {
@@ -3045,7 +3049,7 @@ function buildReport(kind: FormKind, onGitHub: string): void {
     e.preventDefault();
     const { website, ...answers } = Object.fromEntries(new FormData(report));
     const agent = (re: RegExp) => re.exec(navigator.userAgent)?.[0] ?? 'other';
-    const device = `${agent(/Android|iPhone|iPad|Windows|Mac OS|Linux/)}, ${agent(/Firefox|SamsungBrowser|Edg|OPR|CriOS|Chrome|Safari/)}, ${screen.width}x${screen.height}, graphics ${gfx}, ${net ? 'online' : 'offline'}`;
+    const device = `${agent(/Android|iPhone|iPad|Windows|Mac OS|Linux/)}, ${agent(/Firefox|SamsungBrowser|Edg|OPR|CriOS|Chrome|Safari/)}, ${screen.width}x${screen.height}, graphics ${gfx}, ${net ? 'online' : 'offline'}, version ${VERSION}`;
     send.disabled = true;
     note.textContent = 'Sending…';
     const status = await fetch(FEEDBACK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, answers, device, website }), signal: AbortSignal.timeout(15_000) }).then((r) => r.status, () => 0);
@@ -3350,6 +3354,9 @@ const goods = {
     const { name, price, litres } = TANKS[k];
     return { key: k, name, about: 'fits every boat with an engine', price, buys: k, on: tankOf(rig) === litres, no: tankOf(rig) > litres ? 'yours is bigger' : '', fit: () => {}, shot: emblem('⛽') };
   }),
+  fitting: (keys: FittingKey[]) => keys.map((k): Good => ({
+    key: k, name: FITTINGS[k].name, about: FITTINGS[k].about, price: FITTINGS[k].price, buys: k, on: rig.owned.includes(k), no: '', fit: () => {}, shot: emblem(k === 'rails' ? '💺' : '⚖️'),
+  })),
   vest: (): Good[] => [{
     key: 'vest', name: 'Life vest', about: `${rig.vests} of ${MAX_VESTS} in the locker`, price: VEST_PRICE, on: false, no: rig.vests >= MAX_VESTS ? 'the locker is full' : '', fit: (r) => { r.vests++; }, shot: emblem('🦺'),
   }],
@@ -3366,7 +3373,7 @@ function shelf(list: Good[]): HTMLElement {
     return b;
   }));
 }
-const TABS = { boat: '🛶 Boat', engine: '⚙️ Engine & fuel', roof: '⛱️ Roof', paint: '🎨 Paint', sticker: '🔥 Stickers', drawing: '✏️ Draw', neon: '💡 Neon', props: '🎒 On board', vests: '🦺 Vests' };
+const TABS = { boat: '🛶 Boat', engine: '⚙️ Engine & fuel', roof: '⛱️ Roof', paint: '🎨 Paint', sticker: '🔥 Stickers', drawing: '✏️ Draw', neon: '💡 Neon', props: '🎒 On board', vests: '🦺 Safety' };
 type Tab = keyof typeof TABS;
 let tab: Tab = 'boat';
 function paintYard(): void {
@@ -3398,7 +3405,7 @@ function paintYard(): void {
   };
   const shelves: Record<Tab, () => (Node | string)[]> = {
     boat: () => [shelf(goods.hull())],
-    engine: () => [shelf(goods.engine()), el('h3', {}, 'Fuel tank'), shelf(goods.tank())],
+    engine: () => [shelf(goods.engine()), el('h3', {}, 'Fuel tank'), shelf(goods.tank()), el('h3', {}, 'Steadier'), shelf(goods.fitting(['fins']))],
     roof: () => [el('div', { className: 'hint' }, HULLS[rig.boat].roofed ? 'She has a canopy of her own.' : 'Nobody boards an open boat in the rain.'), shelf(goods.roof())],
     paint: () => [shelf(goods.scheme()), el('h3', {}, 'Mix your own'), el('div', { className: 'pair' }, ...(Object.keys(PAINTS) as PaintKey[]).map((k) => colour(PAINTS[k], paints[k], (v) => { style.paint[k] = v; })))],
     sticker: () => [
@@ -3422,7 +3429,7 @@ function paintYard(): void {
     ],
     neon: () => [shelf(goods.neon())],
     props: () => [shelf(goods.prop((Object.keys(PROPS) as PropKey[]).filter((k) => k !== 'banner')))],
-    vests: () => [el('div', { className: 'hint' }, 'The river police fine you for every passenger without one.'), shelf(goods.vest())],
+    vests: () => [el('div', { className: 'hint' }, 'The river police fine you for every passenger without one.'), shelf([...goods.vest(), ...goods.fitting(['rails'])])],
   };
   const shown = (Object.keys(TABS) as Tab[]).filter((k) => (jet ? ['boat', 'paint', 'neon', 'vests'].includes(k) : wings ? ['boat', 'paint', 'sticker', 'neon', 'vests'].includes(k) : !paddled || (k !== 'engine' && k !== 'roof')));
   if (!shown.includes(tab)) tab = 'boat';
@@ -3923,6 +3930,32 @@ rotBtn?.addEventListener('click', () => {
   paintRot();
 });
 
+const lockBtn = document.getElementById('settings-lock')!;
+const paintLock = () => { lockBtn.textContent = `View at the helm: ${viewLocked ? 'locked' : 'drag to turn'}`; };
+paintLock();
+lockBtn.addEventListener('click', () => {
+  viewLocked = !viewLocked;
+  localStorage.setItem(LOCK_KEY, viewLocked ? '1' : '0');
+  paintLock();
+});
+
+// Calmer water, on a river nobody shares: online everyone's boat rides the same waves.
+const CALM_KEY = 'water-taxi:calm';
+let calmWater = localStorage.getItem(CALM_KEY) === '1';
+const wavesBtn = document.getElementById('settings-waves')!;
+function paintWaves(): void {
+  const share = calmWater && !net ? 0.45 : 1;
+  setSea(share);
+  setSwell(share);
+  wavesBtn.textContent = `Waves: ${calmWater ? (net ? 'calm when you play alone' : 'calm') : 'normal'}`;
+}
+paintWaves();
+wavesBtn.addEventListener('click', () => {
+  calmWater = !calmWater;
+  localStorage.setItem(CALM_KEY, calmWater ? '1' : '0');
+  paintWaves();
+});
+
 // Multiplayer switch, shown only when this build has a server. The choice is remembered.
 const ONLINE_KEY = 'water-taxi:online';
 const onlineBtn = document.getElementById('settings-online');
@@ -3943,6 +3976,7 @@ function switchNet(start: (() => Net) | null): void {
     traffic.tow = null;
   }
   net = start?.() ?? null;
+  paintWaves();
 }
 function setOnline(on: boolean): void {
   switchNet(on ? () => connect(netHandlers) : null);
@@ -3962,6 +3996,9 @@ if (SERVER && onlineBtn) {
 // Friends: a room without a server (client/peer.ts). An invitation is this page with ?room=CODE.
 const friends = (id: string) => document.getElementById(`friends-${id}`)!;
 const codeInput = friends('code') as HTMLInputElement;
+/** The room this tab had open: a phone may throw the page away while the code is being sent. */
+const ROOM_KEY = 'water-taxi:room';
+const reopened = readCode(sessionStorage.getItem(ROOM_KEY) ?? '');
 const invited = readCode(new URLSearchParams(location.search).get('room') ?? '');
 let roomCode = '';
 let friendsNote = '';
@@ -3988,13 +4025,13 @@ function paintFriends(): void {
   friends('note').textContent = friendsNote || (inRoom ? (roomCode ? (hosting ? 'Tell your friends this code, or send them the link. Then come back and keep the game on your screen: it is how they get in.' : 'You are in your friend\'s room.') : hosting ? 'Opening a room…' : 'Looking for your friend… They must have the game open on their screen. This can take a minute.') : 'Share the river with friends. One of you opens a room, the others join with its code.');
 }
 function leaveRoom(why = ''): void {
+  sessionStorage.removeItem(ROOM_KEY);
   setOnline(false);
   friendsNote = why;
   paintFriends();
   history.replaceState(null, '', location.pathname); // so a reload does not go back in
 }
-function enterRoom(open: (h: RoomHandlers) => Net): void {
-  const mine = open === hostRoom;
+function enterRoom(open: (h: RoomHandlers) => Net, mine = open === hostRoom): void {
   setOnline(false);
   const end = (why: string) => {
     leaveRoom(why);
@@ -4006,6 +4043,7 @@ function enterRoom(open: (h: RoomHandlers) => Net): void {
     onEnd: end,
     onOpen: (code) => {
       roomCode = code;
+      if (mine) sessionStorage.setItem(ROOM_KEY, code);
       paintFriends();
     },
   }));
@@ -4037,7 +4075,8 @@ friends('invite').addEventListener('click', async () => {
   }
   paintFriends();
 });
-if (invited) {
+if (reopened) enterRoom((h) => hostRoom(h, reopened), true);
+else if (invited) {
   codeInput.value = invited;
   enterRoom((h) => joinRoom(invited, h));
 } else if (SERVER && localStorage.getItem(ONLINE_KEY) === '1') setOnline(true);
@@ -4165,6 +4204,22 @@ function nextTune(): void {
   localStorage.setItem(TUNE_KEY, String(tune));
   say(TUNES[tune] ? `🎵 ${TUNES[tune].name}${muted ? ' (sound is off in Settings)' : ''}` : 'Speaker off');
 }
+// The anchor: down from a slow boat, up by itself as soon as she is given throttle.
+let anchored = false;
+const anchorBtn = document.getElementById('anchor-btn')!;
+function setAnchor(down: boolean): void {
+  anchored = down;
+  anchorBtn.setAttribute('aria-pressed', String(down));
+}
+function dropAnchor(): void {
+  if (!anchored && horizontalSpeed(boat) > 2.5) return say('Slow down first', 3);
+  setAnchor(!anchored);
+  say(anchored ? '⚓ Anchor down. Give throttle to go' : '⚓ Anchor up', 3);
+}
+anchorBtn.addEventListener('click', () => {
+  dropAnchor();
+  canvas.focus();
+});
 hornBtn.addEventListener('pointerdown', horn);
 tuneBtn.addEventListener('click', nextTune);
 muteBtn?.addEventListener('click', () => {
@@ -4198,6 +4253,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyT' && !e.repeat && HULLS[rig.boat].wings) toggleFlight();
   else if (e.code === 'KeyN' && !e.repeat) nextTune();
   else if (e.code === 'KeyV' && !e.repeat) toggleEyes();
+  else if (e.code === 'KeyB' && !e.repeat && !anchorBtn.hidden) dropAnchor();
   else if (crew && (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp')) {
     e.preventDefault();
     if (!e.repeat) beatDrum();
@@ -4387,6 +4443,9 @@ function tick(input: BoatInput) {
   if (rolling || flight) stepPlane(input);
   const up = !!flight;
   if (!up) stepBoat(boat, STEP, sea, input, boatWater);
+  // ponytail: online the server moves her and knows nothing of fins; upgrade path is a field in the `look` message.
+  if (!up && !net && !race && rig.owned.includes('fins') && !HULLS[rig.boat].jet) steady(boat, STEP);
+  if (anchored && (input.throttle || net || race || up || onRope || ashore || capsized)) setAnchor(false);
   if (flown > 0.3 && !boat.air) touchDown(flown);
   burn(rig, up ? 0.8 : input.throttle, STEP);
   if (serving()) Object.assign(rig, { fuel: tankOf(rig), hull: 100 });
@@ -4415,7 +4474,7 @@ function tick(input: BoatInput) {
   if (!race && !onRope && !up) holdStair(boat, docks, input.throttle, STEP);
   // Tied up while she is worked on or waits for fuel with an empty tank, and on her anchor while someone fishes.
   // ponytail: online the server moves her, so there she drifts; upgrade path is an `anchor` flag in the input message.
-  if ((phonePage === 'boat' && !input.throttle) || ((fishing.on || bird || shoot) && !net) || (rig.fuel <= 0 && !onRope && serviceAt(boat.pos[0], boat.pos[2], 0)?.kind === 'fuel')) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
+  if ((phonePage === 'boat' && !input.throttle) || ((anchored || fishing.on || bird || shoot) && !net) || (rig.fuel <= 0 && !onRope && serviceAt(boat.pos[0], boat.pos[2], 0)?.kind === 'fuel')) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
   if (!up) containBoat(boat);
   capsized = isCapsized(boat) ? capsized + STEP : 0;
   if (!((boat.air ?? 0) > 0.08)) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
@@ -4787,6 +4846,7 @@ function showMode(): void {
   const mode = bird ? (bird.swim ? 'croc' : 'bird') : police ? 'police' : fireman ? 'fire' : jet ? 'jetski' : flight ? 'air' : wings ? 'plane' : paddled ? 'regatta' : 'taxi';
   const { name, note = '', up, down, controls } = MODES[mode];
   const hidden = !name || (!!ashore && !bird) || (!!race && !controls.length) || !!orbitWas;
+  anchorBtn.hidden = !!net || !!race || !!flight || !!bird || !!ashore || (!anchored && horizontalSpeed(boat) > 2.5);
   const key = `${mode} ${hidden} ${controls.map((c) => c.on?.())}`;
   if (key === modeShown) return;
   const same = modeShown.startsWith(`${mode} `);

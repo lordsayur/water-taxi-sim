@@ -621,6 +621,7 @@ export const PARTS = {
     outboard25: (p, o) => outboard(p, 0.78, '', tillerOf(o)),
     outboard90: (p, o) => outboard(badge(p, '#20242a', '#e2b22c'), 1.16, '90', tillerOf(o)),
     outboard150: (p, o) => outboard(badge(p, '#e9ecee', '#c4242b'), 1.36, '150', tillerOf(o)),
+    outboard200: (p, o) => outboard(badge(p, '#16202e', '#3fc1e0'), 1.48, '200', tillerOf(o)),
     longtail,
     oar,
     rudder,
