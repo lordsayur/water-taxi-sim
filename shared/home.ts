@@ -11,7 +11,7 @@ import { HULLS, type HullKey } from './rig';
 /** Out on the northern edge of the river, past the villages. */
 export const ISLET = ISLANDS[1];
 /** `v` runs along +x in the world, `u` along -z. */
-export const HOME = { x: ISLET.x + 18, z: ISLET.z, yaw: Math.PI / 2 };
+export const HOME = { x: ISLET.x + 32, z: ISLET.z, yaw: Math.PI / 2 };
 const [S, C] = [Math.sin(HOME.yaw), Math.cos(HOME.yaw)];
 export const toWorld = (u: number, v: number): [number, number] => [HOME.x + u * C + v * S, HOME.z - u * S + v * C];
 export const toHome = (x: number, z: number): [number, number] => [(x - HOME.x) * C - (z - HOME.z) * S, (x - HOME.x) * S + (z - HOME.z) * C];
@@ -24,13 +24,13 @@ export function isletY(k: number): number {
   return y0 + ((y1 - y0) * (Math.min(1, k) - a)) / (b - a);
 }
 /** The islet's middle, in home axes, and its radius. */
-export const YARD = { v: -18, r: ISLET.r };
+export const YARD = { v: ISLET.x - HOME.x, r: ISLET.r };
 
 /** A floor, rising or falling evenly from v0 to v1. */
 export interface Floor { u0: number; u1: number; v0: number; v1: number; y0: number; y1: number }
 const JETTY_Y = 1;
 export const FLOORS = {
-  gangway: { u0: -1.1, u1: 1.1, v0: -2.6, v1: 4, y0: 0.55, y1: DECK_Y },
+  gangway: { u0: -1.1, u1: 1.1, v0: -2.6, v1: 4, y0: isletY((-2.6 - YARD.v) / YARD.r) + 0.08, y1: DECK_Y },
   deck: { u0: -11, u1: 7, v0: 4, v1: 16, y0: DECK_Y, y1: DECK_Y },
   steps: { u0: -1.2, u1: 1.2, v0: 16, v1: 18.6, y0: DECK_Y, y1: JETTY_Y },
   jetty: { u0: -1.2, u1: 1.2, v0: 18.6, v1: 36, y0: JETTY_Y, y1: JETTY_Y },
@@ -87,15 +87,19 @@ export function niche(i: number): { u: number; y: number; v: number } {
 
 /** Trees of the islet, round a clearing with a path to the house. */
 export interface HomeTree { u: number; v: number; s: number; r: number; kind: 'palm' | 'mangrove' }
-export const HOME_TREES: HomeTree[] = Array.from({ length: 34 }, (_, k): HomeTree => {
+export const HOME_TREES: HomeTree[] = Array.from({ length: 84 }, (_, k): HomeTree => {
   const a = k * 2.399963;
-  const d = 10 + 8.4 * Math.sqrt((k + 0.5) / 34);
-  return { u: Math.cos(a) * d, v: YARD.v + Math.sin(a) * d, s: 0.75 + 0.5 * ((k * 0.618) % 1), r: a * 1.7, kind: d < 14.5 ? 'palm' : 'mangrove' };
-}).filter((t) => !(Math.abs(t.u) < 5 && t.v > YARD.v) && (t.kind === 'mangrove' || Math.floor(t.r) % 2 === 0));
+  const d = 22 + 9.4 * Math.sqrt((k + 0.5) / 84);
+  return { u: Math.cos(a) * d, v: YARD.v + Math.sin(a) * d, s: 0.75 + 0.5 * ((k * 0.618) % 1), r: a * 1.7, kind: d < 27.5 ? 'palm' : 'mangrove' };
+}).filter((t) => !(Math.abs(t.u) < 5 && t.v > YARD.v) && (t.kind === 'mangrove' || Math.floor(t.r) % 2 === 0))
+  // And a few palms on the grass, to run round.
+  .concat([[-10, -27], [11, -23], [-13, -41], [3, -47], [14, -39], [-4, -37]].map(([u, v], i) => ({ u, v, s: 0.9 + 0.06 * i, r: i * 1.3, kind: 'palm' })));
 /** The fire in the middle of the clearing, the logs round it, and the kitchen garden. */
-export const FIRE = { u: 0, v: YARD.v - 1, r: 0.8 };
+export const FIRE = { u: 0, v: -19, r: 0.8 };
 export const LOGS = [0.7, 2.4, 4.3].map((a) => ({ u: FIRE.u + Math.cos(a) * 2.6, v: FIRE.v + Math.sin(a) * 2.6, turn: a }));
-export const GARDEN = { u: -5.4, v: YARD.v + 3.4, w: 3.6, d: 2.6 };
+export const GARDEN = { u: -5.4, v: -14.6, w: 3.6, d: 2.6 };
+/** The cage for the chickens she catches (shared/chickens.ts), its door towards the house. */
+export const COOP = { u: 7, v: -31, w: 3.6, d: 2.4 };
 
 // --- walking ------------------------------------------------------------------------------
 
@@ -120,20 +124,24 @@ export function solidParts({ a, b, doors = [] }: HouseWall): [number, number][] 
   return ends.flatMap((from, i): [number, number][] => (i % 2 || ends[i + 1] - from < 0.01 ? [] : [[from, ends[i + 1]]]));
 }
 
+/** Each wall as a line with its solid stretches, worked out once: `blocked` is asked hundreds of times a frame. */
+const SOLID_WALLS = HOUSE_WALLS.map((w) => {
+  const long = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
+  return { a: w.a, du: (w.b[0] - w.a[0]) / long, dv: (w.b[1] - w.a[1]) / long, parts: solidParts(w) };
+});
+const STANDING = Object.values(FURNITURE);
 /** Whether something other than the ground stops a person, or a thing `wide` metres across its half, standing at (u, v). */
 export function blocked(u: number, v: number, wide = WIDE): boolean {
   const inBox = (u: number, v: number, o: { u: number; v: number; w: number; d: number }) => Math.abs(u - o.u) < o.w / 2 + wide && Math.abs(v - o.v) < o.d / 2 + wide;
   const inRound = (u: number, v: number, o: { u: number; v: number }, r: number) => Math.hypot(u - o.u, v - o.v) < r + wide;
-  if (Object.values(FURNITURE).some((o) => inBox(u, v, o)) || inBox(u, v, GARDEN)) return true;
+  if (STANDING.some((o) => inBox(u, v, o)) || inBox(u, v, GARDEN) || inBox(u, v, COOP)) return true;
   if (inRound(u, v, FIRE, FIRE.r) || LOGS.some((l) => inRound(u, v, l, 0.55))) return true;
   if (HOME_TREES.some((t) => inRound(u, v, t, (t.kind === 'palm' ? 0.2 : 0.9) * t.s))) return true;
-  return HOUSE_WALLS.some((w) => {
-    const long = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
-    const [du, dv] = [(w.b[0] - w.a[0]) / long, (w.b[1] - w.a[1]) / long];
-    const along = (u - w.a[0]) * du + (v - w.a[1]) * dv;
-    return solidParts(w).some(([from, to]) => {
+  return SOLID_WALLS.some(({ a, du, dv, parts }) => {
+    const along = (u - a[0]) * du + (v - a[1]) * dv;
+    return parts.some(([from, to]) => {
       const t = Math.max(from, Math.min(to, along));
-      return Math.hypot(u - w.a[0] - du * t, v - w.a[1] - dv * t) < wide + 0.08;
+      return Math.hypot(u - a[0] - du * t, v - a[1] - dv * t) < wide + 0.08;
     });
   });
 }

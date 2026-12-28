@@ -248,7 +248,8 @@ void main() {
     // No river inside the boat, however high it stands against her side.
     if (max(off.x, off.y) < -0.03 && hp.y < 1.3) discard;
   }
-  float hull = length(max(off, 0.0));
+  // Flying, or leaping, she is as far off as she is high: her glow and her shade stay with her.
+  float hull = length(max(off, 0.0)) + max(0.0, -hp.y - 0.8);
   Gerstner g = gerstner(vGrid, uTime);
   float dist = length(vWorld.xz - uCamera.xz);
   // Small wind ripples the mesh is too coarse for, fading out before they can shimmer.
@@ -278,7 +279,8 @@ void main() {
   if (uSpot > 0.0) {
     vec2 b = vec2(hp.x, hp.z - 3.4);
     float d = length(b) + 0.01;
-    body += vec3(0.62, 0.56, 0.42) * uSpot * smoothstep(0.93, 0.99, b.y / d) * smoothstep(1.5, 7.0, d) * exp(-d / 26.0) * (0.7 + n.x + n.z);
+    body += vec3(0.62, 0.56, 0.42) * uSpot * smoothstep(0.93, 0.99, b.y / d) * smoothstep(1.5, 7.0, d) * exp(-d / 26.0) * (0.7 + n.x + n.z)
+      * smoothstep(0.3, 0.12, max(0.0, abs(hp.y) - 0.8) / d); // only water that the beam comes down to
   }
   vec3 mirror = sky(r);
   if (uReflect > 0.0) {

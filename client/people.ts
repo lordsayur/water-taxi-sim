@@ -10,8 +10,8 @@ import { Solid, type V } from './solid';
 export type Look = 'boatman' | 'man' | 'woman' | 'tourist' | 'paddler' | 'dancer';
 export interface Person {
   root: THREE.Group;
-  /** Metres walked so far; null stands still. */
-  stride: (metres: number | null) => void;
+  /** Metres walked so far; null stands still. `run` 0 to 1 leans into it, with longer strides. */
+  stride: (metres: number | null, run?: number) => void;
   /** Both arms up, waving for help at time `t`. */
   wave: (t: number) => void;
   /** Astride a saddle, both hands on the bars; or off it, sitting as before. */
@@ -341,10 +341,10 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
 
   return {
     root,
-    stride(metres) {
+    stride(metres, run = 0) {
       if (sit) return;
       const k = ((metres ?? 0) / 0.72) * Math.PI;
-      const reach = metres === null ? 0 : look === 'woman' ? 0.3 : 0.5;
+      const reach = metres === null ? 0 : (look === 'woman' ? 0.3 : 0.5) * (1 + 0.6 * run);
       const swing = Math.sin(k) * reach;
       legs[0].rotation.set(swing, 0, 0);
       legs[1].rotation.set(-swing, 0, 0);
@@ -355,8 +355,8 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
         arms[0].rotation.set(-swing * 0.8, 0, 0);
         arms[1].rotation.set(swing * 0.8, 0, 0);
       }
-      body.rotation.set(0, -swing * 0.12, 0);
-      body.position.y = HIP + (metres === null ? 0 : Math.abs(Math.cos(k)) * 0.03 - 0.015);
+      body.rotation.set(metres === null ? 0 : 0.2 * run, -swing * 0.12, 0);
+      body.position.y = HIP + (metres === null ? 0 : Math.abs(Math.cos(k)) * (0.03 + 0.04 * run) - 0.015);
     },
     mount(on) {
       lean = on ? 0.24 : 0;

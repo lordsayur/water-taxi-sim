@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.12.0",
+    "date": "2026-12-28",
+    "title": "Chickens on your island",
+    "notes": [
+      "Your island is nearly three times as big, with a wide lawn, more trees and a chicken cage.",
+      "Chickens run loose on it. Walking up to one is not enough: tap 🤸 to throw yourself at her, and if a hand touches her she is yours. Time slows down when you are about to catch one.",
+      "Creep up slowly, or chase her until she tires. You will land on your face a lot.",
+      "On foot there is one joystick now: push it to its edge to run, and drag anywhere else to look round. You can jump, and press any other button, while you walk.",
+      "Carry her to the cage, which holds 12. There are four kinds, and you can let them out again.",
+      "Fixed: the seaplane's lamp and neon no longer light the river under her while she is up in the air."
+    ]
+  },
+  {
     "version": "1.11.0",
     "date": "2026-12-28",
     "title": "Steadier boats, and an anchor",

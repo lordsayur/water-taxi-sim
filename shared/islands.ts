@@ -8,7 +8,7 @@ import { collideRamps } from './ramps';
 
 export const ISLANDS: Collider[] = [
   { x: 60, z: -110, r: 16 },
-  { x: 100, z: -230, r: 20 },
+  { x: 86, z: -230, r: 34 },
   { x: -140, z: -40, r: 12 },
   { x: -200, z: 150, r: 14 },
   { x: -60, z: 120, r: 20 },

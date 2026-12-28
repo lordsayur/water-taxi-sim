@@ -1,3 +1,4 @@
+import { readCoop, type Breed } from './chickens';
 import { newWallet, readWallet, type Wallet } from './berangan';
 import { PLANK, shapeHull, type HullShape } from './boat';
 import { readDrawing } from './drawing';
@@ -222,11 +223,13 @@ export interface Rig {
   tours: number;
   /** What was fished out of the river: aboard, at home, and in the book. */
   hoard: Hoard;
+  /** The chickens in the cage at home. */
+  coop: Breed[];
   /** Cashless fares, once he has joined. */
   berangan: Wallet;
 }
 
-export const newRig = (): Rig => ({ boat: 'plank', parked: {}, engine: 'outboard60', roof: 'none', style: newStyle(), vests: 2, owned: ['plank', 'outboard60', 'none'], fuel: TANK, hull: 100, wins: 0, tours: 0, hoard: newHoard(), berangan: newWallet() });
+export const newRig = (): Rig => ({ boat: 'plank', parked: {}, engine: 'outboard60', roof: 'none', style: newStyle(), vests: 2, owned: ['plank', 'outboard60', 'none'], fuel: TANK, hull: 100, wins: 0, tours: 0, hoard: newHoard(), coop: [], berangan: newWallet() });
 
 /** A rig read back from storage, with anything missing or odd replaced. */
 export function readRig(raw: unknown): Rig {
@@ -256,6 +259,7 @@ export function readRig(raw: unknown): Rig {
     wins,
     tours,
     hoard: readHoard(r.hoard),
+    coop: readCoop(r.coop),
     berangan: readWallet(r.berangan),
   };
 }

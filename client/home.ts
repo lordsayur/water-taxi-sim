@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DECK_Y } from '../shared/prefabs';
-import { CABINET, FIRE, FLOORS, FURNITURE, GARDEN, HOME, HOUSE, HOUSE_WALLS, LOGS, WING, YARD, homeBerth, indoors, isletY, niche, restAt, type HouseWall } from '../shared/home';
+import { CABINET, COOP, FIRE, FLOORS, FURNITURE, GARDEN, HOME, HOUSE, HOUSE_WALLS, LOGS, WING, YARD, blocked, groundAt, homeBerth, indoors, isletY, niche, restAt, type HouseWall } from '../shared/home';
 import { createBoat } from '../shared/boat';
 import type { Hoard, Thing } from '../shared/fishing';
 import { HULLS, lookOf, parkedOf, type HullKey, type Rig } from '../shared/rig';
@@ -549,6 +549,35 @@ function sunDeck(k: Kit): void {
   plain.ball([cage[0], cage[1] + 0.13, cage[2]], 0.045, '#e8b13a', [0.8, 1, 1.4], 8);
 }
 
+/** The chickens' cage: a timber frame with wire between, under a roof of palm thatch, door to the house. */
+function coop(s: Solid, y: number): void {
+  const { u, v, w, d } = COOP;
+  const [wood, dark, wire] = ['#9a6f45', '#6d4a2c', '#c9ccc6'];
+  const tall = 1.5;
+  s.box([u, y, v], [w, 0.1, d], '#b99a62'); // straw
+  for (const [a, b, long, turn] of [[0, 1, w, 0], [0, -1, w, 0], [1, 0, d, Math.PI / 2], [-1, 0, d, Math.PI / 2]]) {
+    const at = (t: number, h: number): V => [u + (a * w) / 2 + (turn ? 0 : t), y + h, v + (b * d) / 2 + (turn ? t : 0)];
+    for (const h of [0.1, 0.75, tall]) s.bar(at(-long / 2, h), at(long / 2, h), 0.08, 0.08, wood);
+    const n = Math.round(long / 0.2);
+    for (let i = 1; i < n; i++) s.bar(at((i / n - 0.5) * long, 0.1), at((i / n - 0.5) * long, tall), 0.014, 0.014, wire);
+    for (let h = 0.26; h < tall; h += 0.16) s.bar(at(-long / 2, h), at(long / 2, h), 0.012, 0.012, wire);
+  }
+  for (const a of [-1, 1]) for (const b of [-1, 1]) s.box([u + (a * w) / 2, y + tall / 2, v + (b * d) / 2], [0.11, tall + 0.1, 0.11], dark);
+  // The door, with its bolt.
+  for (const e of [-0.42, 0.42]) s.box([u + e, y + 0.62, v + d / 2 + 0.06], [0.08, 1.1, 0.06], '#c8643a');
+  for (const h of [0.12, 1.13]) s.box([u, y + h, v + d / 2 + 0.06], [0.92, 0.08, 0.06], '#c8643a');
+  s.bar([u - 0.42, y + 0.14, v + d / 2 + 0.06], [u + 0.42, y + 1.1, v + d / 2 + 0.06], 0.06, 0.04, '#c8643a');
+  s.box([u + 0.5, y + 0.66, v + d / 2 + 0.1], [0.2, 0.05, 0.05], '#4a4d50');
+  // Thatch, in courses.
+  for (const e of [-1, 1]) for (let i = 0; i < 5; i++) s.box([u, y + tall + 0.1 + i * 0.125, v + e * (d / 2 + 0.16 - i * 0.29)], [w + 0.5 - (i % 2) * 0.06, 0.07, 0.42], i % 2 ? '#a58a55' : '#8f7443', [e * 0.42, 0, 0]);
+  s.box([u, y + tall + 0.68, v], [w + 0.56, 0.1, 0.3], '#75603a');
+  // Outside, a trough of water and a basin of corn.
+  s.box([u - w / 2 - 0.45, y + 0.08, v], [0.34, 0.18, 1.1], dark);
+  s.box([u - w / 2 - 0.45, y + 0.165, v], [0.26, 0.02, 1.02], '#6fa9bd');
+  s.lathe([u - w / 2 - 0.45, y, v + 1], [[0.12, 0], [0.22, 0.12], [0.2, 0.12], [0.01, 0.08]], '#4f86b8', 14);
+  s.ball([u - w / 2 - 0.45, y + 0.08, v + 1], 0.16, '#e9bd3c', [1, 0.4, 1], 9);
+}
+
 function yard(k: Kit): void {
   const [plain, lit] = [k.of('Plain'), k.of('Lit')];
   const ground = (u: number, v: number) => isletY(Math.hypot(u, v - YARD.v) / YARD.r);
@@ -564,6 +593,16 @@ function yard(k: Kit): void {
     const g = ground(l.u, l.v) + 0.2;
     plain.tube([[l.u - c, g, l.v - s], [l.u + c, g, l.v + s]], [0.24, 0.22], '#6a4d33', 12, 0.05);
     for (const e of [-1, 1]) plain.tube([[l.u + e * c * 1.004, g, l.v + e * s * 1.004], [l.u + e * c * 1.02, g, l.v + e * s * 1.02]], [0.19, 0.18], '#c9a273', 12, 0);
+  }
+  coop(plain, ground(COOP.u, COOP.v));
+  // Tufts of grass and flowers about the lawn.
+  for (let i = 0; i < 90; i++) {
+    const [a, d] = [i * 2.399963, 26 * Math.sqrt((i + 0.5) / 90)];
+    const [u, v] = [Math.cos(a) * d, YARD.v + Math.sin(a) * d];
+    if (blocked(u, v) || (Math.abs(u) < 1 && v > FIRE.v)) continue;
+    const y = ground(u, v);
+    for (let q = 0; q < 4; q++) plain.rod([u, y, v], [u + Math.cos(q * 1.7 + i) * 0.12, y + 0.16 + 0.05 * (q % 3), v + Math.sin(q * 1.7 + i) * 0.12], 0.022, 0.003, q % 2 ? '#5f8f3c' : '#6fa046', 4);
+    if (i % 4 === 0) plain.ball([u + 0.05, y + 0.2, v], 0.045, ['#f2d13a', '#f4efe2', '#e8557f'][(i / 4) % 3], [1, 0.6, 1], 6);
   }
   // The kitchen garden: a bed edged with planks, rows of greens, chillies and pineapples.
   const b = ground(GARDEN.u, GARDEN.v);
@@ -703,7 +742,7 @@ export function buildHome(scene: THREE.Scene): HomeScene {
         const { u, y, v } = niche(i);
         lamps.take(g.applyMatrix4(place([u, y, v - ((b.max.z + b.min.z) / 2) * k], [0, 0, 0], [k, k, k])));
       });
-      for (const p of placed) (indoors(p.u, p.v) ? lamps : open).take(catchGeometry(p, true).applyMatrix4(place([p.u, restAt(p.u, p.v) ?? Y, p.v], [0, p.yaw, 0])));
+      for (const p of placed) (indoors(p.u, p.v) ? lamps : open).take(catchGeometry(p, true).applyMatrix4(place([p.u, restAt(p.u, p.v) ?? groundAt(p.u, p.v) ?? Y, p.v], [0, p.yaw, 0])));
       [lamps, open].forEach((s, i) => {
         finds[i].geometry.dispose();
         finds[i].visible = !s.empty;

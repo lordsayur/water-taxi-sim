@@ -32,7 +32,9 @@ import { BASE_BOAT, FOREDECK, LAMP, LIVERIES, SCHEMES, SPOT, STICKER_ART, STRUNG
 import { openPad } from './pad';
 import { makeStudio, type Shot } from './studio';
 import { buildHome } from './home';
-import { FURNITURE, HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, restAt, toWorld, wet, walk, type Walker } from '../shared/home';
+import { buildChickens } from './chickens';
+import { BREEDS, COOP_HOLDS, STEP as LEAP_STEP, leap, newHen, pace, restock, roams, stepHen, stepLeap, type Hen, type Leap } from '../shared/chickens';
+import { COOP, FURNITURE, HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, restAt, toWorld, wet, walk, type Walker } from '../shared/home';
 import { TOWN, atLanding, landingAt, viewRoom, type Landing } from '../shared/town';
 import { installable, installed, paintInstall, setUpApp, updateReady } from './app';
 import { AREAS, CABINET_HOLDS, CATCHES, CATCH_KEYS, COOLER, MAX_PLACED, enter, worth, type Area, type CatchKind, type Sort, type Thing } from '../shared/fishing';
@@ -142,6 +144,7 @@ const stirMonkeys = addLandmarks(scene);
 addServices(scene);
 const billboards = addBillboards(scene);
 const home = buildHome(scene);
+const chickens = buildChickens(home.root);
 const setHoops = makeHoops(scene);
 const showStarts = makeStarts(scene, COURSES);
 const setLabels = makeLabels(scene);
@@ -421,8 +424,8 @@ addEventListener('keyup', (e) => held.delete(e.code));
 // blended into the throttle/steer the frame loop already computes.
 const isTouch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
 const touchInput = { throttle: 0, steer: 0 };
-/** The joysticks used on foot, -1 to 1: x right, y down. */
-const sticks = { walk: { x: 0, y: 0 }, look: { x: 0, y: 0 } };
+/** The joystick used on foot, -1 to 1: x right, y down. Dragging anywhere else looks round. */
+const stick = { x: 0, y: 0 };
 const DEADZONE = 0.12;
 /** Lets go of every slider and joystick. */
 const releases: (() => void)[] = [];
@@ -485,38 +488,64 @@ if (isTouch) {
   slider('throttle', 'y');
   slider('steer', 'x');
 
-  // On foot: a joystick for each thumb.
-  for (const [id, out] of [['walk-stick', sticks.walk], ['look-stick', sticks.look]] as const) {
-    const pad = document.getElementById(id)!;
-    const knob = pad.querySelector<HTMLElement>('.knob')!;
-    let pointer: number | null = null;
-    const move = (e: PointerEvent) => {
-      if (e.pointerId !== pointer) return;
-      const box = pad.getBoundingClientRect();
-      const reach = (box.width - knob.offsetWidth) / 2;
-      const [dx, dy] = [(e.clientX - box.left - box.width / 2) / reach, (e.clientY - box.top - box.height / 2) / reach];
-      const far = Math.hypot(dx, dy);
-      const k = far > 1 ? 1 / far : 1;
-      knob.style.transform = `translate(${dx * k * reach}px, ${dy * k * reach}px)`;
-      const push = Math.max(0, (Math.min(1, far) - DEADZONE) / (1 - DEADZONE)); // from nothing at the edge of the dead zone
-      Object.assign(out, far ? { x: (dx / far) * push, y: (dy / far) * push } : { x: 0, y: 0 });
-    };
-    const release = () => {
-      pointer = null;
-      knob.style.transform = '';
-      Object.assign(out, { x: 0, y: 0 });
-    };
-    pad.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      pointer = e.pointerId; // the newest finger has it: an older one may have gone unnoticed
-      pad.setPointerCapture(pointer);
-      move(e);
-    });
-    pad.addEventListener('pointermove', move);
-    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pad.addEventListener(ev, (e) => { if (e.pointerId === pointer) release(); });
-    onLift(pad, release);
-    pad.addEventListener('contextmenu', (e) => e.preventDefault());
-  }
+  // On foot: a joystick to walk with.
+  const pad = document.getElementById('walk-stick')!;
+  const knob = pad.querySelector<HTMLElement>('.knob')!;
+  let pointer: number | null = null;
+  const move = (e: PointerEvent) => {
+    if (e.pointerId !== pointer) return;
+    const box = pad.getBoundingClientRect();
+    const reach = (box.width - knob.offsetWidth) / 2;
+    const [dx, dy] = [(e.clientX - box.left - box.width / 2) / reach, (e.clientY - box.top - box.height / 2) / reach];
+    const far = Math.hypot(dx, dy);
+    const k = far > 1 ? 1 / far : 1;
+    knob.style.transform = `translate(${dx * k * reach}px, ${dy * k * reach}px)`;
+    const push = Math.max(0, (Math.min(1, far) - DEADZONE) / (1 - DEADZONE)); // from nothing at the edge of the dead zone
+    Object.assign(stick, far ? { x: (dx / far) * push, y: (dy / far) * push } : { x: 0, y: 0 });
+  };
+  const release = () => {
+    pointer = null;
+    knob.style.transform = '';
+    Object.assign(stick, { x: 0, y: 0 });
+  };
+  pad.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    pointer = e.pointerId; // the newest finger has it: an older one may have gone unnoticed
+    pad.setPointerCapture(pointer);
+    move(e);
+  });
+  pad.addEventListener('pointermove', move);
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pad.addEventListener(ev, (e) => { if (e.pointerId === pointer) release(); });
+  onLift(pad, release);
+  pad.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // A browser makes clicks only of a lone finger: with one on a joystick or a slider, a tap on any button
+  // came to nothing. So a tap that overlaps another finger is clicked from here.
+  const down = new Set<number>();
+  const taps = new Map<number, { on: HTMLElement; shared: boolean }>();
+  let clicked: { on: HTMLElement; at: number } | null = null;
+  addEventListener('pointerdown', (e) => {
+    down.add(e.pointerId);
+    if (down.size > 1) for (const tap of taps.values()) tap.shared = true;
+    const on = (e.target as Element).closest<HTMLElement>('button, a, #minimap');
+    if (on && !e.defaultPrevented) taps.set(e.pointerId, { on, shared: down.size > 1 }); // one that is prevented acts at once, by itself
+  });
+  for (const ev of ['pointerup', 'pointercancel'] as const) addEventListener(ev, (e) => {
+    down.delete(e.pointerId);
+    const tap = taps.get(e.pointerId);
+    taps.delete(e.pointerId);
+    if (ev !== 'pointerup' || !tap?.shared || !tap.on.contains(document.elementFromPoint(e.clientX, e.clientY))) return;
+    tap.on.click();
+    clicked = { on: tap.on, at: e.timeStamp };
+  });
+  // Should the browser send its own after all, once is enough.
+  addEventListener('click', (e) => {
+    if (!e.isTrusted || !clicked || e.timeStamp - clicked.at > 500 || !clicked.on.contains(e.target as Node)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  // iPhones now and then lose a pointerup: with no finger left, none is down.
+  for (const ev of ['touchend', 'touchcancel'] as const) addEventListener(ev, (e) => { if (!e.touches.length) down.clear(); });
 }
 
 const layouts = worldLayouts();
@@ -2413,6 +2442,8 @@ interface Ashore {
   /** Metres walked, for the stride, and the height drawn, which eases over steps. */
   gone: number;
   y: number;
+  /** 0 walking to 1 running, eased. */
+  run: number;
 }
 let ashore: Ashore | null = null;
 const homeOnFoot = () => (ashore && !ashore.town ? ashore : null);
@@ -3552,6 +3583,9 @@ function putDown(what: Thing): boolean {
 /** The television at home: our games for one big screen, with phones as the controllers. */
 const openGames = () => askToLeave(new URL('https://lordsayur.github.io/local-coop-games/'), '📺 Best on a bigger screen. On your laptop, tablet or TV, open lordsayur.github.io/local-coop-games');
 function homePanel({ w, yaw }: Ashore): Panel | null {
+  if (jump) return null;
+  const cage = coopPanel(w);
+  if (cage) return cage;
   const { hoard } = rig;
   const full = hoard.basket.length >= basketOf(rig);
   // The one he is facing, if there are several.
@@ -4157,7 +4191,7 @@ function thud(force: number): void {
   o.stop(ctx.currentTime + 0.32);
 }
 /** The rod's small noises: [from Hz, to Hz, seconds, how loud]. */
-const NOISES = { click: [1900, 1500, 0.025, 0.05], plop: [420, 130, 0.16, 0.3], nibble: [640, 520, 0.07, 0.14], bite: [700, 180, 0.3, 0.35], snap: [2600, 300, 0.09, 0.4], win: [520, 1040, 0.42, 0.2], drum: [170, 62, 0.2, 0.5] } as const;
+const NOISES = { click: [1900, 1500, 0.025, 0.05], plop: [420, 130, 0.16, 0.3], nibble: [640, 520, 0.07, 0.14], bite: [700, 180, 0.3, 0.35], snap: [2600, 300, 0.09, 0.4], win: [520, 1040, 0.42, 0.2], cluck: [900, 520, 0.09, 0.16], squawk: [620, 1500, 0.3, 0.3], drum: [170, 62, 0.2, 0.5] } as const;
 function noise(what: keyof typeof NOISES): void {
   if (!audio || muted) return;
   const { ctx } = audio;
@@ -4265,6 +4299,9 @@ addEventListener('keydown', (e) => {
   } else if (e.code === 'Space' && fishing.on) {
     e.preventDefault(); // or it presses whichever button was last tapped
     if (!e.repeat && !caught) fishing.press(true);
+  } else if (e.code === 'Space' && canJump()) {
+    e.preventDefault();
+    if (!e.repeat) jumpNow();
   } else if (e.code === 'KeyM') toggleMap();
   else if (e.code === 'KeyP') openPhone(phonePage ? null : 'home');
 });
@@ -4342,6 +4379,10 @@ if (import.meta.env.DEV) {
     moor,
     castOff,
     ashore: () => ashore,
+    hens: () => hens,
+    jumpNow,
+    jump: () => jump,
+    inHand: () => inHand,
     toggleEyes,
     get fishing() { return fishing; },
     toggleFishing,
@@ -4631,7 +4672,8 @@ function toggleFishing(): void {
   if (fishing.on) return stopFishing();
   if (bird) return say(bird.swim ? 'You are the one who bites' : 'Birds fish without a rod');
   if (flight) return say('Not from up here');
-  if (orbitWas) return;
+  if (orbitWas || jump) return;
+  if (inHand) return say('Your hands are full of chicken');
   const why = fishingBlocked() || (rig.hoard.basket.length >= basketOf(rig) ? 'Your basket is full: sell at Tamu Kianggeh, or take it home' : '');
   if (why) return say(why, 4);
   openPhone(null);
@@ -4695,12 +4737,13 @@ function moor(): void {
   stopFishing();
   place(homeBerth(rig.boat));
   const w = { ...boardingSpot(rig.boat), u: 0 }; // in line with the front door
-  ashore = { w, yaw: Math.PI, gone: 0, y: w.y, town: null };
+  ashore = { w, yaw: Math.PI, gone: 0, y: w.y, run: 0, town: null };
   setWaypoints(waypoints.filter((q) => q.name !== 'Home'));
   goAshore(true, Math.PI + HOME.yaw);
-  say(HOW_TO_WALK(), 6);
+  restock(hens, w);
+  say(`${HOW_TO_WALK()}. There are chickens loose on the grass 🐔`, 6);
 }
-const HOW_TO_WALK = () => (isTouch ? 'Left joystick walks, right one looks round' : 'W and S walk, A and D turn, drag to look');
+const HOW_TO_WALK = () => (isTouch ? 'The joystick walks, and runs when pushed to its edge. Drag anywhere to look round' : 'W and S walk, Shift runs, A and D turn, drag to look');
 /** The dock whose steps the bow is on: the police land there too, though not for customers. */
 const atStair = () => game.docked ?? (serving() ? dockedAt(boat, docks) : null);
 /** Out of the boat and up the steps, in a village or the city. */
@@ -4712,7 +4755,7 @@ function stepOff(i: number): void {
   if (mooringBlocked()) return;
   const at = landingAt(i, alongStair(boat, docks[i]))!;
   stopFishing();
-  ashore = { w: { ...at.start }, yaw: at.yaw, gone: 0, y: at.start.y, town: { ...at, name: docks[i].name, boat: [boat.pos[0], boat.pos[2]] } };
+  ashore = { w: { ...at.start }, yaw: at.yaw, gone: 0, y: at.start.y, run: 0, town: { ...at, name: docks[i].name, boat: [boat.pos[0], boat.pos[2]] } };
   goAshore(true, at.yaw);
   say(`${HOW_TO_WALK()}. Your boat waits at the steps`, 6);
 }
@@ -4747,6 +4790,7 @@ function castOff(key: HullKey = rig.boat): void {
   orbit.yaw = 0;
 }
 function goAshore(on: boolean, heading: number): void {
+  dropHen();
   letGo(); // the controls under the thumbs change
   setEyes(false);
   if (on) distanceWas = orbit.distance;
@@ -4757,20 +4801,149 @@ function goAshore(on: boolean, heading: number): void {
   driver.visible = !on;
   document.body.classList.toggle('ashore', on);
 }
+// --- Chickens ------------------------------------------------------------------------
+// Loose on the islet (shared/chickens.ts): jump at one, and if a hand touches her she is caught.
+const hens: Hen[] = [];
+/** The jump under way, `rise` 0 to 1 as he gets up from it; the hen in his hands; and how fast he walks. */
+let jump: (Leap & { clock: number; rise: number; lay: V3 }) | null = null;
+let inHand: Hen | null = null;
+let afootSpeed = 0;
+let running = false;
+const walkStick = document.getElementById('walk-stick')!;
+restock(hens, { u: 0, v: 0 });
+const jumpBtn = document.getElementById('jump-btn')!;
+/** On the grass, the deck or the jetty; not in the living room. */
+const canJump = () => !!homeOnFoot() && !bird && !inHouse() && !fishing.on;
+function jumpNow(): void {
+  const a = homeOnFoot();
+  if (!a || jump || !canJump()) return;
+  if (inHand) {
+    dropHen();
+    return say('🐔 Off she goes', 3);
+  }
+  if (stick.x || stick.y) face(a, 1); // the way he is going, at once
+  a.yaw = Math.atan2(Math.sin(a.yaw), Math.cos(a.yaw));
+  jump = { ...leap(a.w, a.yaw, hens, Math.random() * 2 - 1, afootSpeed), clock: 0, rise: 0, lay: [a.w.u, a.w.y, a.w.v] };
+  noise('click');
+}
+jumpBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); jumpNow(); });
+jumpBtn.addEventListener('click', (e) => { if (!e.detail) jumpNow(); }); // from a keyboard or a screen reader
+/** Whatever he was doing with a chicken is over: she runs free, and he is on his feet. */
+function dropHen(): void {
+  jump = null;
+  for (const h of hens) if (h.mood === 'held') {
+    const at = homeOnFoot()?.w;
+    // Back on the grass, wherever he lets her go.
+    if (at) Object.assign(h, newHen(h.breed, ...loose(at), h.dice), { mood: 'flee', left: 1.5 });
+    else Object.assign(h, { mood: 'peck', left: 1 });
+  }
+  if (inHand) noise('squawk');
+  inHand = null;
+}
+/** The open grass nearest to there. */
+function loose({ u, v }: { u: number; v: number }): [number, number] {
+  for (let d = 0.6; d < 45; d += 0.4) for (let i = 0; i < 16; i++) {
+    const at: [number, number] = [u + Math.cos(i * 0.393) * d, v + Math.sin(i * 0.393) * d];
+    if (roams(...at)) return at;
+  }
+  return [0, -25];
+}
+/** What can be done at the cage. */
+function coopPanel(w: Walker): Panel | null {
+  if (Math.hypot(Math.max(0, Math.abs(w.u - COOP.u) - COOP.w / 2), Math.max(0, Math.abs(w.v - COOP.v) - COOP.d / 2)) > 1.4) return null;
+  const full = rig.coop.length >= COOP_HOLDS;
+  const buttons: Panel['buttons'] = [];
+  if (inHand) buttons.push({ label: '🐔 Put her in', off: full, act: () => {
+    if (!inHand || rig.coop.length >= COOP_HOLDS) return;
+    rig.coop.push(inHand.breed);
+    hens.splice(hens.indexOf(inHand), 1);
+    inHand = null;
+    noise('win');
+    saveCareer();
+    restock(hens, w); // another comes out of the trees
+  } });
+  if (rig.coop.length) buttons.push({ label: '🚪 Let one out', act: () => {
+    const breed = rig.coop.pop();
+    if (!breed) return;
+    hens.push(Object.assign(newHen(breed, ...loose(w), Math.random() * 2 ** 32), { mood: 'flee', left: 1.5 }));
+    noise('cluck');
+    saveCareer();
+  } });
+  return { title: '🐔 Chicken cage', note: `${rig.coop.length} of ${COOP_HOLDS}${full ? ', full' : buttons.length ? '' : '. Jump at a chicken to catch her'}`, low: true, buttons };
+}
+/** The jump, frame by frame; `dt` is already slowed down. */
+function stepJump(a: Ashore, j: NonNullable<typeof jump>, dt: number): void {
+  const river = waterAt(...standing(a), sea, wake, 0).height;
+  // Whoever wants to be off gets up sooner.
+  const eager = !!(stick.x || stick.y || held.has('KeyW') || held.has('ArrowUp'));
+  if (!j.over) {
+    const [dry, up, empty] = [j.doll.wet === null, j.landed === null, !j.got];
+    j.clock += dt;
+    while (j.doll.t < j.clock && !j.over) stepLeap(j, hens, river);
+    if (eager && j.doll.t > (j.doll.wet ?? j.landed ?? Infinity) + 0.55) j.over = true;
+    const { hips } = poseOf(j.doll);
+    if (up && j.landed !== null) thud(4);
+    if (dry && j.doll.wet !== null) {
+      splashAt(...toWorld(hips[0], hips[2]), 7);
+      noise('plop');
+    }
+    if (empty && j.got) {
+      inHand = hens[j.got.hen];
+      noise('squawk');
+      say(`🐔 Got her! ${BREEDS[inHand.breed].name}. Take her to the cage`, 5);
+    }
+    if (j.over && !j.got) say(j.doll.wet !== null ? '💦 Basah kuyup! No chickens in the river' : ['Missed! Creep up closer first', 'Aduh! She was quicker', 'So close! Chase her until she tires, then jump'][Math.floor(Math.random() * 3)], 4);
+    a.w = { ...j.spot };
+    j.lay = hips;
+  } else j.rise = Math.min(1, j.rise + dt / (eager ? 0.35 : 0.7));
+  const k = 1 - THREE.MathUtils.smoothstep(j.rise, 0, 1);
+  const { u, v, y } = j.spot;
+  const [x, z] = toWorld(u + (j.lay[0] - u) * k, v + (j.lay[2] - v) * k);
+  walker.root.position.set(x, (j.lay[1] - HIP) * k + y * (1 - k), z);
+  walker.root.rotation.set(0, a.yaw + HOME.yaw, 0);
+  walker.stride(null);
+  walker.limp(poseOf(j.doll), k, a.yaw);
+  a.y = y;
+  if (j.rise >= 1) jump = null;
+}
+let cluckAt = 0;
+/** The flock, and the one he carries. */
+function drawHens(dt: number): void {
+  const a = homeOnFoot();
+  const near = Math.hypot(camera.position.x - HOME.x, camera.position.z - HOME.z) < 150;
+  if (near && !jump) for (const h of hens) stepHen(h, a && !bird ? { u: a.w.u, v: a.w.v, speed: afootSpeed } : null, dt);
+  if (a && t > cluckAt) {
+    cluckAt = t + 1.5 + Math.random() * 4;
+    if (hens.some((h) => Math.hypot(h.u - a.w.u, h.v - a.w.v) < 9)) noise('cluck');
+  }
+  let held: Parameters<typeof chickens.draw>[3] = null;
+  if (a && jump?.got && !jump.rise) held = { at: new THREE.Vector3(...jump.doll.p[6 + jump.got.hand]), yaw: a.yaw + 1.2 };
+  else if (a && inHand) held = { at: new THREE.Vector3(a.w.u + Math.sin(a.yaw) * 0.42, a.y + 1.08, a.w.v + Math.cos(a.yaw) * 0.42), yaw: a.yaw + 1.2 };
+  chickens.draw(t, hens, rig.coop, held, camera.position);
+  jumpBtn.hidden = !canJump();
+  const [icon, name] = inHand && !jump ? ['🐔', 'Let the chicken go'] : ['🤸', 'Jump'];
+  if (jumpBtn.textContent !== icon) {
+    jumpBtn.textContent = icon;
+    jumpBtn.setAttribute('aria-label', name);
+    jumpBtn.title = `${name} (Space)`;
+  }
+}
+/** Turn by `k` of the way to where the joystick points on the screen. */
+function face(a: Ashore, k: number): void {
+  const off = orbit.yaw - Math.atan2(stick.x, -stick.y);
+  const by = Math.atan2(Math.sin(off), Math.cos(off)) * k;
+  a.yaw += by;
+  orbit.yaw -= by;
+}
 function stepAshore(a: Ashore, dt: number, throttle: number, steer: number): void {
-  const { walk: go, look: turn } = sticks;
-  orbit.yaw -= turn.x * dt * 2.6;
-  orbit.pitch = Math.min(orbitControl.limits.maxPitch, Math.max(orbitControl.limits.minPitch, orbit.pitch + turn.y * dt * 1.6));
-  const push = Math.hypot(go.x, go.y);
+  if (jump) return stepJump(a, jump, dt);
+  const push = Math.hypot(stick.x, stick.y);
   if (push > 0) {
     // Walk where the stick points on the screen: turn that way, and leave the view where it is.
-    const off = orbit.yaw - Math.atan2(go.x, -go.y);
-    const k = Math.atan2(Math.sin(off), Math.cos(off)) * (1 - Math.exp(-dt * 12));
-    a.yaw += k;
-    orbit.yaw -= k;
+    face(a, 1 - Math.exp(-dt * 12));
     throttle = push;
     steer = 0;
-  } else if (turn.x || turn.y) steer = 0;
+  }
   a.yaw -= steer * dt * 2.1;
   if (throttle > 0 && !push) {
     // One walks the way one looks.
@@ -4778,14 +4951,23 @@ function stepAshore(a: Ashore, dt: number, throttle: number, steer: number): voi
     a.yaw += k;
     orbit.yaw -= k;
   }
-  const step = throttle * dt * (a.town ? 3.8 : 2.3); // there is further to go
-  const moved = walk(a.w, Math.sin(a.yaw) * step, Math.cos(a.yaw) * step, a.town ? TOWN : undefined);
-  a.gone += moved * Math.sign(step);
+  // Pushed to its edge the joystick runs, and goes on running until it is well back from there.
+  running = push > (running ? 0.72 : 0.9) || (!push && throttle > 0 && (held.has('ShiftLeft') || held.has('ShiftRight')));
+  walkStick.classList.toggle('running', running && push > 0);
+  a.run += ((running ? 1 : 0) - a.run) * (1 - Math.exp(-dt * 7));
+  const step = (push ? Math.min(1, throttle / 0.72) : throttle) * dt * (a.town ? 3.8 : 2.3) * (1 + 0.9 * a.run); // there is further to go in town
+  // In short steps, so that a slow phone does not carry him through a wall or stop him at a stair.
+  let moved = 0;
+  const parts = Math.ceil(Math.abs(step) / 0.15);
+  for (let i = 0; i < parts; i++) moved += walk(a.w, (Math.sin(a.yaw) * step) / parts, (Math.cos(a.yaw) * step) / parts, a.town ? TOWN : undefined);
+  a.gone += moved * Math.sign(step) * (1 - 0.3 * a.run); // longer strides
   a.y += (a.w.y - a.y) * (1 - Math.exp(-dt * 14));
   const [x, z] = standing(a);
   walker.root.position.set(x, a.y, z);
   walker.root.rotation.y = a.yaw + axes(a);
-  walker.stride(moved > 1e-4 ? a.gone : null);
+  walker.stride(moved > 1e-4 ? a.gone : null, a.run);
+  if (inHand) walker.hold(0, 0.3);
+  afootSpeed = dt > 0 ? moved / dt : 0;
 }
 
 // --- What Mama makes of him (client/mama.ts) ---------------------------------------
@@ -4909,6 +5091,7 @@ let perched = { distance: 0, home: 0, minDistance: 0, maxDistance: 0 };
 function fly(swim = false): void {
   if (bird) return;
   stopFishing();
+  dropHen();
   setEyes(false);
   const { minDistance, maxDistance } = orbitControl.limits;
   perched = { distance: orbit.distance, home: orbitControl.home.distance, minDistance, maxDistance };
@@ -4967,8 +5150,10 @@ const [eyeAt, level, look] = [new THREE.Vector3(), new THREE.Quaternion(), new T
 const UP = new THREE.Vector3(0, 1, 0);
 /** The share of its distance the view can stand back, on foot among houses. */
 let roomy = 1;
+/** How fast time goes, 1 as ever. */
+let slowly = 1;
 function aimCamera(heading: number): void {
-  setEyes(orbitWas ? fromHelm : (firstPerson && !mySwim) || (!bird && inHouse()));
+  setEyes(orbitWas ? fromHelm : (firstPerson && !mySwim && !jump) || (!bird && !jump && inHouse()));
   if (orbitWas && comeRound !== null && !eyes) {
     const off = Math.atan2(Math.sin(comeRound - orbit.yaw), Math.cos(comeRound - orbit.yaw));
     orbit.yaw += off * 0.14;
@@ -4988,7 +5173,7 @@ function aimCamera(heading: number): void {
     const back = orbit.distance * Math.cos(orbit.pitch);
     const clear = ashore?.town && !bird && orbit.distance * Math.sin(orbit.pitch) < 4 ? viewRoom(eyeAt.x, eyeAt.z, camHeading + orbit.yaw, back) / back : 1;
     roomy = Math.min(clear, roomy + 0.02);
-    return orbitCamera(camera, eyeAt, camHeading + orbit.yaw, orbitWas ? Math.max(0.05, orbit.pitch) : orbit.pitch, orbit.distance * roomy);
+    return orbitCamera(camera, eyeAt, camHeading + orbit.yaw, orbitWas ? Math.max(0.05, orbit.pitch) : orbit.pitch, orbit.distance * roomy * (calm.matches ? 1 : 0.6 + 0.4 * slowly));
   }
   level.setFromAxisAngle(UP, facing);
   if (bird?.swim) eyeAt.set(0, 0.55, 1.3).applyQuaternion(level).add(buaya.root.position);
@@ -5005,7 +5190,9 @@ function aimCamera(heading: number): void {
 
 function frame() {
   const now = performance.now() / 1000;
-  const dt = Math.min(now - last, 0.1);
+  // Time itself slows as a hand closes on a chicken.
+  slowly = jump ? pace(jump) : 1;
+  const dt = Math.min(now - last, 0.1) * slowly;
   acc = Math.min(acc + dt, 0.5);
   last = now;
 
@@ -5082,10 +5269,11 @@ function frame() {
   const heading = bird ? bird.yaw : Math.atan2(fwd.x, fwd.z);
   const wrap = Math.atan2(Math.sin(heading - camHeading), Math.cos(heading - camHeading));
   if (!fishing.on) camHeading += wrap * (1 - Math.exp(-dt * 2.5));
-  stepFishing(dt, caught ? 0 : keySteer || sticks.walk.x);
+  stepFishing(dt, caught ? 0 : keySteer || stick.x);
 
   aimCamera(heading);
   stepShoot();
+  drawHens(dt);
   home.update(camera.position, (x, z) => waterAt(x, z, sea, wake, 0));
   stirMonkeys(sea, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], day);
   drawBuaya(dt, day);
