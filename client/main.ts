@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import villageUrl from './assets/world/village.glb?url';
 import { createWake, emitWake, setSea, waterAt, type Wake } from '../shared/waves';
 import { CANALS, ISLANDS, JONG, JONG_BATU, JONG_BATU_VIEW, QUAY, RIPAS, SWAMP, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
@@ -135,7 +136,7 @@ scene.add(boatGroup);
 // drawn in one piece, while the manifest drives collision and the customer walks.
 const loadBar = document.getElementById('load-bar')!;
 async function loadVillage(): Promise<void> {
-  const village = await new GLTFLoader().loadAsync(villageUrl, (e) => {
+  const village = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(villageUrl, (e) => {
     if (e.total) loadBar.style.scale = `${0.85 * Math.min(1, e.loaded / e.total)} 1`;
   });
   prepareVillage(village.scene);

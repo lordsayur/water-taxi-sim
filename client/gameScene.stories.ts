@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Meta, StoryObj } from '@storybook/html';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import villageUrl from './assets/world/village.glb?url';
 import { addLandmarks } from './landmarks';
 import { prepareVillage } from './villageScene';
@@ -39,7 +40,7 @@ function sceneStory(): HTMLElement {
 
   // The composed world: every village organism linked by the template, baked to
   // village.glb. One load; the game renders this same file.
-  new GLTFLoader().load(villageUrl, (gltf) => {
+  new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(villageUrl, (gltf) => {
     prepareVillage(gltf.scene);
     build.scene.add(gltf.scene);
     build.invalidateShadows();

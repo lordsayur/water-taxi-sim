@@ -98,7 +98,7 @@ Run all of these inside the devcontainer:
 
 Models: `tools/build_kampong.py` generates every atom/molecule `.blend`; edit it, not the
 `.blend`s. Village layout: edit the table in `tools/design_villages.ts`, run it, then
-`tools/build_villages.py` (Blender; `-- 4 5` builds only those) and re-export. Never hand-place pieces. Commands are in
+`tools/build_villages.py` (Blender; `-- 4 5` builds only those) and re-export. Never hand-place pieces. `village.glb` is packed by `tools/compress_village.mjs` (part of `assets:world`; meshopt without quantizing, since `mergeStatic` reads the floats), so whatever loads it needs `setMeshoptDecoder`. Commands are in
 README "Assets & Blender". The boat is modular three.js: `PARTS` slots in `client/boatModel.ts`.
 
 Controls: `W`/`S` throttle, `A`/`D` steer; drag to orbit, wheel to zoom,

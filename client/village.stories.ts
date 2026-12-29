@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Meta, StoryObj } from '@storybook/html';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import villageUrl from './assets/world/village.glb?url';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
 import { HELM, buildBoat } from './boatModel';
@@ -29,7 +30,7 @@ function stage(): { host: HTMLDivElement; canvas: HTMLCanvasElement } {
 
 /** The village and everything round it, as the game draws them. */
 function world(build: ReturnType<typeof buildOceanScene>): void {
-  new GLTFLoader().load(villageUrl, (g) => {
+  new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(villageUrl, (g) => {
     prepareVillage(g.scene);
     build.scene.add(g.scene);
     build.invalidateShadows();
