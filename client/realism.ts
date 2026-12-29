@@ -100,6 +100,16 @@ export function makeFilm(renderer: THREE.WebGLRenderer) {
       gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; // no bands in the sky
     }`, { uMain: { value: main.texture }, uShade: { value: shade.texture }, uGlow: { value: glow.texture }, uSize: size });
 
+  // Medium: only what the renderer itself does on its way to the screen.
+  const print = quad(/* glsl */ `
+    varying vec2 vUv;
+    uniform sampler2D uMain;
+    void main() {
+      gl_FragColor = vec4(texture2D(uMain, vUv).rgb, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`, { uMain: { value: main.texture } });
+
   const pass = (q: FullScreenQuad, to: THREE.WebGLRenderTarget | null) => {
     renderer.setRenderTarget(to);
     q.render(renderer);
@@ -110,12 +120,14 @@ export function makeFilm(renderer: THREE.WebGLRenderer) {
     resize(w: number, h: number): void {
       if (size.value.x === w && size.value.y === h) return;
       size.value.set(w, h);
+      main.samples = renderer.getPixelRatio() >= 1.5 ? 2 : 4; // the pixels of a dense screen are smooth enough
       main.setSize(w, h);
       shade.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
       glow.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
     },
-    /** Put what is in `main` on the screen. */
-    develop(camera: THREE.PerspectiveCamera): void {
+    /** Put what is in `main` on the screen, `rich` with everything above. */
+    develop(camera: THREE.PerspectiveCamera, rich: boolean): void {
+      if (!rich) return pass(print, null);
       unproject.value.copy(camera.projectionMatrixInverse);
       (occlude.material as THREE.ShaderMaterial).uniforms.uZoom.value = 0.5 * camera.projectionMatrix.elements[5];
       pass(occlude, shade);

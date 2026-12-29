@@ -4,6 +4,7 @@ import { CANAL, CANALS, KEDAYAN, QUAY } from '../shared/islands';
 import { DECK_Y } from '../shared/prefabs';
 import { lettering } from './boatModel';
 import { Solid, place, type V } from './solid';
+import { drawTown } from './villageScene';
 import { GRASS, GREENS, lawn, leafy, lightAtNight, panes, town } from './weather';
 
 // Bandar Seri Begawan's river front, drawn from the plan in shared/city.ts: the river wall and
@@ -33,12 +34,8 @@ export const newKit = (root = new THREE.Group()): Kit => ({ ...(Object.fromEntri
 const settle = (k: Kit, s: Kit, m: THREE.Matrix4) => NAMES.forEach((n) => s[n].empty || k[n].take(s[n].geometry().applyMatrix4(m)));
 /** Draw all of `k`. `lift` is how far its floors lie below the city's, so that the damp is at the foot of its walls. */
 export function raise(k: Kit, scene: THREE.Scene, lift = 0): void {
-  for (const n of NAMES) {
-    if (k[n].empty) continue;
-    const m = k[n].mesh(LAYERS[n](lift));
-    if (n === 'glass' || n === 'lamp' || n === 'grass') m.castShadow = false;
-    k.root.add(m);
-  }
+  const glow = (n: Layer) => n === 'glass' || n === 'lamp' || n === 'gold';
+  drawTown(k.root, NAMES.filter((n) => !k[n].empty).map((n) => ({ geometry: k[n].geometry(), material: LAYERS[n](lift), glow: glow(n), shadow: n !== 'glass' && n !== 'lamp' && n !== 'grass' })), 150, town('Plain'));
   scene.add(k.root);
 }
 const shade = (color: string, by: number) => new THREE.Color(color).multiplyScalar(by);

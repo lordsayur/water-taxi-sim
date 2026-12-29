@@ -172,17 +172,33 @@ export function baked(o: THREE.Object3D): THREE.BufferGeometry {
  * version of a mesh costs only a second index.
  */
 export function farIndex(geo: THREE.BufferGeometry, min: number): number[] {
+  if (!sizes.has(geo)) sizes.set(geo, pieceSizes(geo));
+  const size = sizes.get(geo)!;
+  const out: number[] = [];
+  for (let t = 0; t < size.length; t++) {
+    if (size[t] > min) for (let k = t * 3; k < t * 3 + 3; k++) out.push(geo.index ? geo.index.getX(k) : k);
+  }
+  return out;
+}
+
+const sizes = new WeakMap<THREE.BufferGeometry, Float32Array>();
+/** For every triangle, the second longest side of the piece it belongs to. */
+function pieceSizes(geo: THREE.BufferGeometry): Float32Array {
   const p = geo.attributes.position;
   const n = geo.index ? geo.index.count : p.count;
   const vert = (i: number) => (geo.index ? geo.index.getX(i) : i);
-  // Flat shading splits every corner, so join vertices by where they are.
-  const ids = new Map<string, number>();
-  const corner = Array.from({ length: p.count }, (_, i) => {
-    const k = [p.getX(i), p.getY(i), p.getZ(i)].map((v) => Math.round(v * 1000)).join();
-    if (!ids.has(k)) ids.set(k, ids.size);
-    return ids.get(k)!;
-  });
-  const up = Array.from({ length: ids.size }, (_, i) => i);
+  // Flat shading splits every corner, so join vertices by where they are: millimetres in one number, since text would
+  // take most of the time the game needs to load. Heights 2.048 m apart look the same, which at worst keeps a piece.
+  const ids = new Map<number, number>();
+  const mm = (v: number) => Math.round(v * 1000);
+  const corner = new Uint32Array(p.count);
+  for (let i = 0; i < p.count; i++) {
+    const k = ((mm(p.getX(i)) + 2 ** 20) * 2 ** 21 + mm(p.getZ(i)) + 2 ** 20) * 2 ** 11 + (mm(p.getY(i)) & 2047);
+    let id = ids.get(k);
+    if (id === undefined) ids.set(k, (id = ids.size));
+    corner[i] = id;
+  }
+  const up = Uint32Array.from({ length: ids.size }, (_, i) => i);
   const root = (i: number): number => {
     while (up[i] !== i) i = up[i] = up[up[i]];
     return i;
@@ -196,13 +212,12 @@ export function farIndex(geo: THREE.BufferGeometry, min: number): number[] {
   const v = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
     const r = root(corner[vert(i)]);
-    if (!boxes.has(r)) boxes.set(r, new THREE.Box3());
-    boxes.get(r)!.expandByPoint(v.fromBufferAttribute(p, vert(i)));
+    let b = boxes.get(r);
+    if (!b) boxes.set(r, (b = new THREE.Box3()));
+    b.expandByPoint(v.fromBufferAttribute(p, vert(i)));
   }
-  const keep = new Set([...boxes].filter(([, b]) => b.getSize(v).toArray().sort((x, y) => x - y)[1] > min).map(([r]) => r));
-  const out: number[] = [];
-  for (let i = 0; i < n; i += 3) if (keep.has(root(corner[vert(i)]))) out.push(vert(i), vert(i + 1), vert(i + 2));
-  return out;
+  const across = new Map([...boxes].map(([r, b]) => [r, b.getSize(v).toArray().sort((x, y) => x - y)[1]]));
+  return Float32Array.from({ length: n / 3 }, (_, t) => across.get(root(corner[vert(t * 3)]))!);
 }
 
 /** A mesh's geometry with another index: same vertices, already on the GPU once. */
@@ -219,6 +234,9 @@ export const place = (at: V, rot: V = [0, 0, 0], scale: V = [1, 1, 1]): THREE.Ma
 /** Vertex-coloured paint for everything built with `Solid`. */
 export const PAINT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.02 });
 coat(PAINT, 'Fine', true);
+/** The same for instanced meshes: sharing one would have three.js look its shader up anew at every change. */
+export const PAINT_MANY = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.02 });
+coat(PAINT_MANY, 'Fine', true);
 /** The same for people: cloth and skin do not shine. */
 export const CLOTH = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.02 });
 coat(CLOTH, 'Cloth', true);

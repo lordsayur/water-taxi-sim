@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { VILLAGE_MANIFEST } from '../shared/villageManifest';
 import { LIVERIES, boatGeometry } from './boatModel';
 import { NO_REFLECT } from './ocean';
-import { PAINT, farIndex, reindexed } from './solid';
+import { PAINT_MANY, farIndex, reindexed } from './solid';
 import { batched, coatName, weathered } from './weather';
 
 // Dressing for the baked village. The geometry comes from client/assets/world/village.glb
@@ -45,24 +45,116 @@ const BATCH = 90;
 const FAR = 130;
 /** The largest piece a far square leaves out, metres. */
 const SMALL = 0.24;
+/** The same once more, for what is hardly more than an outline. */
+const [FARTHER, COARSE] = [320, 0.7];
 
-/** Bake every static mesh under `root` into one mesh per kind of surface per square, each
- * with a lighter version for a distance. Collision comes from the manifest, so nothing needs
- * the individual nodes. */
+/** Something that never moves, to be batched: in the axes of what it is batched under. */
+export interface Piece { geometry: THREE.BufferGeometry; material: THREE.Material; wire?: boolean; shadow?: boolean; /** Lights up after dark, so it keeps its own surface from afar. */ glow?: boolean; far?: number[]; farther?: number[] }
+
+/** Draw the pieces of each square as one mesh per kind of surface near by and, from afar, as one mesh in `flat` for
+ * everything that does not glow: draw calls are what a frame has least room for. All of them share one set of vertices. */
+function drawSquares(root: THREE.Object3D, squares: Map<string, Piece[]>, size: number, flat: THREE.Material): number {
+  let calls = 0;
+  for (const [key, pieces] of squares) {
+    const [i, j] = key.split('|').map(Number);
+    const mid = new THREE.Vector3((i + 0.5) * size, 0, (j + 0.5) * size);
+    for (const { geometry } of pieces) geometry.translate(-mid.x, -mid.y, -mid.z);
+    const all = mergeGeometries(pieces.map((p) => p.geometry), false);
+    all.computeBoundingSphere();
+    // Three numbers a colour, four apart: with the fourth in use the home island's surfaces, which have none, would need other shaders.
+    const { color } = all.attributes;
+    if (color.itemSize === 4) all.setAttribute('color', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(color.array as Uint16Array, 4), 3, 0, true));
+    const kinds = new Map<string, Piece & { index: number[][] }>();
+    const plain: number[][] = [[], []];
+    let base = 0;
+    for (const p of pieces) {
+      const id = `${p.material.uuid}|${p.wire}`;
+      if (!kinds.has(id)) kinds.set(id, { ...p, index: [[], [], []] });
+      const { index } = kinds.get(id)!;
+      for (const k of p.geometry.index!.array) index[0].push(k + base);
+      if (!p.wire) [p.far ?? farIndex(p.geometry, SMALL), p.farther ?? farIndex(p.geometry, COARSE)].forEach((from, n) => {
+        const to = p.glow ? index[n + 1] : plain[n];
+        for (const k of from) to.push(k + base);
+      });
+      else for (const k of p.geometry.index!.array) index[1].push(k + base);
+      base += p.geometry.attributes.position.count;
+      p.geometry.dispose();
+    }
+    const lod = new THREE.LOD();
+    lod.position.copy(mid);
+    // Measured from the middle of the square, so its corner is added: `thin` in client/ocean.ts leaves that part alone.
+    const pad = (lod.userData.pad = size * 0.7);
+    [0, FAR - 45 + pad, FARTHER - 45 + pad].forEach((from, n) => {
+      const level = new THREE.Group();
+      const put = (index: number[], material: THREE.Material, wire = false, shadow = true) => {
+        if (!index.length) return;
+        const geo = reindexed(all, index);
+        geo.boundingSphere = all.boundingSphere;
+        const m = new THREE.Mesh(geo, material);
+        m.castShadow = shadow && !wire;
+        m.receiveShadow = !wire;
+        if (wire) m.layers.set(NO_REFLECT);
+        level.add(m);
+        if (!n) calls++;
+      };
+      for (const { index, material, wire, shadow } of kinds.values()) put(index[n], material, wire, shadow);
+      if (n) put(plain[n - 1], flat);
+      lod.addLevel(level, from, 0.05);
+    });
+    root.add(lod);
+  }
+  return calls;
+}
+
+/** The square of side `size` that (x, z) is in. */
+const squareOf = (x: number, z: number, size: number) => `${Math.floor(x / size)}|${Math.floor(z / size)}`;
+const into = (squares: Map<string, Piece[]>, key: string, p: Piece) => { if (!squares.has(key)) squares.set(key, []); squares.get(key)!.push(p); };
+
+/** Whole meshes, each as big as a town, cut into squares of side `size` and drawn as the village is. */
+export function drawTown(root: THREE.Object3D, meshes: Piece[], size: number, flat: THREE.Material): void {
+  const squares = new Map<string, Piece[]>();
+  for (const { geometry: g, ...rest } of meshes) {
+    const p = g.attributes.position;
+    const n = g.index ? g.index.count : p.count;
+    const vert = (i: number) => (g.index ? g.index.getX(i) : i);
+    const cut = new Map<string, number[]>();
+    for (let i = 0; i < n; i += 3) {
+      const t = [vert(i), vert(i + 1), vert(i + 2)];
+      const key = squareOf((p.getX(t[0]) + p.getX(t[1]) + p.getX(t[2])) / 3, (p.getZ(t[0]) + p.getZ(t[1]) + p.getZ(t[2])) / 3, size);
+      if (!cut.has(key)) cut.set(key, []);
+      cut.get(key)!.push(...t);
+    }
+    for (const [key, verts] of cut) {
+      const part = new THREE.BufferGeometry();
+      const spot = new Map<number, number>();
+      const index = verts.map((v) => spot.get(v) ?? (spot.set(v, spot.size), spot.size - 1));
+      for (const [name, a] of Object.entries(g.attributes)) {
+        const to = new (a.array.constructor as new (n: number) => Float32Array)(spot.size * a.itemSize);
+        let o = 0;
+        for (const v of spot.keys()) for (let c = 0; c < a.itemSize; c++) to[o++] = a.array[v * a.itemSize + c];
+        part.setAttribute(name, new THREE.BufferAttribute(to, a.itemSize, a.normalized));
+      }
+      part.setIndex(index);
+      into(squares, key, { ...rest, geometry: part });
+    }
+    g.dispose();
+  }
+  drawSquares(root, squares, size, flat);
+}
+
+/** Bake every static mesh under `root` into squares (see drawSquares). Collision comes from the manifest, so nothing
+ * needs the individual nodes. */
 export function mergeStatic(root: THREE.Object3D): number {
   root.updateMatrixWorld(true);
   const toRoot = root.matrixWorld.clone().invert();
-  const groups = new Map<string, { material: THREE.Material; wire: boolean; parts: THREE.BufferGeometry[]; far: number[]; count: number }>();
-  const squares = new Map<string, THREE.LOD>();
-  const fars = new Map<THREE.BufferGeometry, number[]>(); // the kit repeats: one look at each piece
+  const squares = new Map<string, Piece[]>();
+  const fars = new Map<THREE.BufferGeometry, [number[], number[]]>(); // the kit repeats: one look at each piece
   const at = new THREE.Vector3();
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
     const own = o.material as THREE.MeshStandardMaterial;
-    const material = batched(own);
-    const [i, j] = [Math.floor(o.getWorldPosition(at).x / BATCH), Math.floor(at.z / BATCH)];
-    const mid = new THREE.Vector3((i + 0.5) * BATCH, 0, (j + 0.5) * BATCH);
-    const g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().makeTranslation(mid.clone().negate()).multiply(toRoot).multiply(o.matrixWorld));
+    o.getWorldPosition(at);
+    const g = o.geometry.clone().applyMatrix4(toRoot.clone().multiply(o.matrixWorld));
     g.deleteAttribute('uv');
     const n = g.attributes.position.count;
     if (!g.index) g.setIndex(Array.from({ length: n }, (_, k) => k));
@@ -70,37 +162,15 @@ export function mergeStatic(root: THREE.Object3D): number {
     const color = new Uint16Array(n * 4);
     for (let k = 0; k < n; k++) color.set([...c, 65535], k * 4);
     g.setAttribute('color', new THREE.BufferAttribute(color, 4, true));
-    const wire = /Wire|Power/.test(o.name) || /Wire|Power/.test(o.parent?.name ?? '');
-    const key = `${material.uuid}|${wire}|${i}|${j}`;
-    const e = groups.get(key) ?? { material, wire, parts: [], far: [], count: 0 };
-    if (!wire) {
-      if (!fars.has(o.geometry)) fars.set(o.geometry, farIndex(o.geometry, SMALL));
-      for (const k of fars.get(o.geometry)!) e.far.push(k + e.count);
-    }
-    e.parts.push(g);
-    e.count += n;
-    groups.set(key, e);
-    if (!squares.has(`${i}|${j}`)) {
-      const lod = new THREE.LOD().addLevel(new THREE.Group(), 0).addLevel(new THREE.Group(), FAR, 0.05);
-      lod.position.copy(mid);
-      squares.set(`${i}|${j}`, lod);
-    }
+    if (!fars.has(o.geometry)) fars.set(o.geometry, [farIndex(o.geometry, SMALL), farIndex(o.geometry, COARSE)]);
+    const [far, farther] = fars.get(o.geometry)!;
+    into(squares, squareOf(at.x, at.z, BATCH), {
+      geometry: g, material: batched(own), far, farther, glow: !!own.userData.glow || own.emissive.getHex() > 0,
+      wire: /Wire|Power/.test(o.name) || /Wire|Power/.test(o.parent?.name ?? ''),
+    });
   });
   root.clear(); // the kit's emptied nodes too: walking 1500 of them every frame is not free
-  for (const [key, { material, wire, parts, far }] of groups) {
-    const merged = mergeGeometries(parts, false);
-    for (const p of parts) p.dispose();
-    const { levels } = squares.get(key.split('|').slice(2).join('|'))!;
-    for (const [k, geo] of [merged, wire ? merged : reindexed(merged, far)].entries()) {
-      if (!geo.index!.count) continue;
-      const m = new THREE.Mesh(geo, material);
-      m.castShadow = m.receiveShadow = !wire;
-      if (wire) m.layers.set(NO_REFLECT);
-      levels[k].object.add(m);
-    }
-  }
-  root.add(...squares.values());
-  return groups.size;
+  return drawSquares(root, squares, BATCH, batched(weathered('Plain', new THREE.Color())));
 }
 
 /** The village as the game draws it: dressed, then batched. Returns the draw calls. */
@@ -117,8 +187,8 @@ export function addMoored(scene: THREE.Scene): (height: (x: number, z: number) =
   const fleets = near.map((geo, k) => {
     const boats = VILLAGE_MANIFEST.moored.filter((_, i) => i % LIVERIES.length === k).map((b) => ({ ...b, m: new THREE.Matrix4(), placed: false }));
     // Full boats near by, plain ones far off; each frame deals every boat to one or the other.
-    const meshes = [geo, reindexed(geo, farIndex(geo, SMALL))].map((g) => {
-      const mesh = new THREE.InstancedMesh(g, PAINT, boats.length);
+    const meshes = [geo, reindexed(geo, farIndex(geo, SMALL)), reindexed(geo, farIndex(geo, COARSE))].map((g) => {
+      const mesh = new THREE.InstancedMesh(g, PAINT_MANY, boats.length);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.receiveShadow = true;
       mesh.frustumCulled = false; // spread over the whole map
@@ -128,16 +198,16 @@ export function addMoored(scene: THREE.Scene): (height: (x: number, z: number) =
     return { boats, meshes };
   });
   const [q, e, p, one] = [new THREE.Quaternion(), new THREE.Euler(0, 0, 0, 'YXZ'), new THREE.Vector3(), new THREE.Vector3(1, 1, 1)];
-  const [ahead, HULL] = [new THREE.Vector3(), 6];
+  const [sight, view, ball] = [new THREE.Frustum(), new THREE.Matrix4(), new THREE.Sphere(new THREE.Vector3(), 10)];
   return (height, focusX, focusZ, eye, reach) => {
-    eye.getWorldDirection(ahead);
+    sight.setFromProjectionMatrix(view.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse));
     for (const { boats, meshes } of fleets) {
       for (const mesh of meshes) mesh.count = 0;
       for (const b of boats) {
         const off = Math.hypot(b.x - focusX, b.z - focusZ);
-        // Not those lost in the haze, nor behind whoever looks.
-        // ponytail: last frame's camera, and only what is behind it; upgrade path is batches culled like the trees.
-        if (off > reach || (b.x - eye.position.x) * ahead.x + (b.z - eye.position.z) * ahead.z < -HULL - Math.abs(ahead.y) * eye.position.y) continue;
+        // Not those lost in the haze, nor out of sight. It is last frame's camera, so the balls are generous.
+        ball.center.set(b.x, 0, b.z);
+        if (off > reach || !sight.intersectsSphere(ball)) continue;
         // Far boats are placed once and left; nobody can see them bob.
         if (!b.placed || off < FAR) {
           const yaw = (b.yaw * Math.PI) / 180;
@@ -148,7 +218,7 @@ export function addMoored(scene: THREE.Scene): (height: (x: number, z: number) =
           b.m.compose(p.set(b.x, (bow + stern) / 2 + 0.12, b.z), q.setFromEuler(e), one);
           b.placed = true;
         }
-        const mesh = meshes[off < FAR * 0.6 ? 0 : 1];
+        const mesh = meshes[off < FAR * 0.6 ? 0 : off < FARTHER * 0.6 ? 1 : 2];
         mesh.setMatrixAt(mesh.count++, b.m);
       }
       for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;

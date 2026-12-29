@@ -7,7 +7,7 @@ import { buildPerson } from './people';
 import { SADDLE, jetskiHull } from './jetski';
 import { rudder, wings } from './seaplane';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PAINT, Solid, baked, place, type V } from './solid';
+import { PAINT_MANY, Solid, baked, place, type V } from './solid';
 
 // The water taxi, built from parts. A real Kampong Ayer boat is a long narrow plank hull
 // with varnished gunwales and painted side bands. Slatted benches run down both sides, so
@@ -422,7 +422,7 @@ function crewOf(hull: HullKey, paint: BoatPaint): { root: THREE.Group; stroke: (
   const seats = CREW.map((c) => aboard(c, hull));
   const bodies = [0, 1].map((k) => {
     const geo = baked(buildPerson('paddler', paint.band === '#1a1a1a' ? '#c23b2c' : paint.band, { sit: true, seed: k, arms: false }).root);
-    const m = new THREE.InstancedMesh(geo, PAINT, seats.length / 2);
+    const m = new THREE.InstancedMesh(geo, PAINT_MANY, seats.length / 2);
     seats.filter((_, i) => i % 4 === k || i % 4 === 3 - k).forEach(([x, y, z], i) => m.setMatrixAt(i, place([x, y - 0.06, z])));
     root.add(m);
     return m;
@@ -438,7 +438,7 @@ function crewOf(hull: HullKey, paint: BoatPaint): { root: THREE.Group; stroke: (
     const tip: V = mix(high, low, 3.3);
     s.rod(mix(high, low, -0.12), tip, 0.015, 0.017, '#8a5a34', 7);
     s.tube([mix(high, low, 2.7), mix(high, low, 3.1), tip, mix(high, low, 4)], [[0.02, 0.012], [0.065, 0.013], [0.085, 0.012], [0.06, 0.008]], paint.strake, 10);
-    const m = new THREE.InstancedMesh(s.geometry(), PAINT, seats.length / 2);
+    const m = new THREE.InstancedMesh(s.geometry(), PAINT_MANY, seats.length / 2);
     m.frustumCulled = false; // the paddles leave their first bounds
     root.add(m);
     return { m, side, at: seats.filter(([x]) => x * side > 0) };

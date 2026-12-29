@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BREEDS, FLOCK, COOP_HOLDS, roost, type Breed, type Hen } from '../shared/chickens';
 import { COOP, YARD, isletY } from '../shared/home';
-import { PAINT, Solid } from './solid';
+import { PAINT_MANY, Solid } from './solid';
 
 // The chickens on the player's islet (shared/chickens.ts), those running about, the one in her hands
 // and those in the cage: five instanced meshes for them all. Plumage is modelled in greys, tinted by breed.
@@ -39,7 +39,7 @@ export function buildChickens(home: THREE.Object3D): Coop {
   const MOST = FLOCK + COOP_HOLDS + 1;
   const made = parts();
   const mesh = Object.fromEntries(Object.entries(made).map(([k, g]) => {
-    const m = new THREE.InstancedMesh(g, PAINT, k === 'wing' || k === 'leg' ? MOST * 2 : MOST);
+    const m = new THREE.InstancedMesh(g, PAINT_MANY, k === 'wing' || k === 'leg' ? MOST * 2 : MOST);
     if (k !== 'face' && k !== 'leg') m.setColorAt(0, new THREE.Color());
     m.castShadow = true;
     m.frustumCulled = false; // its bounds would be those of the first frame

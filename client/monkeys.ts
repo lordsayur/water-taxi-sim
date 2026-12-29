@@ -42,7 +42,7 @@ export function addMonkeys(scene: THREE.Scene, troops: Perch[][]): (t: number, x
   const o = new THREE.Object3D();
   const all = troops.filter((p) => p.length > 2).map((perches, n) => {
     const count = Math.ceil(perches.length * 0.65);
-    const sitting = new THREE.InstancedMesh(sat, paint, count);
+    const sitting = new THREE.InstancedMesh(sat, paint.clone(), count);
     const leaper = new THREE.Mesh(flying, paint);
     leaper.visible = false;
     sitting.castShadow = true;

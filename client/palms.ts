@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { NUTS, nutsOn, trunkAt, type Palm } from '../shared/climb';
 import { COCONUTS, YARD, isletY } from '../shared/home';
-import { PAINT, Solid, type V } from './solid';
+import { PAINT_MANY, Solid, type V } from './solid';
 
 // The coconut palms at home (shared/climb.ts), drawn straight and one metre-true size, then bent in
 // the vertex shader: `bend` is how far each one's top is from over its foot. One draw for the palms
@@ -77,7 +77,7 @@ export function buildPalms(home: THREE.Object3D): Palms {
   const tall = (h: number) => h > 10;
   const each = COCONUTS.map((_, i) => i);
   const stands = [stand(MOST, each.filter((i) => !tall(COCONUTS[i].h))), ...each.filter((i) => tall(COCONUTS[i].h)).map((i) => stand(COCONUTS[i].h, [i]))];
-  const nuts = new THREE.InstancedMesh(coconut(new Solid()).geometry(), PAINT, COCONUTS.length * NUTS);
+  const nuts = new THREE.InstancedMesh(coconut(new Solid()).geometry(), PAINT_MANY, COCONUTS.length * NUTS);
   for (const mesh of [...stands.map((s) => s.mesh), nuts]) {
     mesh.frustumCulled = false; // bounds of the straight ones; the group is hidden from afar instead
     all.add(mesh);

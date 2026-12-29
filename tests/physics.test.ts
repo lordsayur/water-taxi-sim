@@ -207,3 +207,16 @@ test('light water: the long waves only, boats and flotsam ride it on the coarse 
     setSea(1);
   }
 });
+
+test('a wake is skipped only where it is not: with and without the box round it the water is the same', () => {
+  const wake = createWake();
+  for (let i = 0; i < 90; i++) emitWake(wake, i * 0.7, Math.sin(i / 9) * 6, 4 + (i % 5), i * 0.1);
+  const all = { ...wake, reach: { box: [-1e9, -1e9, 1e9, 1e9] as [number, number, number, number], from: -1e9, until: 1e9 } };
+  let felt = 0;
+  for (const t of [9, 9.1, 9.24, 9.6, 14, 9.2]) for (let x = -40; x < 110; x += 3) for (let z = -50; z < 50; z += 3) {
+    const [a, b] = [wakeAt(wake, x, z, t), wakeAt(all, x, z, t)];
+    assert.deepEqual(a, b);
+    if (a.h) felt++;
+  }
+  assert.ok(felt > 500);
+});

@@ -283,12 +283,7 @@ void main() {
   float rip = 1.0 - smoothstep(10.0, 90.0, dist);
   vec2 q1 = vGrid * 1.1 + vec2(uTime * 0.35, uTime * 0.22);
   vec2 q2 = vGrid * 2.7 - vec2(uTime * 0.3, -uTime * 0.42);
-  #ifdef LIGHT
-  vec2 ripple = tilt(q1) * 0.17 + tilt(q2) * 0.10;
-  #else
-  vec2 ripple = vec2(noise(q1 + vec2(0.2, 0.0)) - noise(q1 - vec2(0.2, 0.0)), noise(q1 + vec2(0.0, 0.2)) - noise(q1 - vec2(0.0, 0.2))) * 0.42
-              + vec2(noise(q2 + vec2(0.2, 0.0)) - noise(q2 - vec2(0.2, 0.0)), noise(q2 + vec2(0.0, 0.2)) - noise(q2 - vec2(0.0, 0.2))) * 0.26;
-  #endif
+  vec2 ripple = tilt(q1) * 0.16 + tilt(q2) * 0.10;
   #ifdef RICH
     // Finer wind chop, in gusts.
     float gust = 0.45 + 0.9 * noise(vGrid * 0.06 + uTime * 0.05);
@@ -296,7 +291,7 @@ void main() {
       float k = 5.2 * exp2(float(i) * 1.1);
       vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * vGrid * k * (i == 1 ? -1.0 : 1.0) + uTime * vec2(0.9, 0.6) * (1.0 + float(i) * 0.5);
       float fine = gust * (0.16 - 0.035 * float(i)) * (1.0 - smoothstep(6.0, 70.0 / (1.0 + float(i)), dist));
-      ripple += fine * vec2(noise(q + vec2(0.35, 0.0)) - noise(q - vec2(0.35, 0.0)), noise(q + vec2(0.0, 0.35)) - noise(q - vec2(0.0, 0.35)));
+      if (fine > 0.0) ripple += fine * 0.6 * tilt(q);
     }
   #endif
   vec2 slope = vec2(g.normal.x, g.normal.z) / g.normal.y;
@@ -350,13 +345,15 @@ void main() {
   }
   vec3 col = mix(body, mirror, fres);
   col += vec3(0.24, 0.22, 0.17) * level * smoothstep(0.74, 0.62, g.jacobian);
-  float grain = noise(vGrid * 2.3 + uTime * 0.5) * 0.5 + noise(vGrid * 7.1 - uTime * 0.8) * 0.5;
   // White water: thin foam tears into lace, thick foam covers.
   vec2 fuv = (vGrid - uFoamAt) / ${FOAM_SPAN.toFixed(1)} + 0.5;
   vec2 rim = abs(fuv - 0.5);
   float foam = texture2D(uFoam, fuv).r * (1.0 - smoothstep(0.42, 0.5, max(rim.x, rim.y)));
+  if (foam > 0.0) {
+  float grain = noise(vGrid * 2.3 + uTime * 0.5) * 0.5 + noise(vGrid * 7.1 - uTime * 0.8) * 0.5;
   float lace = smoothstep(0.02, 0.68, foam * 1.1 - 0.72 * grain);
   col = mix(col, vec3(0.86, 0.84, 0.76) * mix(0.2, 1.0, uDay) * (0.72 + 0.35 * max(dot(n, uSun), 0.0) + 0.2 * grain) + uGlow * 0.25 * exp(-hull), 0.9 * lace);
+  }
   // Rain: drops landing, a moment each.
   vec2 spot = vGrid * 4.0;
   float ring = length(fract(spot) - 0.5);
@@ -374,7 +371,7 @@ const skyVert = /* glsl */ `
 varying vec3 vDir;
 void main() {
   vDir = position;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; // as far as can be: only where nothing else is
 }
 `;
 
@@ -509,7 +506,7 @@ export function buildOceanScene(
       depthWrite: false,
     }),
   );
-  skyDome.renderOrder = -1; // first, so hills beyond the dome's radius still draw over it
+  skyDome.renderOrder = 3; // last: its clouds are dear, and most of them are behind something
   skyDome.frustumCulled = false;
   skyDome.layers.set(NO_REFLECT); // the water shader knows the sky already
   scene.add(skyDome);
@@ -538,9 +535,21 @@ export function buildOceanScene(
   // Planar reflection: the scene drawn from under the water into a small target. The
   // wave normals break it up, so half resolution is plenty.
   const mirrorCam = new THREE.PerspectiveCamera();
+  mirrorCam.zoom = 0.4; // only THREE.LOD reads this: broken up by the waves, everything can be its far version from closer by
   const mirrorRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 0 });
   waterUniforms.uReflection.value = mirrorRT.texture;
-  const surface = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.05)];
+  // Nothing from under the water belongs in it. The camera's near side is laid along the surface (Lengyel's oblique
+  // frustum) rather than set as a clipping plane, which would need other shaders: three.js then looks up the shader of
+  // every material twice a frame, a quarter of all the work there was.
+  const [surface, cut, corner] = [new THREE.Plane(), new THREE.Vector4(), new THREE.Vector4()];
+  const clipAtSurface = () => {
+    surface.set(up.set(0, 1, 0), 0.05).applyMatrix4(mirrorCam.matrixWorldInverse);
+    const p = mirrorCam.projectionMatrix.elements;
+    cut.set(surface.normal.x, surface.normal.y, surface.normal.z, surface.constant);
+    corner.set((Math.sign(cut.x) + p[8]) / p[0], (Math.sign(cut.y) + p[9]) / p[5], -1, (1 + p[10]) / p[14]);
+    cut.multiplyScalar(2 / cut.dot(corner));
+    [p[2], p[6], p[10], p[14]] = [cut.x, cut.y, cut.z + 1, cut.w];
+  };
   const [eye, look, up] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const TO_UV = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
   const film = makeFilm(renderer);
@@ -563,7 +572,6 @@ export function buildOceanScene(
     mirrorRT.texture.minFilter = on ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
     sunLight.shadow.map?.dispose();
     sunLight.shadow.map = null;
-    if (!on) film.dispose();
     lit = NaN;
     setHour(hourSet);
   };
@@ -571,10 +579,45 @@ export function buildOceanScene(
   let quality = phone ? 1 : 3;
   let graphics: Graphics = 'auto';
   let tried = !phone; // whether a phone has had its go at full quality
+  // Fewer pixels when frames come late, at any level, before anything else is given up: `step` into SHARP. `stuck`: it
+  // did not help, the processor is what is slow. `barred`: more pixels were tried again and were too many.
+  const SHARP = [1, 0.85, 0.72, 0.6];
+  const sharp = { step: 0, before: 0, late: 0, good: 0, stuck: false, barred: false };
+  const sharpen = () => renderer.setPixelRatio(Math.min(devicePixelRatio, (phone ? [1, 1.5, 2, 2] : [1.25, 2, 2, 2])[quality]) * SHARP[sharp.step]);
+  /** After 45 frames of `mean` ms: whether the pixels had something left to give. */
+  const adapt = (mean: number): boolean => {
+    const s = sharp;
+    if (s.before) { // fewer pixels were tried just now
+      const helped = mean < s.before * 0.94;
+      s.before = 0;
+      if (!helped) {
+        Object.assign(s, { step: s.step - 1, stuck: true });
+        sharpen();
+        return false;
+      }
+    }
+    s.late = mean > 18.5 ? s.late + 1 : 0;
+    if (s.late === 1) return true; // once is a hiccup
+    if (s.late) {
+      if (s.good < 0) s.barred = true;
+      s.good = 0;
+      if (s.stuck || s.step === (graphics === 'auto' ? 2 : 3)) return false; // auto has lighter pictures to go to
+      s.before = mean;
+      s.step++;
+      sharpen();
+    } else if (s.step && !s.barred && ++s.good > 12) {
+      s.good = -3; // on trial for three rounds
+      s.step--;
+      sharpen();
+    }
+    return true;
+  };
   const use = (q: number) => {
     quality = q;
     slow.n = slow.sum = 0;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, (phone ? [1, 1.5, 2, 2] : [1.25, 2, 2, 2])[q]));
+    Object.assign(sharp, { step: 0, before: 0, late: 0, good: 0, stuck: false, barred: false });
+    sharpen();
+    if (q < 2) film.dispose();
     dress();
     thin();
   };
@@ -587,12 +630,14 @@ export function buildOceanScene(
   /** The lightest picture: a thicker haze with nothing drawn beyond it, and the coarse versions of things from closer by. */
   const thin = () => {
     const light = quality === 0;
-    waterUniforms.uThick.value = (lookout ? 0.75 : light ? 1.6 : 1) * (quality === 3 ? 0.5 : 1);
+    waterUniforms.uThick.value = (lookout ? 0.75 : light ? 1.6 : 1) * [1, 1, 0.7, 0.5][quality];
     (scene.fog as THREE.FogExp2).density = HAZE_DENSITY * (1 + daylight.uRain.value) * waterUniforms.uThick.value;
     camera.far = light && !lookout ? 520 : SCENE.camera.far; // the sky is at 500
     camera.updateProjectionMatrix();
     scene.traverse((o) => {
-      if (o instanceof THREE.LOD) for (const l of o.levels) l.distance = (o.userData.from ??= o.levels.map((q) => q.distance))[o.levels.indexOf(l)] * (light ? 0.45 : 1);
+      if (!(o instanceof THREE.LOD)) return;
+      const { pad = 0, from = (o.userData.from = o.levels.map((q) => q.distance)) } = o.userData as { pad?: number; from?: number[] };
+      o.levels.forEach((l, i) => { l.distance = i && light ? pad + (from[i] - pad) * 0.45 : from[i]; });
     });
   };
   const [slow, clock] = [{ n: 0, sum: 0 }, { last: 0 }];
@@ -609,70 +654,76 @@ export function buildOceanScene(
     mirrorCam.projectionMatrix.copy(camera.projectionMatrix);
     mirrorCam.updateMatrixWorld();
     (waterUniforms.uMirror.value as THREE.Matrix4).copy(TO_UV).multiply(mirrorCam.projectionMatrix).multiply(mirrorCam.matrixWorldInverse);
-    renderer.clippingPlanes = surface;
+    if (eye.y < -0.1) clipAtSurface();
     renderer.setRenderTarget(mirrorRT);
     renderer.setClearColor(0x000000, 0);
     renderer.clear();
+    const { needsUpdate } = renderer.shadowMap;
+    if (sunLight.shadow.map) renderer.shadowMap.needsUpdate = false; // the shadows are of the real versions
     renderer.render(scene, mirrorCam);
+    renderer.shadowMap.needsUpdate = needsUpdate;
     renderer.setRenderTarget(null);
-    renderer.clippingPlanes = [];
   }
 
   function render() {
-    // Auto: step down when the device cannot keep up, judged over 90 frames. A phone that
+    // Auto: step down when the device cannot keep up, judged over 45 frames, and fewer pixels are not enough (`adapt`). A phone that
     // runs the light picture smoothly gets one go at the full one, and keeps it only if
     // that is smooth too; it never goes back up after that, so it cannot flicker.
     const now = performance.now();
     const dt = now - clock.last;
     clock.last = now;
-    if (graphics === 'auto' && dt < 1000) {
+    if (dt < 500 && !dressing) { // longer is a page that was away
       slow.sum += dt;
-      if (++slow.n === 90) {
-        const mean = slow.sum / 90;
+      if (++slow.n === 45) {
+        const mean = slow.sum / 45;
         slow.n = slow.sum = 0;
-        if (quality > 0 && mean > (phone && quality >= 2 ? 20 : 27)) {
+        const fine = adapt(mean);
+        if (graphics === 'auto' && !fine && quality > 0 && mean > (phone && quality >= 2 ? 20 : 27)) {
           tried = true;
           go(quality - 1);
-        } else if (!tried && mean < 19) {
+        } else if (graphics === 'auto' && !tried && !sharp.step && mean < 19) {
           tried = true;
           void goFull();
         }
       }
     }
     if (dressing) return; // the last picture stays up while the new one's shaders are made
+    // Where everything is, worked out once for both passes, and not for the boats and people nobody sees.
+    scene.matrixWorldAutoUpdate = false;
+    for (const o of scene.children) if (o.visible) o.updateMatrixWorld();
     waterUniforms.uReflect.value = quality >= 2 ? 1 : 0;
     if (quality >= 2) drawMirror();
-    if (quality < 3) return renderer.render(scene, camera);
-    film.resize(...renderer.getDrawingBufferSize(pixels).toArray());
-    renderer.setRenderTarget(film.main);
+    if (quality >= 2) {
+      film.resize(...renderer.getDrawingBufferSize(pixels).toArray());
+      renderer.setRenderTarget(film.main);
+    }
     renderer.render(scene, camera);
-    film.develop(camera);
+    scene.matrixWorldAutoUpdate = true;
+    if (quality >= 2) film.develop(camera, quality === 3);
   }
 
   let [started, dressing] = [false, 0];
   async function compile() {
     started = true;
     thin(); // now that everything is in the scene
-    if (quality === 3) renderer.setRenderTarget(film.main);
+    if (quality >= 2) renderer.setRenderTarget(film.main);
     const made = renderer.compileAsync(scene, camera);
     renderer.setRenderTarget(null);
     await made;
-    if (quality >= 2) await compileMirror();
   }
 
   async function compileMirror() {
-    // The mirror image clips at the water and skips tone mapping, so it has its own shaders.
-    renderer.clippingPlanes = surface;
+    // Whatever is not drawn straight to the screen leaves tone mapping for later, so it has its own shaders: the mirror
+    // image, and all of medium and high, which are drawn for `film` so that both passes use the same ones.
     renderer.setRenderTarget(mirrorRT);
     const mirror = renderer.compileAsync(scene, mirrorCam);
     renderer.setRenderTarget(null);
-    renderer.clippingPlanes = [];
     await mirror;
   }
 
-  /** To another picture; to or from the realistic one every material changes. */
+  /** To another picture; to or from the realistic one, or one with a mirror, every material changes. */
   function go(q: number) {
-    const all = started && (q === 3) !== (quality === 3);
+    const all = started && ((q === 3) !== (quality === 3) || (q >= 2) !== (quality >= 2));
     use(q);
     if (!all) return;
     const mine = ++dressing;

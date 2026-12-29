@@ -59,7 +59,7 @@ and see each other's boats (passengers and score stay per-player).
 Performance rules (measured, keep them): the client predicts its own boat and is corrected by
 20 Hz snapshots (`shared/predict.ts`, `shared/net.ts`); the village is batched per kind of surface
 with a far version (`mergeStatic`); phones start without reflections and at 1.5x pixels,
-then try full quality once if that runs smoothly (`client/ocean.ts`, `quality` 0 to 3; Settings > Graphics overrides: low is 0, medium 2, high 3; the lightest, `isLight`, thickens the haze, draws nothing beyond it and brings every `LOD` closer: `thin`); nothing draws until `compile()` is done. Server env: `ALLOWED_ORIGINS`
+then try full quality once if that runs smoothly (`client/ocean.ts`, `quality` 0 to 3; Settings > Graphics overrides: low is 0, medium 2, high 3; the lightest, `isLight`, thickens the haze, draws nothing beyond it and brings every `LOD` closer: `thin`); nothing draws until `compile()` is done. **Draw calls and shader lookups cost most**: what never moves goes through `drawTown`/`mergeStatic` (`client/villageScene.ts`: squares, one flat mesh from afar plus what glows, `pad` keeps the near version for whoever stands in the square); a material is used either by meshes or by instanced meshes, never both (`PAINT_MANY`), and by both passes with the same shader (medium and high are drawn into `film`, the mirror clips with its camera, not `clippingPlanes`), or three.js looks its shader up at every change. The mirror's `zoom` makes every `LOD` coarser in it; small things on land are `NO_REFLECT`; the sky is drawn last. Late frames cost pixels first (`adapt`), quality after. Server env: `ALLOWED_ORIGINS`
 (comma separated, default the GitHub Pages site) and `MAX_PLAYERS` (default 30).
 
 ## Plan

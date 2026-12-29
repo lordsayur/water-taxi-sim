@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NO_REFLECT } from './ocean';
 import { addCity } from './city';
 import { MOSQUE, cityPalms } from '../shared/city';
 import { ISLANDS, QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
@@ -282,6 +283,7 @@ function tufts(): THREE.LOD {
     mesh.setMatrixAt(i, m.compose(new THREE.Vector3(x - x0, isletY(Math.hypot(u, v - YARD.v) / YARD.r), z - z0), q.setFromAxisAngle(UP, r() * 6.28), size.set(k, k * (0.8 + 0.4 * r()), k)));
   });
   mesh.receiveShadow = true;
+  mesh.layers.set(NO_REFLECT);
   const lod = new THREE.LOD();
   lod.position.set(x0, 0, z0);
   lod.addLevel(mesh, 0).addLevel(new THREE.Object3D(), 130);

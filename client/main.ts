@@ -4547,9 +4547,10 @@ function tick(input: BoatInput) {
   if (!up) containBoat(boat);
   capsized = isCapsized(boat) ? capsized + STEP : 0;
   if (!((boat.air ?? 0) > 0.08)) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
-  const skip = lightWater ? 3 : 1; // on light water a third of the flotsam moves at a time, three steps at once
   steps++;
   for (const [i, d] of debris.entries()) {
+    // On light water, and too far off to tell, a third of the flotsam moves at a time, three steps at once.
+    const skip = lightWater || Math.abs(d.body.pos[0] - boat.pos[0]) + Math.abs(d.body.pos[2] - boat.pos[2]) > 60 ? 3 : 1;
     if ((i + steps) % skip) continue;
     stepBody(d.spec, d.body, STEP * skip, sea, debrisWater);
     if (up || !pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2) || onRope || t - d.hitAt < 2) continue; // the launch looks after her

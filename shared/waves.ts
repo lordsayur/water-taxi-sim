@@ -117,6 +117,8 @@ export interface Wake {
   emits: Map<number, number>;
   /** The boat now, between emits: x, z, time, speed. The foam trail (client/foam.ts) starts here. */
   head: Float32Array;
+  /** Everywhere the rings reach (min x, min z, max x, max z) until the water's clock leaves `from`..`until`. */
+  reach: { box: [number, number, number, number]; from: number; until: number };
 }
 
 export const WAKE = {
@@ -133,7 +135,7 @@ export const WAKE = {
 };
 
 export function createWake(): Wake {
-  return { ...WAKE, sources: new Float32Array(WAKE.count * 4), index: 0, emits: new Map(), head: new Float32Array(4) };
+  return { ...WAKE, sources: new Float32Array(WAKE.count * 4), index: 0, emits: new Map(), head: new Float32Array(4), reach: { box: [0, 0, 0, 0], from: 0, until: -Infinity } };
 }
 
 export function emitWake(wake: Wake, x: number, z: number, speed: number, t: number, emitter = 0): boolean {
@@ -150,6 +152,7 @@ export function emitWake(wake: Wake, x: number, z: number, speed: number, t: num
   wake.sources[i + 3] = speed;
   wake.index = (wake.index + 1) % wake.count;
   wake.emits.set(emitter, t);
+  wake.reach.until = -Infinity;
   return true;
 }
 
@@ -201,6 +204,19 @@ export function wakeAt(wake: Wake, x: number, z: number, t: number, minAge = 0):
   let gx = 0;
   let gz = 0;
   const s = wake.sources;
+  // Most of what floats is nowhere near this trail.
+  const { reach } = wake;
+  if (t < reach.from || t > reach.until) {
+    Object.assign(reach, { from: t, until: t + 0.25 });
+    reach.box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let j = 0; j < wake.count * 4; j += 4) {
+      if (s[j + 3] === 0) continue;
+      const r = 0.7 + (s[j + 3] / 3) * Math.max(0, reach.until - s[j + 2]) + 3 * wake.width;
+      reach.box = [Math.min(reach.box[0], s[j] - r), Math.min(reach.box[1], s[j + 1] - r), Math.max(reach.box[2], s[j] + r), Math.max(reach.box[3], s[j + 1] + r)];
+    }
+  }
+  const [x0, z0, x1, z1] = reach.box;
+  if (x < x0 || z < z0 || x > x1 || z > z1) return { h, gx, gz };
   for (let i = 0; i < wake.count; i++) {
     const j = i * 4;
     const speed = s[j + 3];

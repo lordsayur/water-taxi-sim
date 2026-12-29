@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.13.1",
+    "date": "2026-12-29",
+    "title": "Smoother at every graphics level",
+    "notes": [
+      "The game runs faster on High, Medium and Low, and looks the same: far houses, boats and reflections take much less work.",
+      "When a device falls behind, the picture gets a little softer for a while instead of stuttering.",
+      "No more hole under the foredeck of the boat."
+    ]
+  },
+  {
     "version": "1.13.0",
     "date": "2026-12-29",
     "title": "Climb the coconut palms",
