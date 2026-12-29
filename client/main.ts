@@ -3981,6 +3981,25 @@ lockBtn.addEventListener('click', () => {
   paintLock();
 });
 
+// Visits are counted by Cloudflare Web Analytics, in the published game only (VITE_ANALYTICS, its public token).
+const COUNT_KEY = 'water-taxi:count';
+const ANALYTICS: string = import.meta.env.VITE_ANALYTICS ?? '';
+const countBtn = document.getElementById('settings-count')!;
+const countMe = () => localStorage.getItem(COUNT_KEY) !== '0';
+countBtn.hidden = !ANALYTICS;
+countBtn.textContent = `Anonymous visitor count: ${countMe() ? 'on' : 'off'}`;
+countBtn.addEventListener('click', () => {
+  localStorage.setItem(COUNT_KEY, countMe() ? '0' : '1');
+  location.reload(); // the script cannot be taken out of a running page
+});
+if (ANALYTICS && countMe()) {
+  const beacon = document.createElement('script');
+  beacon.type = 'module';
+  beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+  beacon.dataset.cfBeacon = JSON.stringify({ token: ANALYTICS });
+  document.head.append(beacon);
+}
+
 // Calmer water, on a river nobody shares: online everyone's boat rides the same waves.
 const CALM_KEY = 'water-taxi:calm';
 let calmWater = localStorage.getItem(CALM_KEY) === '1';

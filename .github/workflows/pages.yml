@@ -60,6 +60,8 @@ jobs:
           VITE_FEEDBACK: ${{ needs.feedback.outputs.url }}
           # Where friends' rooms ask for a relay (README). Empty = direct lines only.
           VITE_TURN: ${{ vars.VITE_TURN }}
+          # Cloudflare Web Analytics: the site's token, public by design. Empty = nothing is counted.
+          VITE_ANALYTICS: f5b51494300548b9aa65d77f11e0da32
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

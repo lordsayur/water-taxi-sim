@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.13.2",
+    "date": "2026-12-29",
+    "title": "Counting visits",
+    "notes": [
+      "The game now counts visits anonymously, to see how many people play and on what devices. It never sends your name or progress, and Settings can turn it off."
+    ]
+  },
+  {
     "version": "1.13.1",
     "date": "2026-12-29",
     "title": "Smoother at every graphics level",

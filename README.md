@@ -77,6 +77,11 @@ the game, given two repository secrets (Settings > Secrets and variables > Actio
 
 Without them the buttons link to GitHub's own forms.
 
+### Visitor count
+
+The published game counts visits with Cloudflare Web Analytics (free). `VITE_ANALYTICS` in `pages.yml` is the
+site's token, which is public; without it, as in dev, nothing is counted. Players can turn it off in Settings.
+
 ### Relay for friends' rooms
 
 Friends' devices connect directly. Networks that block that (some mobile data) need a TURN relay. Set the
