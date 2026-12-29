@@ -2710,7 +2710,7 @@ const netHandlers: NetHandlers = {
     showLook();
     // The server owns the boat, so ask it to put ours where it is here.
     savePose();
-    place(savedPose() ?? CENTER);
+    place(savedPose() ?? HOME_GATE);
   },
   onSnapshot,
   onNames: (list) => {
@@ -2741,9 +2741,6 @@ const netHandlers: NetHandlers = {
 // The boat's last pose is remembered in localStorage and restored on join, so a
 // page reload drops you back where you left off.
 const POSE_KEY = 'water-taxi:pose';
-/** Spawn at the world centre, level and facing +z. */
-const CENTER: SpawnPose = { x: 0, z: 0, yaw: 0 };
-
 function savedPose(): SpawnPose | null {
   try {
     const raw = localStorage.getItem(POSE_KEY);
@@ -3957,13 +3954,12 @@ keepLoad.addEventListener('click', async () => {
   }
 });
 
-// Reset position: back to the world centre, level and facing +z, and forget the
-// saved pose so a reload starts at the centre too.
+// Reset position: back home, off the jetty.
 const resetPosBtn = document.getElementById('settings-reset-pos');
 resetPosBtn?.addEventListener('click', () => {
-  try { localStorage.removeItem(POSE_KEY); } catch { /* best-effort */ }
   if (ashore) castOff();
-  place(CENTER);
+  place(HOME_GATE);
+  camHeading = HOME_GATE.yaw;
   openPhone(null);
 });
 
