@@ -3992,7 +3992,7 @@ countBtn.addEventListener('click', () => {
   localStorage.setItem(COUNT_KEY, countMe() ? '0' : '1');
   location.reload(); // the script cannot be taken out of a running page
 });
-if (ANALYTICS && countMe()) {
+if (ANALYTICS && countMe() && !navigator.webdriver) { // a browser run by a script is a test, not a visitor
   const beacon = document.createElement('script');
   beacon.type = 'module';
   beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';
