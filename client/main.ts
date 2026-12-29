@@ -26,7 +26,7 @@ import {
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCK_MAX_SPEED, alongStair, approach, berthPoint, dockedAt, holdStair } from '../shared/docks';
-import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, cannotPay, choices, createGame, isNight, refusing, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
+import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, cannotPay, choices, createGame, firstFare, isNight, refusing, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, SKYWARD, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
 import { BASE_BOAT, FOREDECK, LAMP, LIVERIES, SCHEMES, SPOT, STICKER_ART, STRUNG, aboard, buildBoat, engineAlone, facing, helmOf, lines, optionsOf, paintFlag, propAlone, seatsOf, setBeam, type Boat } from './boatModel';
@@ -37,7 +37,7 @@ import { buildChickens } from './chickens';
 import { buildPalms } from './palms';
 import { atTop, clingPose, drag, lift, newPalm, nextLimb, nutsOn, palmBy, pickNut, slideDown, startClimb, stepClimb, stepPalm, topOf, trunkAt, weight, type Climb } from '../shared/climb';
 import { BREEDS, COOP_HOLDS, STEP as LEAP_STEP, leap, newHen, pace, restock, roams, stepHen, stepLeap, type Hen, type Leap } from '../shared/chickens';
-import { COCONUTS, COOP, FURNITURE, HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, restAt, toWorld, wet, walk, type Walker } from '../shared/home';
+import { COCONUTS, COOP, FIRST_START, FURNITURE, HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, restAt, toWorld, wet, walk, type Walker } from '../shared/home';
 import { TOWN, atLanding, landingAt, viewRoom, type Landing } from '../shared/town';
 import { installable, installed, paintInstall, setUpApp, updateReady } from './app';
 import { AREAS, CABINET_HOLDS, CATCHES, CATCH_KEYS, COOLER, MAX_PLACED, enter, worth, type Area, type CatchKind, type Sort, type Thing } from '../shared/fishing';
@@ -746,7 +746,7 @@ function calls(): Label[] {
     const at = c && passengers.get(c.id)?.root.position;
     if (!at || into > CALL_FOR) return [];
     const mood = c.tourist ? 1 : 0;
-    const say = refusing(game) ? SHOUTS.wet[mood] : cannotPay(game, c) ? SHOUTS.cashless[mood] : WAIT_TIMEOUT - (t - c.waitSince) < 20 ? SHOUTS.late[mood] : c.bomoh ? SHOUTS.bomoh : c.tourist ? SHOUTS.tourist : SHOUTS.local;
+    const say = refusing(game) ? SHOUTS.wet[mood] : cannotPay(game, c) ? SHOUTS.cashless[mood] : !c.first && WAIT_TIMEOUT - (t - c.waitSince) < 20 ? SHOUTS.late[mood] : c.bomoh ? SHOUTS.bomoh : c.tourist ? SHOUTS.tourist : SHOUTS.local;
     return [{ text: say[(turn + c.id) % say.length], look: 'bubble', x: at.x, y: at.y + 1.8, z: at.z, size: Math.min(1, 0.3 + into * 5) }];
   });
 }
@@ -1456,11 +1456,12 @@ function updateHud(prompt: string) {
     toDock(nearest(game.aboard.map((c) => c.to)), '');
     job = `Drop off: ${job}`;
   } else if (game.waiting.length) {
-    const from = nearest(game.waiting.map((c) => c.from));
+    const first = game.waiting.find((c) => c.first);
+    const from = first?.from ?? nearest(game.waiting.map((c) => c.from));
     toDock(from, 'pickup');
-    const oldest = Math.min(...game.waiting.filter((c) => c.from === from).map((c) => c.waitSince));
+    const oldest = Math.min(...game.waiting.filter((c) => c.from === from && !c.first).map((c) => c.waitSince));
     const left = Math.max(0, Math.ceil(WAIT_TIMEOUT - (t - oldest)));
-    job = `Pick up: ${job}${left < 20 ? ` · ${left}s left` : ''}`;
+    job = `${first ? 'First passenger' : 'Pick up'}: ${job}${left < 20 ? ` · ${left}s left` : ''}`;
   }
   // The player's own waypoint comes before the job.
   const [mine] = waypoints;
@@ -1473,6 +1474,7 @@ function updateHud(prompt: string) {
   if (sos || bird || shoot) prompt = '';
   else if (flight) prompt = flight.landing ? `🛬 ${Math.round(flight.y)} m up, coming down on open water` : `🛩️ ${Math.round(flight.y)} m up. ${isTouch ? 'Tap Fly' : 'Press T'} again to land`;
   else if (rolling) prompt = '🛫 Full throttle: she lifts off by herself';
+  else if (!prompt && firstTrip && !net && !panel) prompt = game.aboard.length ? 'Now follow the arrow and land them at their stairs' : `${isTouch ? '' : 'W to go, A and D to steer. '}Follow the arrow, slow down and touch the stairs bow first`;
   else if (!prompt && canFly() && game.aboard.some((c) => c.tourist && !c.flown)) prompt = `🧳 Tourists pay ${ALOFT.fare} times as much if you take them up`;
   else if (!prompt && !rescue && !traffic.tow && rig.fuel < tankOf(rig) * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
   else if (!prompt && !race && !rescue && !traffic.tow && rig.hull < HOLED) prompt = `🔧 Damaged hull. ${slowed()}. Free tow: phone > Rescue`;
@@ -1549,6 +1551,10 @@ function applyEvents(events: GameEvent[]) {
     if (e.type === 'pickup') say(c.tour !== undefined ? `"The ${TOURS[c.tour].name.toLowerCase()}, please!" · ${bnd(quoted(c))}` : `${docks[c.from].name}: "${c.tourist ? 'Can you take us to' : 'Saya mahu pergi ke'} ${docks[c.to].name}${c.tourist ? '?' : '.'}" · ${bnd(quoted(c))}`);
     else if (e.type === 'delivery') {
       myFares += e.fare - e.fee;
+      if (firstTrip) {
+        firstTrip = false;
+        localStorage.removeItem(FIRST_KEY);
+      }
       if (c.tour !== undefined) earned('tours');
       if (c.cashless) {
         receive(rig.berangan, { at: Date.now(), from: c.from, to: c.to, sen: e.fare, fee: e.fee });
@@ -1599,6 +1605,18 @@ function earned(what: 'wins' | 'tours') {
   if (won) setTimeout(() => say(`New sticker: ${STICKERS[won].name}! Put it on at a workshop`, 7), 3500);
 }
 game.score = typeof career.money === 'number' && Number.isFinite(career.money) ? Math.round(career.money) : FLOAT;
+// A brand new player: one fare waits at the village stairs across from home, for the next village
+// along, and the lines on screen say what to do until someone has been landed.
+const FIRST_KEY = 'water-taxi:firsttrip';
+if (careerText === null) localStorage.setItem(FIRST_KEY, '1');
+let firstTrip = localStorage.getItem(FIRST_KEY) === '1';
+const firstStairs = docks.findIndex((d) => d.name === FIRST_START.stairs);
+if (firstTrip) {
+  const [x, , z] = berthPoint(docks[firstStairs]);
+  const away = (i: number) => Math.hypot(berthPoint(docks[i])[0] - x, berthPoint(docks[i])[2] - z);
+  const next = docks.map((_, i) => i).filter((i) => i !== firstStairs && !docks[i].land).reduce((i, k) => (away(k) < away(i) ? k : i));
+  firstFare(game, firstStairs, next, docks, layouts, 0);
+}
 /** The game has been played on in another tab since: saving from here would undo that. */
 function outOfDate(): boolean {
   const kept = localStorage.getItem(CAREER_KEY);
@@ -2764,7 +2782,8 @@ function levelBoat() {
   place({ x: pos[0], z: pos[2], yaw: Math.atan2(2 * (q[3] * q[1] + q[0] * q[2]), 1 - 2 * (q[1] * q[1] + q[0] * q[0])) });
   capsized = 0;
 }
-place(savedPose() ?? CENTER);
+const [firstX, , firstZ] = berthPoint(docks[firstStairs]);
+place(savedPose() ?? { ...FIRST_START, yaw: Math.atan2(firstX - FIRST_START.x, firstZ - FIRST_START.z) }); // a new player: by their house, facing the first fare
 const saveAll = () => {
   if (!outOfDate()) savePose();
   saveCareer();
@@ -2995,7 +3014,7 @@ function openNotice(n: Notice): void {
   phone.querySelector('.phone-screen')!.scrollTop = 0;
 }
 async function setUpInbox(): Promise<void> {
-  notices = (await loadNotices().catch(() => [])).filter((n) => !((installed || PORTAL) && n.id === INSTALL_ID));
+  notices = (await loadNotices().catch(() => [])).filter((n) => !PORTAL && !(installed && n.id === INSTALL_ID));
   markUnread();
   const fresh = notices.find((n) => !isRead(n));
   if (!fresh) return;
@@ -3003,7 +3022,7 @@ async function setUpInbox(): Promise<void> {
   document.getElementById('banner-text')!.textContent = fresh.title;
   banner.onclick = () => openNotice(fresh);
   const drop = () => {
-    if (promptOpen || phonePage) return void setTimeout(drop, 1500); // not over the welcome or the phone
+    if (promptOpen || phonePage || firstTrip) return void setTimeout(drop, 1500); // not over the welcome, the phone or the first lesson
     banner.hidden = false;
     setTimeout(() => { banner.hidden = true; }, 9000);
   };

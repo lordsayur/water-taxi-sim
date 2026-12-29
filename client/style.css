@@ -1732,7 +1732,7 @@ body:has(#phone:not([hidden])) #turn,
 
 /* Install: the steps, each with a drawing of what to look for. Backup: how not to lose it. */
 /* The CrazyGames build (client/portal.ts). */
-body.portal :is([data-app='waktu'], [data-app='feedback'], #settings-update, #settings-offline) {
+body.portal :is([data-app='inbox'], [data-app='waktu'], [data-app='feedback'], #settings-update, #settings-offline) {
   display: none !important;
 }
 

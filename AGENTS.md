@@ -105,7 +105,7 @@ Controls: `W`/`S` throttle, `A`/`D` steer; drag to orbit, wheel to zoom,
 double-click to reset the camera; `V` or 👁️ for first person (`setEyes`); on foot by touch, a joystick (`stick`) and dragging anywhere to look (browsers click only for a lone finger, so taps beside a held joystick or slider are clicked by hand, `taps`; anything held by a finger also lets go on `touchend`, `onLift`, since iPhones lose a `pointerup` now and then). The helm also works while gliding, very slowly at a
 standstill. To land, slow below 5 km/h and touch a Tambing's stair with the bow pointing at it
 (`approach`/`dockedAt` in `shared/docks.ts`); passengers get off, then the player picks who
-boards (`choices`/`board` in `shared/game.ts`). The phone (`P`, top-right button) holds the map
+boards (`choices`/`board` in `shared/game.ts`). A new player starts beside their house (`FIRST_START`) facing `firstFare`, waiting at stairs with open water between, and is coached until the first drop-off (`firstTrip`; banners wait). The phone (`P`, top-right button) holds the map
 (`M` or a tap on the minimap; tapping it adds or removes `waypoints`, which the guide arrow follows), races, time of day, settings, help, rescue (free tows: to the workshop under `HOLED` hull, to fuel on an empty tank; capsized, the launch rolls her upright) and feedback (forms in `shared/feedback.ts`, posted as GitHub issues by
 the Cloudflare Worker `server/feedback.ts`, deployed by `pages.yml` from repository secrets, so players need no account; `VITE_FEEDBACK` is its URL,
 empty = links to the same forms in `.github/ISSUE_TEMPLATE/`): one `data-page` each in

@@ -224,6 +224,10 @@ export const HOME_GATE = ((): Berth => {
   return { x, z, yaw: HOME.yaw };
 })();
 
+/** Where a new player's boat lies: beside the house, with open water all the way to the stairs
+ * where their first fare waits (tests/home.test.ts holds that). */
+export const FIRST_START = { x: HOME.x + 12, z: HOME.z + 30, stairs: 'Kg Tamoi Ujong' };
+
 /** What a hull bumps: round the deck, and along the jetty. */
 export function homeWalls(): Wall[] {
   const wall = (u1: number, v1: number, u2: number, v2: number, r: number): Wall => {

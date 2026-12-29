@@ -62,6 +62,8 @@ export interface Customer {
   seat: number;
   /** Shirt hue in [0, 1), randomised at spawn. */
   shirt: number;
+  /** A new player's first fare: waits however long it takes, and no rival takes them. */
+  first?: boolean;
   /** Set out after dark, so pays the night fare. */
   night?: boolean;
   /** A visitor; they board on the city side only. */
@@ -275,6 +277,18 @@ function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockL
   return c;
 }
 
+/** A new player's first fare: already at the stairs of `from`, a local with cash, for `to`. */
+export function firstFare(g: GameState, from: number, to: number, docks: Dock[], layouts: DockLayout[], now: number): void {
+  const c = spawnCustomer(g, from, docks, layouts, now);
+  if (!c) return;
+  g.moving.splice(g.moving.indexOf(c), 1);
+  delete c.tour;
+  delete c.cashless;
+  delete c.bomoh;
+  Object.assign(c, { to, destBuilding: pickIndex(layouts[to].buildings.length), tourist: false, first: true, phase: 'waiting' });
+  g.waiting.push(c);
+}
+
 /** Schedule the next arrival at each dock, staggered so they do not sync up. */
 function scheduleSpawn(g: GameState, dock: number, now: number): void {
   g.spawnAt[dock] = now + (SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN)) * (g.night ? NIGHT.wait : 1);
@@ -419,7 +433,7 @@ export function stepGame(
   for (let i = g.waiting.length - 1; i >= 0; i--) {
     const c = g.waiting[i];
     if (c.from === docked) c.waitSince += dt;
-    if (now - c.waitSince < WAIT_TIMEOUT) continue;
+    if (c.first || now - c.waitSince < WAIT_TIMEOUT) continue;
     g.waiting.splice(i, 1);
     events.push({ type: 'gaveup', customer: c });
     startDeparting(c, c.from, c.building, layouts, now);

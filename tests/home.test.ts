@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { worldCollision, worldDocks } from '../shared/city';
+import { FIRST_START } from '../shared/home';
+import { berthPoint as firstBerth } from '../shared/docks';
 import { FLOORS, FIRE, HOME_GATE, atHome, blocked, boardingSpot, groundAt, homeBerth, homeWalls, indoors, toHome, toWorld, walk, type Walker } from '../shared/home';
 import { ISLANDS } from '../shared/islands';
 import { collideBoat, createBoat, type Body } from '../shared/boat';
@@ -91,4 +94,21 @@ test('changing boats keeps each as she was left, across a save', () => {
   const odd = readRig({ owned: ['speed'], boat: 'speed', parked: { racer: { fuel: 3 }, plank: { fuel: 'x', engine: 'jet' }, __proto__: 1 } });
   assert.deepEqual(Object.keys(odd.parked), ['plank'], 'only boats she owns');
   assert.equal(odd.parked.plank!.engine, 'outboard60');
+});
+
+test("a new player has open water from their start to the first fare's stairs", () => {
+  const dock = worldDocks().find((d) => d.name === FIRST_START.stairs)!;
+  const [bx, , bz] = firstBerth(dock);
+  const { colliders, walls } = worldCollision();
+  const [dx, dz] = [bx - FIRST_START.x, bz - FIRST_START.z];
+  const len = Math.hypot(dx, dz);
+  for (let d = 0; d <= len - 4; d += 2) {
+    const [x, z] = [FIRST_START.x + (dx * d) / len, FIRST_START.z + (dz * d) / len];
+    assert.ok(!colliders.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + 2), `something in the water ${d} m out`);
+    for (const w of walls) {
+      const [wx, wz] = [w.x2 - w.x1, w.z2 - w.z1];
+      const k = Math.max(0, Math.min(1, ((x - w.x1) * wx + (z - w.z1) * wz) / (wx * wx + wz * wz || 1)));
+      assert.ok(Math.hypot(w.x1 + wx * k - x, w.z1 + wz * k - z) >= w.r + 2, `a wall ${d} m out`);
+    }
+  }
 });

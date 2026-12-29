@@ -15,6 +15,7 @@ import {
   choices,
   createGame,
   fareFor,
+  firstFare,
   quoteFor,
   seatsFree,
   stepGame,
@@ -391,3 +392,14 @@ function freshWaiting(g: { nextId: number }, dock: number): Customer {
     shirt: 0.5,
   };
 }
+test("a new player's first fare waits at the stairs for as long as it takes", () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  firstFare(g, 0, 1, DOCKS, LAYOUTS, 0);
+  const [c] = g.waiting;
+  assert.deepEqual([c.from, c.to, c.phase, c.first, !!c.cashless, c.tour], [0, 1, 'waiting', true, false, undefined]);
+  assert.equal(g.moving.length, 0);
+  stepGame(g, null, DOCKS, LAYOUTS, WAIT_TIMEOUT * 10, 1 / 60);
+  assert.ok(g.waiting.includes(c));
+  stepGame(g, 0, DOCKS, LAYOUTS, WAIT_TIMEOUT * 10, 1 / 60);
+  assert.ok(board(g, c.id, WAIT_TIMEOUT * 10));
+});
