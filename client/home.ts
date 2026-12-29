@@ -134,7 +134,7 @@ function house(k: Kit): void {
   for (const w of HOUSE_WALLS) wall(k, w);
   const { u: U, v0, v1, eaves, ridge } = HOUSE;
   const vm = (v0 + v1) / 2;
-  const [paint, plain, room, roof] = [k.of('WallPaint'), k.of('Plain'), k.of('Room'), k.of('Shingle')];
+  const [paint, plain, room, roof] = [k.of('WallPaint'), k.of('Plain'), k.of('Room'), k.of('RoofTin')];
   for (const [u, v] of [[-U, v0], [U, v0], [-U, v1], [U, v1]]) plain.box([u, Y + eaves / 2, v], [0.2, eaves, 0.2], TRIM);
   // Floor and ceiling.
   room.box([0, Y + 0.012, vm], [U * 2 - 0.1, 0.02, v1 - v0 - 0.1], '#a9764a');
@@ -197,7 +197,7 @@ function house(k: Kit): void {
 /** The gable over the front steps, let into the porch roof: a rising sun in fretwork. */
 function frontGable(k: Kit): void {
   const { eaves, ridge, v0, v1 } = HOUSE;
-  const [plain, roof] = [k.of('Plain'), k.of('Shingle')];
+  const [plain, roof] = [k.of('Plain'), k.of('RoofTin')];
   const [wide, low, high, front] = [2.1, eaves - 0.35, 3.9, 16];
   // Where its slopes run into the porch roof, the break above the front wall, and the main roof.
   const pitch = (ridge - eaves) / ((v1 - v0) / 2);
@@ -236,7 +236,7 @@ function wing(k: Kit): void {
   const [plain, room] = [k.of('Plain'), k.of('Room')];
   const [vm, um, over] = [(v0 + v1) / 2, (u0 - U) / 2, 0.55];
   const fall = (ridge - eaves) / (v1 - vm);
-  for (const [d, c, s] of [[0.09, TILE, k.of('Shingle')], [0, '#caa77a', k.of('Beam')]] as const) for (const e of [-1, 1]) {
+  for (const [d, c, s] of [[0.09, TILE, k.of('RoofTin')], [0, '#caa77a', k.of('Beam')]] as const) for (const e of [-1, 1]) {
     s.quad([u0 - over, Y + ridge + d, vm], [-U, Y + ridge + d, vm], [-U, Y + eaves - over * fall + d, vm + e * (v1 - vm + over)], [u0 - over, Y + eaves - over * fall + d, vm + e * (v1 - vm + over)], c, true);
   }
   k.of('WallPaint').quad([u0, Y + eaves, v0], [u0, Y + eaves, v1], [u0, Y + ridge, vm], [u0, Y + ridge, vm], WALL, true);
@@ -550,27 +550,28 @@ function sunDeck(k: Kit): void {
 }
 
 /** The chickens' cage: a timber frame with wire between, under a roof of palm thatch, door to the house. */
-function coop(s: Solid, y: number): void {
+function coop(k: Kit, y: number): void {
+  const [s, timber, thatch] = [k.of('Plain'), k.of('Deck'), k.of('Thatch')];
   const { u, v, w, d } = COOP;
   const [wood, dark, wire] = ['#9a6f45', '#6d4a2c', '#c9ccc6'];
   const tall = 1.5;
-  s.box([u, y, v], [w, 0.1, d], '#b99a62'); // straw
+  thatch.box([u, y, v], [w, 0.1, d], '#b99a62'); // straw
   for (const [a, b, long, turn] of [[0, 1, w, 0], [0, -1, w, 0], [1, 0, d, Math.PI / 2], [-1, 0, d, Math.PI / 2]]) {
     const at = (t: number, h: number): V => [u + (a * w) / 2 + (turn ? 0 : t), y + h, v + (b * d) / 2 + (turn ? t : 0)];
-    for (const h of [0.1, 0.75, tall]) s.bar(at(-long / 2, h), at(long / 2, h), 0.08, 0.08, wood);
+    for (const h of [0.1, 0.75, tall]) timber.bar(at(-long / 2, h), at(long / 2, h), 0.08, 0.08, wood);
     const n = Math.round(long / 0.2);
     for (let i = 1; i < n; i++) s.bar(at((i / n - 0.5) * long, 0.1), at((i / n - 0.5) * long, tall), 0.014, 0.014, wire);
     for (let h = 0.26; h < tall; h += 0.16) s.bar(at(-long / 2, h), at(long / 2, h), 0.012, 0.012, wire);
   }
-  for (const a of [-1, 1]) for (const b of [-1, 1]) s.box([u + (a * w) / 2, y + tall / 2, v + (b * d) / 2], [0.11, tall + 0.1, 0.11], dark);
+  for (const a of [-1, 1]) for (const b of [-1, 1]) timber.box([u + (a * w) / 2, y + tall / 2, v + (b * d) / 2], [0.11, tall + 0.1, 0.11], dark);
   // The door, with its bolt.
   for (const e of [-0.42, 0.42]) s.box([u + e, y + 0.62, v + d / 2 + 0.06], [0.08, 1.1, 0.06], '#c8643a');
   for (const h of [0.12, 1.13]) s.box([u, y + h, v + d / 2 + 0.06], [0.92, 0.08, 0.06], '#c8643a');
   s.bar([u - 0.42, y + 0.14, v + d / 2 + 0.06], [u + 0.42, y + 1.1, v + d / 2 + 0.06], 0.06, 0.04, '#c8643a');
   s.box([u + 0.5, y + 0.66, v + d / 2 + 0.1], [0.2, 0.05, 0.05], '#4a4d50');
   // Thatch, in courses.
-  for (const e of [-1, 1]) for (let i = 0; i < 5; i++) s.box([u, y + tall + 0.1 + i * 0.125, v + e * (d / 2 + 0.16 - i * 0.29)], [w + 0.5 - (i % 2) * 0.06, 0.07, 0.42], i % 2 ? '#a58a55' : '#8f7443', [e * 0.42, 0, 0]);
-  s.box([u, y + tall + 0.68, v], [w + 0.56, 0.1, 0.3], '#75603a');
+  for (const e of [-1, 1]) for (let i = 0; i < 5; i++) thatch.box([u, y + tall + 0.1 + i * 0.125, v + e * (d / 2 + 0.16 - i * 0.29)], [w + 0.5 - (i % 2) * 0.06, 0.07, 0.42], i % 2 ? '#a58a55' : '#8f7443', [e * 0.42, 0, 0]);
+  thatch.box([u, y + tall + 0.68, v], [w + 0.56, 0.1, 0.3], '#75603a');
   // Outside, a trough of water and a basin of corn.
   s.box([u - w / 2 - 0.45, y + 0.08, v], [0.34, 0.18, 1.1], dark);
   s.box([u - w / 2 - 0.45, y + 0.165, v], [0.26, 0.02, 1.02], '#6fa9bd');
@@ -579,7 +580,7 @@ function coop(s: Solid, y: number): void {
 }
 
 function yard(k: Kit): void {
-  const [plain, lit] = [k.of('Plain'), k.of('Lit')];
+  const [plain, lit, deck] = [k.of('Plain'), k.of('Lit'), k.of('Deck')];
   const ground = (u: number, v: number) => isletY(Math.hypot(u, v - YARD.v) / YARD.r);
   // Stepping stones from the gangway to the fire.
   for (let v = -3.2, i = 0; v > FIRE.v + 3; v -= 0.85, i++) plain.lathe([Math.sin(i * 1.9) * 0.16, ground(0, v) - 0.03, v], [[0.42 + 0.05 * Math.sin(i * 3), 0], [0.4, 0.07], [0.3, 0.085], [0.01, 0.09]], i % 2 ? '#a39c8c' : '#b3ac9b', 9, true, [1, 1, 0.8]);
@@ -591,25 +592,24 @@ function yard(k: Kit): void {
   for (const l of LOGS) {
     const [c, s] = [Math.cos(l.turn + Math.PI / 2) * 0.75, Math.sin(l.turn + Math.PI / 2) * 0.75];
     const g = ground(l.u, l.v) + 0.2;
-    plain.tube([[l.u - c, g, l.v - s], [l.u + c, g, l.v + s]], [0.24, 0.22], '#6a4d33', 12, 0.05);
+    deck.tube([[l.u - c, g, l.v - s], [l.u + c, g, l.v + s]], [0.24, 0.22], '#6a4d33', 12, 0.05);
     for (const e of [-1, 1]) plain.tube([[l.u + e * c * 1.004, g, l.v + e * s * 1.004], [l.u + e * c * 1.02, g, l.v + e * s * 1.02]], [0.19, 0.18], '#c9a273', 12, 0);
   }
-  coop(plain, ground(COOP.u, COOP.v));
-  // Tufts of grass and flowers about the lawn.
+  coop(k, ground(COOP.u, COOP.v));
+  // Flowers about the lawn; the grass is in client/landmarks.ts.
   for (let i = 0; i < 90; i++) {
     const [a, d] = [i * 2.399963, 26 * Math.sqrt((i + 0.5) / 90)];
     const [u, v] = [Math.cos(a) * d, YARD.v + Math.sin(a) * d];
     if (blocked(u, v) || (Math.abs(u) < 1 && v > FIRE.v)) continue;
     const y = ground(u, v);
-    for (let q = 0; q < 4; q++) plain.rod([u, y, v], [u + Math.cos(q * 1.7 + i) * 0.12, y + 0.16 + 0.05 * (q % 3), v + Math.sin(q * 1.7 + i) * 0.12], 0.022, 0.003, q % 2 ? '#5f8f3c' : '#6fa046', 4);
-    if (i % 4 === 0) plain.ball([u + 0.05, y + 0.2, v], 0.045, ['#f2d13a', '#f4efe2', '#e8557f'][(i / 4) % 3], [1, 0.6, 1], 6);
+    if (i % 2) plain.rod([u, y, v], [u + 0.04, y + 0.26, v], 0.012, 0.009, '#7fae4c', 4).ball([u + 0.05, y + 0.27, v], 0.06, ['#f7da55', '#fff8ec', '#f27a9c'][((i - 1) / 2) % 3], [1, 0.6, 1], 6);
   }
   // The kitchen garden: a bed edged with planks, rows of greens, chillies and pineapples.
   const b = ground(GARDEN.u, GARDEN.v);
   plain.pad([GARDEN.u, b, GARDEN.v], [GARDEN.w, 0.34, GARDEN.d], 0.05, '#4a3423');
   for (const e of [-1, 1]) {
-    plain.box([GARDEN.u, b + 0.06, GARDEN.v + (e * GARDEN.d) / 2], [GARDEN.w + 0.1, 0.36, 0.07], '#9a7a55');
-    plain.box([GARDEN.u + (e * GARDEN.w) / 2, b + 0.06, GARDEN.v], [0.07, 0.36, GARDEN.d], '#9a7a55');
+    deck.box([GARDEN.u, b + 0.06, GARDEN.v + (e * GARDEN.d) / 2], [GARDEN.w + 0.1, 0.36, 0.07], '#9a7a55');
+    deck.box([GARDEN.u + (e * GARDEN.w) / 2, b + 0.06, GARDEN.v], [0.07, 0.36, GARDEN.d], '#9a7a55');
   }
   for (let row = 0; row < 4; row++) for (let i = 0; i < 8; i++) {
     const [u, v] = [GARDEN.u - 1.5 + i * 0.43, GARDEN.v - 0.95 + row * 0.63];

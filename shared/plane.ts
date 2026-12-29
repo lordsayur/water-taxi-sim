@@ -3,6 +3,7 @@ import type { Body } from './boat';
 import { SKY } from './bird';
 import { QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS, cityReach } from './islands';
 import { worldCollision } from './city';
+import { COCONUTS, toWorld } from './home';
 
 // The seaplane (HULLS.seaplane) in the air. On the water she is a boat like any other
 // (shared/boat.ts); above `AIR.off` she can lift off, and from then until she touches down this
@@ -50,6 +51,8 @@ function standing(): Set<number> {
 }
 
 const atBridge = (x: number, z: number, m: number) => Math.abs(x - RIPAS.x) < m && Math.abs(z - WORLD_CENTER[1]) < RIPAS.half;
+/** The one palm taller than the roofs, on the home islet. */
+const PALM = COCONUTS.filter((t) => t.h > ROOFS).map((t) => ({ at: toWorld(t.u, t.v), h: t.h + 6 }));
 /** What of the world itself is below. Boats and tall ships are for the caller to add. */
 export const worldBelow: Below = (x, z, y) => {
   if (x < QUAY.x + 2) return TOWERS;
@@ -59,6 +62,8 @@ export const worldBelow: Below = (x, z, y) => {
     // Under the main span, clear of the pylon; the side spans stand on piers too close for her wings.
     return main < RIPAS.span - 10 && main > 18 && y <= UNDER ? 0 : OVER;
   }
+  const palm = PALM.find(({ at }) => Math.hypot(at[0] - x, at[1] - z) < 16);
+  if (palm) return palm.h;
   return standing().has(cell(Math.floor(x / CELL), Math.floor(z / CELL))) ? ROOFS : 0;
 };
 

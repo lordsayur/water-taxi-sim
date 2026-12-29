@@ -52,6 +52,8 @@ export interface SceneBuild {
   setHour: (hour: number) => void;
   /** How hard it is raining, 0 to 1: clouds over, dims and thickens the air. */
   setRain: (k: number) => void;
+  /** A clearer day, for whoever has climbed high enough to see far. */
+  setLookout: (on: boolean) => void;
   /** Where the player's hull is this frame: the water keeps out of it, and takes the colour of
    * her neon (black for none) and her headlamp (`spot`, 0 to 1) after dark. */
   setHull: (world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number) => void;
@@ -489,12 +491,18 @@ export function buildOceanScene(
     renderer.setPixelRatio(Math.min(devicePixelRatio, (phone ? [1, 1.5, 2] : [1.25, 2, 2])[q]));
     thin();
   };
+  let lookout = false;
+  const setLookout = (on: boolean) => {
+    if (on === lookout) return;
+    lookout = on;
+    thin();
+  };
   /** The lightest picture: a thicker haze with nothing drawn beyond it, and the coarse versions of things from closer by. */
   const thin = () => {
     const light = quality === 0;
-    waterUniforms.uThick.value = light ? 1.6 : 1;
+    waterUniforms.uThick.value = lookout ? 0.75 : light ? 1.6 : 1;
     (scene.fog as THREE.FogExp2).density = HAZE_DENSITY * (1 + daylight.uRain.value) * waterUniforms.uThick.value;
-    camera.far = light ? 520 : SCENE.camera.far; // the sky is at 500
+    camera.far = light && !lookout ? 520 : SCENE.camera.far; // the sky is at 500
     camera.updateProjectionMatrix();
     scene.traverse((o) => {
       if (o instanceof THREE.LOD) for (const l of o.levels) l.distance = (o.userData.from ??= o.levels.map((q) => q.distance))[o.levels.indexOf(l)] * (light ? 0.45 : 1);
@@ -630,6 +638,7 @@ export function buildOceanScene(
     light.copy(s.light);
     sunLight.color.copy(s.lightColor);
     sunLight.intensity = s.lightLevel;
+    sunLight.shadow.intensity = 1 - 0.3 * s.day; // the sky lights the shade
     hemi.color.copy(s.hemiSky);
     hemi.groundColor.copy(s.hemiGround);
     hemi.intensity = s.hemiLevel;
@@ -655,7 +664,7 @@ export function buildOceanScene(
 
   /** The waves drawn, as `setSea` (shared/waves.ts) has them. */
   const setSwell = (share: number) => waveUniforms.forEach((w, i) => { w.z = waveUniform[i][2] * share; });
-  return { setSwell, renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, isLight: () => quality === 0, setHour, setRain, setHull };
+  return { setSwell, renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setLookout, isLight: () => quality === 0, setHour, setRain, setHull };
 }
 
 const LOWEST = 0.05;

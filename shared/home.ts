@@ -91,9 +91,11 @@ export const HOME_TREES: HomeTree[] = Array.from({ length: 84 }, (_, k): HomeTre
   const a = k * 2.399963;
   const d = 22 + 9.4 * Math.sqrt((k + 0.5) / 84);
   return { u: Math.cos(a) * d, v: YARD.v + Math.sin(a) * d, s: 0.75 + 0.5 * ((k * 0.618) % 1), r: a * 1.7, kind: d < 27.5 ? 'palm' : 'mangrove' };
-}).filter((t) => !(Math.abs(t.u) < 5 && t.v > YARD.v) && (t.kind === 'mangrove' || Math.floor(t.r) % 2 === 0))
-  // And a few palms on the grass, to run round.
-  .concat([[-10, -27], [11, -23], [-13, -41], [3, -47], [14, -39], [-4, -37]].map(([u, v], i) => ({ u, v, s: 0.9 + 0.06 * i, r: i * 1.3, kind: 'palm' })));
+}).filter((t) => !(Math.abs(t.u) < 5 && t.v > YARD.v) && (t.kind === 'mangrove' || Math.floor(t.r) % 2 === 0));
+/** The coconut palms on the grass, which can be climbed (shared/climb.ts): `h` metres tall, leaning `lean` metres at the top the way `r` points.
+ * The third is the lookout: most of Kampong Ayer lies below whoever sits on it. */
+export interface Coconut { u: number; v: number; h: number; lean: number; r: number }
+export const COCONUTS: Coconut[] = [[-10, -27, 6.4, 0.9], [11, -23, 5.6, 0.7], [-13, -41, 26, 2.2], [3, -47, 6, 0.5], [14, -39, 6.8, 1], [-4, -37, 5.8, 0.8]].map(([u, v, h, lean], i) => ({ u, v, h, lean, r: i * 1.3 }));
 /** The fire in the middle of the clearing, the logs round it, and the kitchen garden. */
 export const FIRE = { u: 0, v: -19, r: 0.8 };
 export const LOGS = [0.7, 2.4, 4.3].map((a) => ({ u: FIRE.u + Math.cos(a) * 2.6, v: FIRE.v + Math.sin(a) * 2.6, turn: a }));
@@ -136,7 +138,7 @@ export function blocked(u: number, v: number, wide = WIDE): boolean {
   const inRound = (u: number, v: number, o: { u: number; v: number }, r: number) => Math.hypot(u - o.u, v - o.v) < r + wide;
   if (STANDING.some((o) => inBox(u, v, o)) || inBox(u, v, GARDEN) || inBox(u, v, COOP)) return true;
   if (inRound(u, v, FIRE, FIRE.r) || LOGS.some((l) => inRound(u, v, l, 0.55))) return true;
-  if (HOME_TREES.some((t) => inRound(u, v, t, (t.kind === 'palm' ? 0.2 : 0.9) * t.s))) return true;
+  if (HOME_TREES.some((t) => inRound(u, v, t, (t.kind === 'palm' ? 0.2 : 0.9) * t.s)) || COCONUTS.some((t) => inRound(u, v, t, 0.17))) return true;
   return SOLID_WALLS.some(({ a, du, dv, parts }) => {
     const along = (u - a[0]) * du + (v - a[1]) * dv;
     return parts.some(([from, to]) => {

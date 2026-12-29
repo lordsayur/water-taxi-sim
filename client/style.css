@@ -837,6 +837,8 @@ body.touch #minimap {
   pointer-events: none;
 }
 #shoot[hidden],
+#climb[hidden],
+body.climbing :is(#hud, #toots, #touch, #minimap, #hud-speed, #sky-btn, #phone-btn, #banner, #turn),
 body.shooting :is(#hud, #toots, #touch, #minimap, #hud-speed, #sky-btn, #picker, #phone-btn) {
   display: none !important;
 }
@@ -927,6 +929,121 @@ body.shooting :is(#hud, #toots, #touch, #minimap, #hud-speed, #sky-btn, #picker,
 }
 @media (prefers-reduced-motion: reduce) {
   #shoot.flash::after {
+    animation: none;
+  }
+}
+
+/* Up a palm: nothing on screen but a handle for each hand and foot, moved by the game to where they are. */
+#climb {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#climb.busy {
+  pointer-events: none;
+}
+#climb-note {
+  position: absolute;
+  top: calc(0.8rem + env(safe-area-inset-top));
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: 88vw;
+  padding: 0.45rem 1rem;
+  border-radius: 1.2rem;
+  background: rgba(7, 24, 36, 0.8);
+  color: #eef4f8;
+  font: 700 15px/1.3 var(--type);
+  text-align: center;
+}
+#climb-note:empty,
+#climb.busy .limb {
+  display: none;
+}
+#climb.loose #climb-note {
+  background: #a32a20;
+}
+.limb {
+  position: absolute;
+  top: -1.9rem;
+  left: -1.9rem;
+  width: 3.8rem;
+  height: 3.8rem;
+  padding: 0;
+  border: 3px solid rgba(255, 255, 255, 0.75);
+  border-radius: 50%;
+  background: rgba(7, 24, 36, 0.55);
+  font-size: 28px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+}
+.limb span {
+  display: block;
+}
+.limb.next {
+  border-color: var(--gold);
+  animation: next-limb 0.9s ease-in-out infinite alternate;
+}
+.limb.off {
+  background: var(--gold);
+  scale: 1.12;
+  cursor: grabbing;
+}
+#climb.loose .limb {
+  border-color: #ff5a4a;
+  animation: shaky 0.12s linear infinite alternate;
+}
+@keyframes next-limb {
+  to { transform: translateY(-0.45rem); }
+}
+@keyframes shaky {
+  from { transform: rotate(-7deg); }
+  to { transform: rotate(7deg); }
+}
+body.climbing.climbing.ashore #picker {
+  top: auto;
+  bottom: calc(0.7rem + env(safe-area-inset-bottom));
+}
+body.climbing.climbing.ashore #picker #picker-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
+}
+body.climbing.climbing.ashore #picker #picker-list button {
+  padding-inline: 0.2rem;
+  justify-content: center;
+  white-space: nowrap;
+}
+#climb-down {
+  position: absolute;
+  bottom: calc(0.8rem + env(safe-area-inset-bottom));
+  left: 50%;
+  translate: -50% 0;
+  padding: 0.6rem 1.1rem;
+  border: 0;
+  border-radius: 1.4rem;
+  background: rgba(7, 24, 36, 0.8);
+  color: #eef4f8;
+  font: 700 15px/1.2 var(--type);
+  cursor: pointer;
+  pointer-events: auto;
+}
+#climb-down[hidden] {
+  display: none;
+}
+@media (max-height: 480px) {
+  #climb-down {
+    left: calc(1rem + env(safe-area-inset-left));
+    translate: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .limb.next,
+  #climb.loose .limb {
     animation: none;
   }
 }

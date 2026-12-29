@@ -71,7 +71,7 @@ test('each place has its own fish, and now and then something old', () => {
     return [...new Set(got.map(({ k }) => k))].filter((k) => CATCHES[k].sort === 'fish').sort().join();
   });
   assert.equal(new Set(share).size, share.length);
-  for (const k of CATCH_KEYS) assert.ok(Object.keys(CATCHES[k].where).length, k);
+  for (const k of CATCH_KEYS) assert.ok(CATCHES[k].sort === 'fruit' || Object.keys(CATCHES[k].where).length, k);
 });
 
 test('a bigger fish is worth more, and an antique more than a fish', () => {

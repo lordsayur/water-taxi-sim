@@ -13,7 +13,7 @@ export const AREAS = {
   rock: 'Jong Batu',
 };
 export type Area = keyof typeof AREAS;
-export type Sort = 'fish' | 'junk' | 'antique';
+export type Sort = 'fish' | 'junk' | 'antique' | 'fruit';
 export interface CatchKind {
   name: string;
   about: string;
@@ -23,7 +23,7 @@ export interface CatchKind {
   cm: number;
   /** How hard it fights, 0 to 1; junk and antiques only weigh. */
   pull: number;
-  /** How likely it is in each place against the others of its sort. */
+  /** How likely it is in each place against the others of its sort; none for what does not come out of the river. */
   where: Partial<Record<Area, number>>;
 }
 const kind = (sort: Sort, name: string, about: string, price: number, cm: number, pull: number, where: CatchKind['where']): CatchKind => ({ sort, name, about, price, cm, pull, where });
@@ -63,6 +63,8 @@ export const CATCHES = {
   meriam: kind('antique', 'Small bronze cannon', 'A bedil, cast with a crocodile mouth', 12000, 72, 0, { rock: 2, deep: 1, bridge: 1 }),
   gigi: kind('antique', 'Crocodile tooth', 'Si Buaya has plenty more', 1800, 9, 0, { islets: 0.3 }),
   pearl: kind('antique', 'River pearl', 'They say the ship at Jong Batu was looking for it', 20000, 14, 0, { rock: 1 }),
+
+  kelapa: kind('fruit', 'Coconut (kelapa)', 'You climbed all that way for it', 120, 24, 0, {}), // never on a line: shared/climb.ts
 } satisfies Record<string, CatchKind>;
 export type CatchKey = keyof typeof CATCHES;
 export const CATCH_KEYS = Object.keys(CATCHES) as CatchKey[];

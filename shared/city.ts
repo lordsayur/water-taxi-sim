@@ -34,9 +34,9 @@ export const CAR = { x: ROAD.x0 - 1.15, z: YAYASAN.z + 7, w: 1.75, d: 3.9 };
 export const MOSQUE = { x: -454, z: YAYASAN.z };
 /** Downtown behind the Waterfront: x, z, width, depth, height, colour. */
 export const OFFICES: [number, number, number, number, number, string][] = [
-  [-380, -70, 22, 22, 34, '#d8dcda'], [-380, -34, 20, 26, 24, '#b98a6c'], [-380, 2, 24, 20, 42, '#6f8f8e'], [-380, 36, 20, 24, 20, '#ead9c0'],
-  [-412, -58, 24, 28, 27, '#e2ded2'], [-412, -14, 24, 24, 50, '#d3d8d6'], [-412, 28, 22, 26, 30, '#a9b9b4'], [-452, -40, 28, 30, 36, '#cfd6d8'], [-452, 14, 28, 30, 24, '#e6dfd0'],
-  [-460, 180, 30, 26, 20, '#e6dcc8'], [-470, -160, 30, 30, 24, '#d9d3c4'], [-336, -182, 20, 18, 12, '#ead9c0'], [-364, -184, 22, 18, 15, '#dfe2dd'],
+  [-380, -70, 22, 22, 34, '#a9cdd0'], [-380, -34, 20, 26, 24, '#dba08c'], [-380, 2, 24, 20, 42, '#8fc0b8'], [-380, 36, 20, 24, 20, '#efd9a2'],
+  [-412, -58, 24, 28, 27, '#ece7dc'], [-412, -14, 24, 24, 50, '#e8d3b4'], [-412, 28, 22, 26, 30, '#a9cf9f'], [-452, -40, 28, 30, 36, '#b3cbdc'], [-452, 14, 28, 30, 24, '#e9b9a6'],
+  [-460, 180, 30, 26, 20, '#ece0c2'], [-470, -160, 30, 30, 24, '#b5d3c4'], [-336, -182, 20, 18, 12, '#efd9a2'], [-364, -184, 22, 18, 15, '#9fc3dc'],
 ];
 
 // The Waterfront and the eco corridor, in the order they stand along the real river (OpenStreetMap)

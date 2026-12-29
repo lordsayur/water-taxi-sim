@@ -6,7 +6,7 @@ import * as THREE from 'three';
 // planks that vary, and a dark slimy band on everything that stands in the tide.
 
 /** Distance haze shared by the water, the sky's horizon and every lit material. */
-export const HAZE = new THREE.Color(0.66, 0.75, 0.8);
+export const HAZE = new THREE.Color(0.62, 0.79, 0.93);
 export const HAZE_DENSITY = 0.0019;
 
 const NOISE = /* glsl */ `
@@ -72,14 +72,16 @@ const COATS: Record<string, string> = {
 COATS.Leaf = /* glsl */ `
     float big = wNoise(vWPos * 1.1);
     float small = wNoise(vWPos * 5.5);
-    c *= 0.5 + 0.55 * big + 0.42 * small;
-    c = mix(c, c * vec3(1.35, 1.2, 0.6), 0.35 * smoothstep(0.55, 0.85, small));
-    nudge = 0.75 * (vec3(small, wNoise(vWPos * 5.5 + 17.0), wNoise(vWPos * 5.5 + 31.0)) - 0.5);`;
+    c *= 0.74 + 0.32 * big + 0.2 * small;
+    c = mix(c, c * vec3(1.3, 1.15, 0.75), 0.3 * smoothstep(0.55, 0.85, small));
+    float leaf = wNoise(vWPos * vec3(13.0, 19.0, 13.0));
+    c *= 1.0 + 0.55 * (leaf - 0.5) * (1.0 - smoothstep(0.02, 0.09, fwidth(vWPos.y) + fwidth(vWPos.x)));
+    nudge = 0.4 * (vec3(small, wNoise(vWPos * 5.5 + 17.0), wNoise(vWPos * 5.5 + 31.0)) - 0.5);`;
 COATS.Ragged = /* glsl */ `
     float fine = wNoise(vWPos * 7.0) * 0.6 + wNoise(vWPos * 15.0) * 0.4;
     float edge = abs(dot(normalize(vWNor), normalize(cameraPosition - vWPos)));
     if (fine > edge * 1.5 + 0.3) discard;
-    c *= 0.75 + 0.5 * fine;` + COATS.Leaf;
+    c *= 0.86 + 0.28 * fine;` + COATS.Leaf;
 // Wooden shingles in staggered courses, each its own shade, with moss where the rain lies.
 COATS.Shingle = /* glsl */ `
     vec2 fall = length(vWNor.xz) > 0.05 ? normalize(vWNor.xz) : vec2(1.0, 0.0);
@@ -107,6 +109,38 @@ COATS.Teak = /* glsl */ `
 COATS.Thatch = /* glsl */ `
     float strand = wNoise(vec3(vWPos.z * 13.0, vWPos.x * 1.3, vWPos.y * 1.3));
     c *= 0.62 + 0.45 * strand + 0.3 * wNoise(vWPos * vec3(1.2, 1.2, 2.6));`;
+// The city's plaster: patchy paint, rain running down from every ledge, damp rising from the street. Tarmac too, seen from above.
+COATS.Render = /* glsl */ `
+    float big = wNoise(vWPos * vec3(0.45, 0.6, 0.45));
+    float fine = wNoise(vWPos * 3.1);
+    c *= 0.86 + 0.16 * big + 0.1 * fine;
+    float up = smoothstep(0.5, 0.8, abs(vWNor.y));
+    float run = wNoise(vec3(vWPos.xz * 2.6, vWPos.y * 0.13).xzy) * 0.65 + wNoise(vec3(vWPos.xz * 7.0, vWPos.y * 0.3).xzy) * 0.35;
+    c = mix(c, c * vec3(0.6, 0.57, 0.5), (1.0 - up) * 0.5 * smoothstep(0.5, 0.8, run));
+    c = mix(c, vec3(dot(c, vec3(0.33))) * 1.2, 0.3 * smoothstep(0.45, 0.8, big));
+    c *= mix(mix(vec3(0.62, 0.6, 0.52), vec3(1.0), smoothstep(2.5, 3.6, vWPos.y + fine * 0.8)), vec3(1.0), up);`;
+// Dressed stone: slabs underfoot, staggered courses up a wall, weed and slime where the tide reaches.
+COATS.Stone = /* glsl */ `
+    float up = step(0.6, abs(vWNor.y));
+    vec2 along = abs(vWNor.x) > abs(vWNor.z) ? vWPos.zy : vWPos.xy;
+    vec2 q = mix(along / vec2(1.3, 0.55), vWPos.xz / 0.92, up);
+    q.x += 0.5 * mod(floor(q.y), 2.0) * (1.0 - up);
+    vec2 e = min(fract(q), 1.0 - fract(q)) * mix(vec2(1.3, 0.55), vec2(0.92), up);
+    float aa = 1.0 - smoothstep(0.12, 0.5, max(fwidth(vWPos.x) + fwidth(vWPos.z), fwidth(vWPos.y)));
+    c *= mix(1.0, 0.86 + 0.24 * wHash(vec3(floor(q), 4.0 + up)), aa);
+    c *= 1.0 - 0.34 * aa * (1.0 - smoothstep(0.012, 0.04, min(e.x, e.y)));
+    float big = wNoise(vWPos * 0.5);
+    float fine = wNoise(vWPos * 2.7);
+    c *= 0.84 + 0.18 * big + 0.12 * fine;
+    c = mix(c, vec3(0.3, 0.28, 0.2), 0.32 * smoothstep(0.55, 0.85, big * 0.6 + fine * 0.4));
+    c = mix(vec3(0.035, 0.042, 0.02), c, smoothstep(0.35, 1.25, vWPos.y + (fine - 0.5) * 0.8));`;
+// Window glass: each pane catches the sky its own way, some with a curtain drawn.
+COATS.Pane = /* glsl */ `
+    vec3 id = floor((vWPos - vWNor * 0.3) / vec3(1.3, 1.75, 1.3));
+    float h = wHash(id);
+    c *= 0.7 + 0.55 * h;
+    c = mix(c, vec3(0.42, 0.56, 0.62), 0.35 * smoothstep(0.35, 0.75, wNoise(vec3(vWPos.x + vWPos.z, vWPos.y * 1.3, 2.0) * 0.55)));
+    if (h > 0.72) c = mix(c, vec3(0.55, 0.5, 0.4), 0.5);`;
 COATS.Concrete = COATS.Pile;
 COATS.Beam = COATS.Deck;
 COATS.WallWhite = COATS.Plain;
@@ -171,6 +205,42 @@ export function batched(m: THREE.MeshStandardMaterial): THREE.MeshStandardMateri
   return b;
 }
 
+/** A town's surface, vertex-coloured, softly floodlit after dark. */
+export function town(coatKey: 'Plain' | 'Render' | 'WallPaint' | 'Stone' | 'Roof' | 'Shingle' | 'Deck', strength = 0.07): THREE.MeshStandardMaterial {
+  const m = lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: coatKey === 'Roof' ? 0.6 : 0.82 }), 0xffd9a0, strength);
+  coat(m, coatKey, false, true);
+  return m;
+}
+
+/** Windows, that light up after dark. */
+export function panes(): THREE.MeshStandardMaterial {
+  const m = lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.2 }), 0xffbf6b, 0.6);
+  coat(m, 'Pane');
+  return m;
+}
+
+/** The greens of every tree and lawn. */
+export const GREENS = ['#4f8a3a', '#5d9b42', '#6ba84a', '#478040', '#7fb553'];
+export const GRASS = '#67a345';
+
+/** A lawn, trodden down to sandy earth round each of `bare`: from (ax, az) to (bx, bz) in the world, `r` metres to either side. */
+export function lawn(bare: { a: [number, number]; b: [number, number]; r: number }[]): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const f = (n: number) => n.toFixed(2);
+  const key = `Lawn${bare.length}`;
+  COATS[key] = /* glsl */ `
+    float big = wNoise(vec3(vWPos.xz * 0.35, 1.0));
+    float mid = wNoise(vec3(vWPos.xz * 1.7, 4.0));
+    float blade = wNoise(vec3(vWPos.xz * vec2(11.0, 15.0), 7.0));
+    c *= 0.88 + 0.16 * big + 0.1 * mid + 0.34 * (blade - 0.5) * (1.0 - smoothstep(0.03, 0.12, fwidth(vWPos.x) + fwidth(vWPos.z)));
+    c = mix(c, c * vec3(1.18, 1.1, 0.9), smoothstep(0.45, 0.8, big));
+    float d = 9.0; vec2 ab, ap;
+    ${bare.map(({ a, b, r }) => `ab = vec2(${f(b[0] - a[0])}, ${f(b[1] - a[1])}); ap = vWPos.xz - vec2(${f(a[0])}, ${f(a[1])}); d = min(d, length(ap - ab * clamp(dot(ap, ab) / max(dot(ab, ab), 0.01), 0.0, 1.0)) - ${f(r)});`).join('\n    ')}
+    c = mix(c, vec3(0.6, 0.5, 0.34) * (0.9 + 0.2 * mid), 0.85 * (1.0 - smoothstep(-0.35, 0.45, d + (big - 0.5) * 1.5 + (mid - 0.5) * 0.7)));`;
+  coat(m, key);
+  return m;
+}
+
 /** Leaves and grass, vertex-coloured. `ragged` frays the outline of a crown, for those close by. */
 export function leafy(ragged: boolean): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
@@ -185,7 +255,8 @@ export function aboardShip(coatKey: 'Teak' | 'Thatch'): THREE.MeshStandardMateri
   return m;
 }
 
-function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false): void {
+/** `lit`: what glows after dark is light falling on it, so it takes the surface's own colour. */
+function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false, lit = false): void {
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNor;')
@@ -200,6 +271,7 @@ function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false): vo
       .replace('#include <common>', `#include <common>\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 nudge = vec3(0.0);\n{ vec3 c = diffuseColor.rgb;\n${COATS[coatKey]}\ndiffuseColor.rgb = max(c, 0.0); }`)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + mat3(viewMatrix) * nudge);');
+    if (lit) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= diffuseColor.rgb * 1.8;');
   };
-  m.customProgramCacheKey = () => `coat:${coatKey}:${moves}`;
+  m.customProgramCacheKey = () => `coat:${coatKey}:${moves}:${lit}`;
 }

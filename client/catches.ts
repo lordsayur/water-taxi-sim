@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CATCHES, type CatchKey, type Thing } from '../shared/fishing';
+import { coconut } from './palms';
 import { PAINT, Solid, place, type V } from './solid';
 
 // Everything that comes out of the river, built in code: fish from one pattern, the rest by hand.
@@ -343,6 +344,9 @@ const OTHERS: Partial<Record<CatchKey, (s: Solid) => void>> = {
     s.take(lid.geometry().applyMatrix4(place([0, 0.024, -0.066], [-1.15, 0, 0])));
     s.ball([0, 0.034, 0.008], 0.02, '#fffaf2', [1, 1, 1], 20);
     s.ball([0.007, 0.043, 0.018], 0.006, '#ffffff', [1, 1, 1], 8);
+  },
+  kelapa(s) {
+    coconut(s, [0, 0.13, 0], 0.11);
   },
 };
 

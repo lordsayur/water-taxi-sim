@@ -1,14 +1,14 @@
 import * as THREE from 'three';
-import { addCity, floodlit } from './city';
+import { addCity } from './city';
 import { MOSQUE, cityPalms } from '../shared/city';
 import { ISLANDS, QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
 import { buildJongBatu } from './jongBatu';
-import { HOME_TREES, ISLET, ISLET_PROFILE, isletY, YARD, toWorld } from '../shared/home';
+import { COCONUTS, COOP, FIRE, HOME_TREES, ISLET, blocked, ISLET_PROFILE, isletY, YARD, toWorld } from '../shared/home';
 import { DECK_Y } from '../shared/prefabs';
 import { TOURS } from '../shared/tours';
 import { addMonkeys, type Perch } from './monkeys';
 import { Solid, type V } from './solid';
-import { leafy } from './weather';
+import { GRASS, GREENS, lawn, leafy, town } from './weather';
 
 // Everything around the villages: the river's banks and their forested hills, the mangrove
 // islets, the Omar Ali Saifuddien mosque on the city shore, and the RIPAS bridge. Built
@@ -22,7 +22,6 @@ const rand = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-const GREENS = ['#2f5227', '#3b6430', '#476f33', '#2a4a2a', '#55793a'];
 
 // --- trees -------------------------------------------------------------------
 
@@ -52,9 +51,9 @@ function mangroveGeometry(far = false): THREE.BufferGeometry {
   for (let k = 0; k < 7 && !far; k++) {
     const a = k * 0.9;
     const out = (d: number, y: number): V => [Math.cos(a) * d, y, Math.sin(a) * d];
-    s.tube([out(1.4, -0.7), out(1.25, 0.1), out(0.85, 0.95), out(0.2, 1.75)], [0.045, 0.05, 0.06, 0.09], '#4d3f30', 5, 0);
+    s.tube([out(1.4, -0.7), out(1.25, 0.1), out(0.85, 0.95), out(0.2, 1.75)], [0.045, 0.05, 0.06, 0.09], '#7d6a54', 5, 0);
   }
-  s.rod([0, 1.4, 0], [0, 3, 0], 0.16, 0.12, '#4d3f30', 6);
+  s.rod([0, 1.4, 0], [0, 3, 0], 0.16, 0.12, '#7d6a54', 6);
   return s.geometry();
 }
 
@@ -78,8 +77,8 @@ function canopyGeometry(far = false): THREE.BufferGeometry {
 function palmGeometry(far = false): THREE.BufferGeometry {
   const s = new Solid();
   const at = (k: number): V => [0.9 * (k / 5) ** 2, 1.7 * k, 0];
-  s.tube([0, 1, 2, 3, 4, 5].map(at), [0.24, 0.17, 0.155, 0.14, 0.125, 0.12], '#7a6852', far ? 4 : 9, 0);
-  if (!far) for (let k = 0.3; k < 5; k += 0.32) s.tube([at(k), at(k + 0.05)], [0.185 - k * 0.012, 0.18 - k * 0.012], '#5f5040', 9, 0); // old leaf scars
+  s.tube([0, 1, 2, 3, 4, 5].map(at), [0.24, 0.17, 0.155, 0.14, 0.125, 0.12], '#b09d84', far ? 4 : 9, 0);
+  if (!far) for (let k = 0.3; k < 5; k += 0.32) s.tube([at(k), at(k + 0.05)], [0.185 - k * 0.012, 0.18 - k * 0.012], '#8a7862', 9, 0); // old leaf scars
   const [tx, ty] = at(5);
   for (let k = 0; k < 11; k++) {
     const a = k * 2.4;
@@ -89,7 +88,7 @@ function palmGeometry(far = false): THREE.BufferGeometry {
     if (!far) {
       // A rib with drooping leaflets down both sides.
       const n = 15;
-      s.tube([0, 0.33, 0.66, 1].map((d) => p(d).toArray() as V), [0.035, 0.028, 0.018, 0.008], '#7d8a3e', 4, 0);
+      s.tube([0, 0.33, 0.66, 1].map((d) => p(d).toArray() as V), [0.035, 0.028, 0.018, 0.008], '#a3b257', 4, 0);
       for (let j = 0; j < n; j++) for (const m of [-1, 1]) {
         const d = 0.1 + (0.88 * j) / n;
         const [q, q1] = [p(d), p(d + 0.045)];
@@ -231,6 +230,64 @@ function land(scene: THREE.Scene, trees: Trees): void {
   }
 }
 
+/** Where the lawn of the home islet is worn bare, in the home's axes: the path, round the fire, the cage, the palms. */
+const BARE: { a: [number, number]; b: [number, number]; r: number }[] = [
+  { a: [0, -2], b: [0, FIRE.v], r: 0.95 },
+  { a: [FIRE.u, FIRE.v], b: [FIRE.u, FIRE.v], r: 3.2 },
+  { a: [FIRE.u, FIRE.v], b: [COOP.u, COOP.v + 2], r: 0.5 },
+  { a: [COOP.u - 1, COOP.v], b: [COOP.u + 1, COOP.v], r: 1.9 },
+  ...COCONUTS.map((t) => ({ a: [t.u, t.v] as [number, number], b: [t.u, t.v] as [number, number], r: 0.75 })),
+];
+const bareAt = (u: number, v: number) => BARE.some(({ a, b, r }) => {
+  const [du, dv] = [b[0] - a[0], b[1] - a[1]];
+  const k = Math.max(0, Math.min(1, ((u - a[0]) * du + (v - a[1]) * dv) / (du * du + dv * dv || 1)));
+  return Math.hypot(u - a[0] - du * k, v - a[1] - dv * k) < r + 0.15;
+});
+/** Clumps of long grass on that lawn, lit as the ground is so that they belong to it; gone from afar. */
+function tufts(): THREE.LOD {
+  const [pos, col, idx]: [number[], number[], number[]] = [[], [], []];
+  const [foot, tip] = [new THREE.Color(GRASS).multiplyScalar(0.8), new THREE.Color('#a8d06a')];
+  for (let i = 0; i < 9; i++) {
+    const [a, out, up] = [i * 2.4, 0.1 + 0.05 * (i % 4), 0.42 - 0.035 * (i % 5)];
+    const [c, s, w] = [Math.cos(a), Math.sin(a), 0.026];
+    const n = pos.length / 3;
+    for (const [d, y, half, k] of [[0.03, 0, w, 0], [0.03 + out * 0.35, up * 0.6, w * 0.8, 0.5], [0.03 + out, up, 0, 1]]) for (const e of half ? [-1, 1] : [0]) {
+      pos.push(c * d - s * half * e, y, s * d + c * half * e);
+      col.push(...foot.clone().lerp(tip, k).toArray());
+    }
+    idx.push(n, n + 1, n + 2, n + 1, n + 3, n + 2, n + 2, n + 3, n + 4);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setIndex(idx);
+  const r = rand(21);
+  const at: [number, number][] = [];
+  for (let i = 0; i < 7000; i++) {
+    const [a, d] = [r() * Math.PI * 2, YARD.r * 0.9 * Math.sqrt(r())];
+    const [u, v] = [Math.cos(a) * d, YARD.v + Math.sin(a) * d];
+    // In drifts, with short grass between them.
+    if (Math.sin(u * 0.55 + 1) + Math.sin(v * 0.47) + Math.sin((u + v) * 0.9) * 0.6 > r() * 3 - 1.3 && !blocked(u, v, 0.1) && !bareAt(u, v)) at.push([u, v]);
+  }
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
+  // Both sides of a blade as bright as the lawn: its normal is the ground's.
+  material.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'); };
+  const mesh = new THREE.InstancedMesh(g, material, at.length);
+  const [m, q, size] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Vector3()];
+  const [x0, z0] = toWorld(0, YARD.v);
+  at.forEach(([u, v], i) => {
+    const [x, z] = toWorld(u, v);
+    const k = 0.55 + 0.75 * r();
+    mesh.setMatrixAt(i, m.compose(new THREE.Vector3(x - x0, isletY(Math.hypot(u, v - YARD.v) / YARD.r), z - z0), q.setFromAxisAngle(UP, r() * 6.28), size.set(k, k * (0.8 + 0.4 * r()), k)));
+  });
+  mesh.receiveShadow = true;
+  const lod = new THREE.LOD();
+  lod.position.set(x0, 0, z0);
+  lod.addLevel(mesh, 0).addLevel(new THREE.Object3D(), 130);
+  return lod;
+}
+
 /** Islets matching the shared collision circles: a mud bank under a mangrove thicket. */
 function islets(scene: THREE.Scene, trees: Trees): void {
   const s = new Solid();
@@ -241,7 +298,10 @@ function islets(scene: THREE.Scene, trees: Trees): void {
     s.lathe([x, 0, z], [[r * 1.04, -3], ...up], '#6b5c40', 40);
     if (isle === ISLET) {
       // The player's own: a lawn, and trees where one walks round them (shared/home.ts).
-      s.lathe([x, 0.015, z], up.slice(2), '#4f7a34', 40);
+      const green = new Solid();
+      green.lathe([x, 0.015, z], up.slice(2), GRASS, 40);
+      const ground = green.mesh(lawn(BARE.map(({ a, b, r }) => ({ a: toWorld(...a), b: toWorld(...b), r }))));
+      scene.add(ground, tufts());
       for (const t of HOME_TREES) {
         const [tx, tz] = toWorld(t.u, t.v);
         const tree = { x: tx, z: tz, s: t.s, r: t.r, y: isletY(Math.hypot(t.u, t.v - YARD.v) / YARD.r) - (t.kind === 'palm' ? 0.1 : 0.3) };
@@ -321,7 +381,7 @@ function mosque(scene: THREE.Scene): void {
   s.box([44, 4, -4], [4, 3.4, 8], w);
   s.box([44, 6, -4], [5.4, 0.7, 9.6], gold);
   const root = new THREE.Group();
-  root.add(s.mesh(floodlit(0.3)), g.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.25, emissive: 0x8a5c0c, emissiveIntensity: 0.4 })));
+  root.add(s.mesh(town('Plain', 0.3)), g.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.25, emissive: 0x8a5c0c, emissiveIntensity: 0.4 })));
   root.traverse((o) => { o.castShadow = o.receiveShadow = false; });
   root.position.set(MOSQUE.x, 2.6, MOSQUE.z); // on Yayasan's axis, facing the river
   scene.add(root);

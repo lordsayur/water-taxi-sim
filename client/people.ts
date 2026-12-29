@@ -24,6 +24,8 @@ export interface Person {
   sway: (s: Sway) => void;
   /** Limp, as thrown, `k` 1, easing to standing straight at 0. The root stands HIP below the hips, turned `yaw`. */
   limp: (pose: Pose, k: number, yaw: number) => void;
+  /** One who `climbs`: bent arms, wrists at these places in the trunk's axes; null for the arms he has otherwise. */
+  grip: (wrists: [THREE.Vector3, THREE.Vector3] | null) => void;
   /** The dancer only: `beat` counts the beats so far; `energy` 0 stands easy, 1 is all out. */
   dance: (beat: number, energy: number) => void;
 }
@@ -112,10 +114,18 @@ function shades(s: Solid): void {
 
 const [UPPER, FORE] = [0.26, 0.24];
 /** An arm in two parts, hung from the shoulder on side `x`; returns what puts its wrist somewhere. */
-function jointed(limb: (parent: THREE.Object3D, at: V, make: (s: Solid) => void) => THREE.Group, body: THREE.Object3D, x: number, cloth: THREE.Color, cuff: THREE.Color, skin: THREE.Color): (wrist: THREE.Vector3) => void {
+function jointed(limb: (parent: THREE.Object3D, at: V, make: (s: Solid) => void) => THREE.Group, body: THREE.Object3D, x: number, cloth: THREE.Color, cuff: THREE.Color, skin: THREE.Color, bare = false): (wrist: THREE.Vector3) => void {
   const shoulder = new THREE.Vector3(x * 0.182, 0.405, 0);
-  const upper = limb(body, shoulder.toArray(), (s) => s.tube([[0, 0, 0], [0, -0.12, 0], [0, -UPPER, 0]], [0.062, 0.057, 0.052], cloth, 12));
+  const upper = limb(body, shoulder.toArray(), (s) => {
+    s.tube([[0, 0, 0], [0, -0.12, 0], [0, bare ? -0.165 : -UPPER, 0]], [0.062, 0.057, bare ? 0.056 : 0.052], cloth, 12);
+    if (bare) s.tube([[0, -0.14, 0], [0, -UPPER, 0]], [0.042, 0.038], skin, 10);
+  });
   const fore = limb(body, [0, 0, 0], (s) => {
+    if (bare) {
+      s.ball([0, 0, 0], 0.038, skin, [1, 1, 1], 10);
+      s.tube([[0, 0, 0], [0, -0.1, 0], [0, -FORE, 0]], [0.038, 0.037, 0.025], skin, 10);
+      return hand(s, [0, -FORE, 0], [0, -1, 0], [0, 0, 1], 0.6, skin);
+    }
     s.ball([0, 0, 0], 0.052, cloth, [1, 1, 1], 10);
     s.tube([[0, 0, 0], [0, -0.1, 0], [0, -0.2, 0]], [0.052, 0.05, 0.047], cloth, 12);
     s.tube([[0, -0.185, 0], [0, -0.203, 0]], [0.0505, 0.0495], cuff, 12);
@@ -161,6 +171,8 @@ interface PersonOptions {
   seed?: number;
   /** Left off for a paddler, whose arms move with the paddle. */
   arms?: boolean;
+  /** Has a second pair of arms, which bend, for `grip`. */
+  climbs?: boolean;
 }
 
 export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: PersonOptions = {}): Person {
@@ -206,7 +218,7 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
     up([[hem, 0.172, 0.12], [0, 0.166, 0.116], [0.12, 0.162, 0.11], [0.27, 0.183, 0.12], [0.37, 0.194, 0.112], [0.425, 0.178, 0.1], [0.46, 0.125, 0.084], [0.488, 0.074, 0.066]], cloth);
     head(skull, skin, look === 'man' && !(seed % 3) ? '#4d4844' : hair);
     // The seat of the trousers.
-    const seatOf = malay ? dark : look === 'tourist' ? '#c9b68a' : look === 'paddler' ? '#1e2126' : '#33373d';
+    const seatOf = malay ? dark : look === 'tourist' ? '#c9b68a' : look === 'paddler' ? '#1e2126' : '#465474';
     up([[-0.09, 0.15, 0.115], [0.02, 0.16, 0.113]], seatOf, 14);
     if (malay) {
       // Sampin: folded songket round the hips, with its gold bands; stand collar and buttons.
@@ -276,7 +288,7 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
   };
   // Trousers, or for a visitor shorts, sandals and bare shins.
   const bare = look === 'tourist' || look === 'paddler';
-  const trousers = malay || look === 'woman' ? dark : new THREE.Color(look === 'tourist' ? '#c9b68a' : look === 'paddler' ? '#1e2126' : '#33373d');
+  const trousers = malay || look === 'woman' ? dark : new THREE.Color(look === 'tourist' ? '#c9b68a' : look === 'paddler' ? '#1e2126' : '#465474');
   const shoe = child ? skin : look === 'man' ? '#1d1a18' : look === 'woman' ? '#6b4a3a' : look === 'tourist' ? '#7a5a3c' : '#2b2420';
   const foot = (s: Solid, y: number, z: number) => {
     if (bare || look === 'boatman') { // sandals
@@ -337,6 +349,10 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
   /** How far the trunk leans of itself. */
   let lean = 0;
   const reach = child ? [-1, 1].map((x) => jointed(limb, body, x, cloth, new THREE.Color('#d3a740'), skin)) : [];
+  const grips = new THREE.Group();
+  body.add(grips);
+  grips.visible = false;
+  const holds = opts.climbs ? [-1, 1].map((x) => jointed(limb, grips, x, cloth, cloth, skin, true)) : [];
   root.traverse((o) => { o.castShadow = false; });
 
   return {
@@ -399,6 +415,11 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
     hold(lean, pull) {
       body.rotation.set(-0.1 * pull, -0.35 * lean, 0);
       arms.forEach((a, i) => { a.rotation.set(-0.98 - 0.25 * pull - (i ? 0 : 0.22), 0, (i ? -1 : 1) * 0.34); });
+    },
+    grip(wrists) {
+      grips.visible = !!wrists;
+      for (const a of arms) a.visible = !wrists;
+      if (wrists) holds.forEach((to, i) => to(wrists[i]));
     },
     dance(beat, energy) {
       if (!child) return;

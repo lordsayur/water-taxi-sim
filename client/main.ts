@@ -33,8 +33,10 @@ import { openPad } from './pad';
 import { makeStudio, type Shot } from './studio';
 import { buildHome } from './home';
 import { buildChickens } from './chickens';
+import { buildPalms } from './palms';
+import { atTop, clingPose, drag, lift, newPalm, nextLimb, nutsOn, palmBy, pickNut, slideDown, startClimb, stepClimb, stepPalm, topOf, trunkAt, weight, type Climb } from '../shared/climb';
 import { BREEDS, COOP_HOLDS, STEP as LEAP_STEP, leap, newHen, pace, restock, roams, stepHen, stepLeap, type Hen, type Leap } from '../shared/chickens';
-import { COOP, FURNITURE, HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, restAt, toWorld, wet, walk, type Walker } from '../shared/home';
+import { COCONUTS, COOP, FURNITURE, HOME, HOME_GATE, atHome, boardingSpot, homeBerth, indoors, restAt, toWorld, wet, walk, type Walker } from '../shared/home';
 import { TOWN, atLanding, landingAt, viewRoom, type Landing } from '../shared/town';
 import { installable, installed, paintInstall, setUpApp, updateReady } from './app';
 import { AREAS, CABINET_HOLDS, CATCHES, CATCH_KEYS, COOLER, MAX_PLACED, enter, worth, type Area, type CatchKind, type Sort, type Thing } from '../shared/fishing';
@@ -103,6 +105,7 @@ const {
   invalidateShadows,
   compile,
   setGraphics,
+  setLookout,
   isLight,
   setHour,
   setRain,
@@ -145,6 +148,7 @@ addServices(scene);
 const billboards = addBillboards(scene);
 const home = buildHome(scene);
 const chickens = buildChickens(home.root);
+const palmTrees = buildPalms(home.root);
 const setHoops = makeHoops(scene);
 const showStarts = makeStarts(scene, COURSES);
 const setLabels = makeLabels(scene);
@@ -3584,6 +3588,7 @@ function putDown(what: Thing): boolean {
 const openGames = () => askToLeave(new URL('https://lordsayur.github.io/local-coop-games/'), '📺 Best on a bigger screen. On your laptop, tablet or TV, open lordsayur.github.io/local-coop-games');
 function homePanel({ w, yaw }: Ashore): Panel | null {
   if (jump) return null;
+  if (climb) return climbPanel(climb);
   const cage = coopPanel(w);
   if (cage) return cage;
   const { hoard } = rig;
@@ -3605,6 +3610,7 @@ function homePanel({ w, yaw }: Ashore): Panel | null {
       } },
     ] };
   }
+  if (palmBy(w.u, w.v) >= 0) return { title: '🌴 Coconut palm', note: inHand ? 'Not with a chicken in your hands' : '', low: true, buttons: [{ label: '🌴 Climb', off: !!inHand, act: climbNow }] };
   const { cabinet } = FURNITURE;
   if (w.u < cabinet.u && cabinet.u - w.u < 1.5 && Math.abs(w.v - cabinet.v) < 1.3) return { title: '🗄️ Display cabinet', note: `${hoard.cabinet.length} of ${CABINET_HOLDS} places filled`, low: true, buttons: [{ label: '🗄️ Open it', act: () => showCatch('cabinet') }, ...(hoard.basket.length ? [{ label: '🧺 Fill it', act: () => showCatch('basket') }] : [])] };
   const { shelf } = FURNITURE;
@@ -3635,7 +3641,7 @@ function paintCatch(): void {
   const pages: Record<typeof catchTab, () => (Node | string)[]> = {
     basket: () => [
       hint(`${basket.length} of ${holds}${holds < COOLER ? `. A cool box from the workshop makes room for ${COOLER}` : ''}. ${tamu ? 'The Tamu buys all of it.' : here ? 'Put things in the cabinet, or down in front of you.' : 'Sell it at Tamu Kianggeh, or take it home to show.'}`),
-      ...(tamu && common.length ? [el('button', { type: 'button', onclick: () => sell(common) }, `Sell all fish and junk · ${bnd(common.reduce((n, w) => n + worth(w), 0))}`)] : []),
+      ...(tamu && common.length ? [el('button', { type: 'button', onclick: () => sell(common) }, `Sell all but old things · ${bnd(common.reduce((n, w) => n + worth(w), 0))}`)] : []),
       ...(!tamu && !here ? [el('div', { className: 'pair' }, act('🏷️ Guide me to the Tamu', () => {
         const b = berthPoint(docks.find((d) => d.name === TAMU_DOCK)!);
         guideTo(TAMU_DOCK, b[0], b[2]);
@@ -3661,12 +3667,12 @@ function paintCatch(): void {
     ],
     book: () => [
       hint(`${Object.keys(book).length} of ${CATCH_KEYS.length} found`),
-      ...(Object.entries({ fish: '🐟 Fish', junk: '🥫 Junk', antique: '🏺 Old things' }) as [Sort, string][]).flatMap(([sort, title]) => [el('h3', {}, title), el('div', { className: 'goods' }, ...CATCH_KEYS.filter((k) => CATCHES[k].sort === sort).map((k) => {
+      ...(Object.entries({ fish: '🐟 Fish', junk: '🥫 Junk', antique: '🏺 Old things', fruit: '🥥 From the palms' }) as [Sort, string][]).flatMap(([sort, title]) => [el('h3', {}, title), el('div', { className: 'goods' }, ...CATCH_KEYS.filter((k) => CATCHES[k].sort === sort).map((k) => {
         const [found, kind] = [book[k], CATCHES[k] as CatchKind];
         const where = (Object.keys(kind.where) as Area[]).sort((a, b) => kind.where[b]! - kind.where[a]!);
         return el('div', { className: `good${found ? '' : ' unknown'}` }, studio.picture(pictureOf({ k, cm: kind.cm })), el('b', {}, found ? kind.name : '???'),
           el('small', {}, found ? `${found.n} caught${sort === 'fish' ? `, longest ${found.best} cm` : ''}` : 'Not found yet'),
-          el('small', {}, where.length === 6 ? 'Anywhere' : where.slice(0, 2).map((a) => AREAS[a]).join(' · ')),
+          el('small', {}, !where.length ? 'Up a palm on your island' : where.length === 6 ? 'Anywhere' : where.slice(0, 2).map((a) => AREAS[a]).join(' · ')),
           ...(found ? [el('small', {}, kind.about)] : []));
       }))]),
     ],
@@ -4275,6 +4281,7 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (fishing.on && !phonePage) stopFishing();
     if (shoot && !phonePage) endShoot();
+    if (climb && !phonePage) slideDown(climb);
     openPhone(null);
   }
   else if (promptOpen || document.activeElement?.tagName === 'INPUT') return;
@@ -4382,6 +4389,9 @@ if (import.meta.env.DEV) {
     hens: () => hens,
     jumpNow,
     jump: () => jump,
+    climbNow,
+    climb: () => climb,
+    palms: () => palms,
     inHand: () => inHand,
     toggleEyes,
     get fishing() { return fishing; },
@@ -4639,7 +4649,7 @@ document.getElementById('view-btn')!.addEventListener('click', () => {
   canvas.focus();
 });
 
-const walker = buildPerson('boatman', '#e8e4da');
+const walker = buildPerson('boatman', '#e8e4da', { climbs: true });
 walker.root.visible = false;
 scene.add(walker.root);
 
@@ -4672,7 +4682,7 @@ function toggleFishing(): void {
   if (fishing.on) return stopFishing();
   if (bird) return say(bird.swim ? 'You are the one who bites' : 'Birds fish without a rod');
   if (flight) return say('Not from up here');
-  if (orbitWas || jump) return;
+  if (orbitWas || jump || climb) return;
   if (inHand) return say('Your hands are full of chicken');
   const why = fishingBlocked() || (rig.hoard.basket.length >= basketOf(rig) ? 'Your basket is full: sell at Tamu Kianggeh, or take it home' : '');
   if (why) return say(why, 4);
@@ -4805,7 +4815,7 @@ function goAshore(on: boolean, heading: number): void {
 // Loose on the islet (shared/chickens.ts): jump at one, and if a hand touches her she is caught.
 const hens: Hen[] = [];
 /** The jump under way, `rise` 0 to 1 as he gets up from it; the hen in his hands; and how fast he walks. */
-let jump: (Leap & { clock: number; rise: number; lay: V3 }) | null = null;
+let jump: (Leap & { clock: number; rise: number; lay: V3; fell?: boolean }) | null = null;
 let inHand: Hen | null = null;
 let afootSpeed = 0;
 let running = false;
@@ -4813,7 +4823,7 @@ const walkStick = document.getElementById('walk-stick')!;
 restock(hens, { u: 0, v: 0 });
 const jumpBtn = document.getElementById('jump-btn')!;
 /** On the grass, the deck or the jetty; not in the living room. */
-const canJump = () => !!homeOnFoot() && !bird && !inHouse() && !fishing.on;
+const canJump = () => !!homeOnFoot() && !climb && !bird && !inHouse() && !fishing.on;
 function jumpNow(): void {
   const a = homeOnFoot();
   if (!a || jump || !canJump()) return;
@@ -4831,6 +4841,7 @@ jumpBtn.addEventListener('click', (e) => { if (!e.detail) jumpNow(); }); // from
 /** Whatever he was doing with a chicken is over: she runs free, and he is on his feet. */
 function dropHen(): void {
   jump = null;
+  endClimb();
   for (const h of hens) if (h.mood === 'held') {
     const at = homeOnFoot()?.w;
     // Back on the grass, wherever he lets her go.
@@ -4892,7 +4903,8 @@ function stepJump(a: Ashore, j: NonNullable<typeof jump>, dt: number): void {
       noise('squawk');
       say(`🐔 Got her! ${BREEDS[inHand.breed].name}. Take her to the cage`, 5);
     }
-    if (j.over && !j.got) say(j.doll.wet !== null ? '💦 Basah kuyup! No chickens in the river' : ['Missed! Creep up closer first', 'Aduh! She was quicker', 'So close! Chase her until she tires, then jump'][Math.floor(Math.random() * 3)], 4);
+    if (j.over && j.fell) say('🌴 Aduh! Keep three on the trunk and move one', 5);
+    else if (j.over && !j.got) say(j.doll.wet !== null ? '💦 Basah kuyup! No chickens in the river' : ['Missed! Creep up closer first', 'Aduh! She was quicker', 'So close! Chase her until she tires, then jump'][Math.floor(Math.random() * 3)], 4);
     a.w = { ...j.spot };
     j.lay = hips;
   } else j.rise = Math.min(1, j.rise + dt / (eager ? 0.35 : 0.7));
@@ -4928,6 +4940,170 @@ function drawHens(dt: number): void {
     jumpBtn.title = `${name} (Space)`;
   }
 }
+// --- Up the coconut palms --------------------------------------------------------------
+// One hand or foot at a time (shared/climb.ts): each has a handle on screen, and each finger drags its own.
+const palms = COCONUTS.map(newPalm);
+let climb: Climb | null = null;
+/** Which limb each finger has, and where on the screen it was. */
+const fingers = new Map<number, { i: number; y: number }>();
+const climbBox = document.getElementById('climb')!;
+const climbNote = document.getElementById('climb-note')!;
+const climbDown = document.getElementById('climb-down')!;
+const handles = [...climbBox.querySelectorAll<HTMLElement>('.limb')];
+/** Metres behind him the camera is. */
+const CLIMB_FROM = 3.5;
+let climbed = false;
+function climbNow(): void {
+  const a = homeOnFoot();
+  const tree = a ? palmBy(a.w.u, a.w.v) : -1;
+  if (!a || climb || jump || inHand || bird || fishing.on || tree < 0) return;
+  letGo();
+  openPhone(null);
+  climb = startClimb(tree, a.w.u, a.w.v);
+  camHeading = climb.side + Math.PI + HOME.yaw;
+  climbed = false;
+  climbBox.hidden = false;
+  document.body.classList.add('climbing');
+  noise('click');
+}
+function endClimb(): void {
+  if (!climb) return;
+  climb = null;
+  if (peeping) peeping = firstPerson = false;
+  fingers.clear();
+  climbBox.hidden = true;
+  document.body.classList.remove('climbing');
+  walker.grip(null);
+}
+climbDown.addEventListener('click', () => { if (climb) slideDown(climb); });
+climbBox.addEventListener('contextmenu', (e) => e.preventDefault());
+climbBox.addEventListener('pointerdown', (e) => {
+  if (!climb || e.button || climbDown.contains(e.target as Node)) return;
+  e.preventDefault();
+  // Whichever is nearest and has no finger on it.
+  const taken = [...fingers.values()].map((f) => f.i);
+  const far = (i: number) => { const r = handles[i].getBoundingClientRect(); return Math.hypot(r.x + r.width / 2 - e.clientX, r.y + r.height / 2 - e.clientY); };
+  const [i] = [0, 1, 2, 3].filter((n) => !taken.includes(n) && far(n) < 120).sort((p, q) => far(p) - far(q));
+  if (i === undefined || !lift(climb, i, true, palms[climb.tree])) return;
+  climbBox.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, { i, y: e.clientY });
+});
+climbBox.addEventListener('pointermove', (e) => {
+  const f = fingers.get(e.pointerId);
+  if (!f || !climb) return;
+  const metre = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * CLIMB_FROM);
+  if (drag(climb, f.i, ((f.y - e.clientY) / metre) * 1.15) > 0) climbed = true;
+  f.y = e.clientY;
+});
+const holdOn = (id: number) => {
+  const f = fingers.get(id);
+  if (!f) return;
+  fingers.delete(id);
+  if (climb && lift(climb, f.i, false, palms[climb.tree])) noise('click');
+};
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) climbBox.addEventListener(ev, (e) => holdOn(e.pointerId));
+onLift(climbBox, () => { for (const id of [...fingers.keys()]) holdOn(id); });
+// From a keyboard or a screen reader: that one, as far as it goes.
+handles.forEach((b, i) => b.addEventListener('click', (e) => {
+  if (e.detail || !climb || !lift(climb, i, true, palms[climb.tree])) return;
+  if (drag(climb, i, 2) > 0) climbed = true;
+  lift(climb, i, false, palms[climb.tree]);
+}));
+/** How far to turn from the way he faces to look out over the middle of Kampong Ayer. */
+const overVillage = (c: Climb) => {
+  const [x, z] = toWorld(COCONUTS[c.tree].u, COCONUTS[c.tree].v);
+  const turn = Math.atan2(-x, 60 - z) - (c.side + Math.PI + HOME.yaw);
+  return Math.atan2(Math.sin(turn), Math.cos(turn));
+};
+/** Looking through his own eyes only while he sits up there. */
+let peeping = false;
+/** What there is to do up among the nuts. */
+function climbPanel(c: Climb): Panel | null {
+  if (!atTop(c)) return null;
+  const [palm, full] = [palms[c.tree], rig.hoard.basket.length >= basketOf(rig)];
+  const left = nutsOn(palm, t);
+  return { title: c.phase === 'sit' ? '🌴 On top' : '🌴 At the top!', note: full ? 'Your basket is full' : left ? `${left} coconut${left > 1 ? 's' : ''} left` : 'No nuts left. They grow back', low: true, buttons: [
+    { label: '🥥 Pick', off: full || !left, act: () => {
+      if (rig.hoard.basket.length >= basketOf(rig) || !pickNut(palm, t)) return;
+      const nut: Thing = { k: 'kelapa', cm: CATCHES.kelapa.cm };
+      rig.hoard.basket.push(nut);
+      const first = enter(rig.hoard, nut);
+      keepHoard();
+      palm.vel[0] += 0.5;
+      noise('snap');
+      say(`🥥 In your basket${first ? '. The Tamu buys them' : ''}`, 3);
+    } },
+    ...(c.phase === 'sit' ? [] : [{ label: '🧘 Sit', act: () => {
+      c.phase = 'sit';
+      Object.assign(orbit, { yaw: overVillage(c), pitch: 0.16, distance: 5 });
+    } }]),
+    ...(c.phase === 'sit' ? [{ label: eyes ? '🧍 Me' : '👁️ Look', act: () => {
+      peeping = firstPerson = !eyes;
+      setEyes(firstPerson);
+      orbit.yaw = overVillage(c);
+    } }] : []),
+    { label: '⬇️ Down', act: () => slideDown(c) },
+  ] };
+}
+function stepClimbing(a: Ashore, c: Climb, dt: number): void {
+  const was = c.phase;
+  const what = stepClimb(c, dt);
+  const { pose, yaw, hands } = clingPose(c, palms[c.tree]);
+  a.yaw = yaw;
+  if (c.phase !== was) fingers.clear();
+  if (what === 'slip') {
+    noise('squawk');
+    say('😱 Slipping! Only one hand or foot at a time', 3);
+  } else if (what === 'held' || what === 'ground') thud(2);
+  else if (what === 'fall') {
+    const [su, sv] = [Math.sin(c.side), Math.cos(c.side)];
+    endClimb();
+    jump = { doll: throwDoll(pose.hips, yaw, [su * 1.3, 0.4, sv * 1.3], [-sv * 1.5, 0.8, su * 1.5]), yaw, landed: null, got: null, touch: null, over: false, ahead: null, spot: { ...a.w }, clock: 0, rise: 0, lay: pose.hips, fell: true };
+    return noise('squawk');
+  }
+  const k = THREE.MathUtils.smoothstep(c.on, 0, 1);
+  const [u, y, v] = pose.hips;
+  const [x, z] = toWorld(a.w.u + (u - a.w.u) * k, a.w.v + (v - a.w.v) * k);
+  walker.root.position.set(x, (y - HIP) * k + a.w.y * (1 - k), z);
+  walker.root.rotation.set(0, yaw + HOME.yaw, 0);
+  walker.stride(null);
+  walker.limp(pose, k, yaw);
+  walker.grip(k < 0.2 ? null : (hands.map((h) => walker.trunk.worldToLocal(home.root.localToWorld(new THREE.Vector3(...h)))) as [THREE.Vector3, THREE.Vector3]));
+  a.y = a.w.y;
+  afootSpeed = 0;
+  if (what === 'done') endClimb();
+}
+/** The palms, and the handles on the hands and feet of whoever is on one. */
+function drawPalms(dt: number): void {
+  palmTrees.draw(t, palms, camera.position);
+  const near = Math.hypot(camera.position.x - HOME.x, camera.position.z - HOME.z) < 200;
+  if (near) palms.forEach((p, i) => {
+    const { load, aloft } = climb?.tree === i ? weight(climb) : { load: [0, 0] as [number, number], aloft: 0 };
+    stepPalm(p, i, t, load, aloft, dt);
+  });
+  setLookout(!!climb && climb.sat > 0.4 && COCONUTS[climb.tree].h > 10);
+  if (!climb) return;
+  const c = climb;
+  const busy = c.phase !== 'climb' || atTop(c) || c.on < 1;
+  climbBox.classList.toggle('busy', busy);
+  climbBox.classList.toggle('loose', c.slip > 0.05);
+  climbDown.hidden = c.phase === 'sit' || atTop(c) || c.phase === 'off';
+  const loose = c.limbs.filter((l) => l.off).length;
+  const note = loose > 1 ? `⚠️ ${loose} loose! Put ${loose > 2 ? 'them' : 'one'} back` : prompt || (busy ? '' : climbed ? `🌴 ${c.body.toFixed(1)} of ${topOf(c.tree).toFixed(1)} m` : 'Drag one hand or foot up at a time, then let go');
+  if (climbNote.textContent !== note) climbNote.textContent = note;
+  if (busy) return;
+  const next = nextLimb(c);
+  camera.updateMatrixWorld();
+  const side = Math.min(innerWidth * 0.25, 105);
+  const spot = new THREE.Vector3();
+  c.limbs.forEach((l, i) => {
+    home.root.localToWorld(spot.set(...trunkAt(COCONUTS[c.tree], l.h, palms[c.tree].bend))).project(camera);
+    const [x, y] = [((spot.x + 1) / 2) * innerWidth + (i % 2 ? -1 : 1) * (i < 2 ? side : side * 1.55), ((1 - spot.y) / 2) * innerHeight];
+    handles[i].style.translate = `${Math.max(34, Math.min(innerWidth - 34, x)).toFixed(1)}px ${Math.max(34, Math.min(innerHeight - 34, y)).toFixed(1)}px`;
+    handles[i].classList.toggle('off', l.off);
+    handles[i].classList.toggle('next', i === next && !loose);
+  });
+}
 /** Turn by `k` of the way to where the joystick points on the screen. */
 function face(a: Ashore, k: number): void {
   const off = orbit.yaw - Math.atan2(stick.x, -stick.y);
@@ -4937,6 +5113,7 @@ function face(a: Ashore, k: number): void {
 }
 function stepAshore(a: Ashore, dt: number, throttle: number, steer: number): void {
   if (jump) return stepJump(a, jump, dt);
+  if (climb) return stepClimbing(a, climb, dt);
   const push = Math.hypot(stick.x, stick.y);
   if (push > 0) {
     // Walk where the stick points on the screen: turn that way, and leave the view where it is.
@@ -5153,7 +5330,7 @@ let roomy = 1;
 /** How fast time goes, 1 as ever. */
 let slowly = 1;
 function aimCamera(heading: number): void {
-  setEyes(orbitWas ? fromHelm : (firstPerson && !mySwim && !jump) || (!bird && !jump && inHouse()));
+  setEyes(orbitWas ? fromHelm : (firstPerson && !mySwim && !jump && (!climb || climb.sat === 1)) || (!bird && !jump && inHouse()));
   if (orbitWas && comeRound !== null && !eyes) {
     const off = Math.atan2(Math.sin(comeRound - orbit.yaw), Math.cos(comeRound - orbit.yaw));
     orbit.yaw += off * 0.14;
@@ -5173,6 +5350,16 @@ function aimCamera(heading: number): void {
     const back = orbit.distance * Math.cos(orbit.pitch);
     const clear = ashore?.town && !bird && orbit.distance * Math.sin(orbit.pitch) < 4 ? viewRoom(eyeAt.x, eyeAt.z, camHeading + orbit.yaw, back) / back : 1;
     roomy = Math.min(clear, roomy + 0.02);
+    if (climb) {
+      // Close behind him while he climbs; free again on the crown.
+      eyeAt.y += (HIP + 0.3 - 1.35) * climb.on;
+      const own = 1 - THREE.MathUtils.smoothstep(climb.on, 0, 1) * (1 - THREE.MathUtils.smoothstep(climb.sat, 0, 1));
+      const mixed = (at: number, free: number) => at + (free - at) * own;
+      // Higher up it drops below him, to look in under the fronds.
+      const [yaw, pitch, far] = [camHeading + mixed(0, orbit.yaw), mixed(0.2 - 0.62 * THREE.MathUtils.smoothstep(weight(climb).aloft, 0.3, 0.85), orbit.pitch), mixed(CLIMB_FROM, orbit.distance)];
+      camera.position.set(eyeAt.x - Math.sin(yaw) * Math.cos(pitch) * far, eyeAt.y + Math.sin(pitch) * far, eyeAt.z - Math.cos(yaw) * Math.cos(pitch) * far);
+      return camera.lookAt(eyeAt);
+    }
     return orbitCamera(camera, eyeAt, camHeading + orbit.yaw, orbitWas ? Math.max(0.05, orbit.pitch) : orbit.pitch, orbit.distance * roomy * (calm.matches ? 1 : 0.6 + 0.4 * slowly));
   }
   level.setFromAxisAngle(UP, facing);
@@ -5274,6 +5461,7 @@ function frame() {
   aimCamera(heading);
   stepShoot();
   drawHens(dt);
+  drawPalms(dt);
   home.update(camera.position, (x, z) => waterAt(x, z, sea, wake, 0));
   stirMonkeys(sea, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], day);
   drawBuaya(dt, day);
