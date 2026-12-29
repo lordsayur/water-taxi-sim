@@ -9,6 +9,7 @@ import { catchGeometry } from './catches';
 import { float } from './river';
 import { PAINT, Solid, place, type V } from './solid';
 import { batched, lightAtNight, weathered } from './weather';
+import { PORTAL } from './portal';
 
 // The player's house on its islet, drawn from the plan in shared/home.ts (where one walks is
 // worked out from the same numbers), and the boats that lie at its jetty. Home axes: x across,
@@ -667,10 +668,11 @@ export function buildHome(scene: THREE.Scene): HomeScene {
   near.add(sign);
   scene.add(root);
   // ponytail: a picture of the games' home page, as no browser paints another site onto a model; take a new one when that page changes.
-  const page = new THREE.TextureLoader().load('./ad-coop-games.webp');
-  page.colorSpace = THREE.SRGBColorSpace;
-  page.anisotropy = 4;
-  const tv = new THREE.Mesh(new THREE.PlaneGeometry(1.24, 0.6975), new THREE.MeshBasicMaterial({ map: page, toneMapped: false }));
+  // The picture is of another of our sites, so on a portal the screen is dark.
+  const page = PORTAL ? null : new THREE.TextureLoader().load('./ad-coop-games.webp');
+  if (page) page.colorSpace = THREE.SRGBColorSpace;
+  if (page) page.anisotropy = 4;
+  const tv = new THREE.Mesh(new THREE.PlaneGeometry(1.24, 0.6975), new THREE.MeshBasicMaterial({ map: page, color: page ? 0xffffff : 0x1b2226, toneMapped: false }));
   tv.position.set(FURNITURE.shelf.u + 0.022, Y + 1.07, FURNITURE.shelf.v - 0.17);
   tv.rotation.y = -Math.PI / 2;
   near.add(tv);

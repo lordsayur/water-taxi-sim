@@ -44,6 +44,7 @@ import { AREAS, CABINET_HOLDS, CATCHES, CATCH_KEYS, COOLER, MAX_PLACED, enter, w
 import { POSE, catchModel } from './catches';
 import { makeFishing } from './fishing';
 import { addBillboards, type Ad } from './billboards';
+import { PORTAL } from './portal';
 import { INSTALL_ID, VERSION, isRead, loadNotices, markRead, type Notice } from './news';
 import { askToLeave, setUpLeaving, showHtml } from './pane';
 import { packSave, readSave } from './keep';
@@ -2957,7 +2958,7 @@ canvas.addEventListener('pointerup', (e) => {
   pressed = null;
   if (!p || p.id !== e.pointerId || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10 || e.timeStamp - p.at > 500) return;
   pointing.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
-  if (homeOnFoot() && home.onTv(pointing)) return openGames();
+  if (!PORTAL && homeOnFoot() && home.onTv(pointing)) return openGames();
   const ad = billboards.hit(pointing);
   if (ad) openAd(ad);
 });
@@ -2994,7 +2995,7 @@ function openNotice(n: Notice): void {
   phone.querySelector('.phone-screen')!.scrollTop = 0;
 }
 async function setUpInbox(): Promise<void> {
-  notices = (await loadNotices().catch(() => [])).filter((n) => !(installed && n.id === INSTALL_ID));
+  notices = (await loadNotices().catch(() => [])).filter((n) => !((installed || PORTAL) && n.id === INSTALL_ID));
   markUnread();
   const fresh = notices.find((n) => !isRead(n));
   if (!fresh) return;
@@ -3617,7 +3618,7 @@ function homePanel({ w, yaw }: Ashore): Panel | null {
   const { cabinet } = FURNITURE;
   if (w.u < cabinet.u && cabinet.u - w.u < 1.5 && Math.abs(w.v - cabinet.v) < 1.3) return { title: '🗄️ Display cabinet', note: `${hoard.cabinet.length} of ${CABINET_HOLDS} places filled`, low: true, buttons: [{ label: '🗄️ Open it', act: () => showCatch('cabinet') }, ...(hoard.basket.length ? [{ label: '🧺 Fill it', act: () => showCatch('basket') }] : [])] };
   const { shelf } = FURNITURE;
-  if (w.u < shelf.u && shelf.u - w.u < 2.6 && Math.abs(w.v - shelf.v) < 1.2 && Math.sin(yaw + orbit.yaw) > 0.7) return { title: '📺 Local Co-op Games', note: 'Games for one big screen and your friends', low: true, buttons: [{ label: '📺 Open it', act: openGames }] };
+  if (!PORTAL && w.u < shelf.u && shelf.u - w.u < 2.6 && Math.abs(w.v - shelf.v) < 1.2 && Math.sin(yaw + orbit.yaw) > 0.7) return { title: '📺 Local Co-op Games', note: 'Games for one big screen and your friends', low: true, buttons: [{ label: '📺 Open it', act: openGames }] };
   return null;
 }
 function paintCatch(): void {
@@ -4823,7 +4824,7 @@ const openDrive = () => askToLeave(new URL('https://getbandar.kitamao.dev/'), '�
 function townPanel({ w }: Ashore, town: NonNullable<Ashore['town']>): Panel | null {
   const sell = atTamu() && rig.hoard.basket.length ? [{ label: '🧺 Sell your catch', price: `${rig.hoard.basket.length}`, act: () => showCatch('basket') }] : [];
   if (atLanding(town, w)) return { title: HULLS[rig.boat].name, low: true, buttons: [{ label: '🛶 Get back in', act: stepAboard }, ...sell] };
-  if (Math.hypot(Math.max(0, Math.abs(w.u - CAR.x) - CAR.w / 2), Math.max(0, Math.abs(w.v - CAR.z) - CAR.d / 2)) < 2.4) return { title: '🚙 Round Bandar', note: 'By Kitamao, free', preview: 'https://getbandar.kitamao.dev/share.jpg', low: true, buttons: [{ label: '🏁 Play it', act: openDrive }] };
+  if (!PORTAL && Math.hypot(Math.max(0, Math.abs(w.u - CAR.x) - CAR.w / 2), Math.max(0, Math.abs(w.v - CAR.z) - CAR.d / 2)) < 2.4) return { title: '🚙 Round Bandar', note: 'By Kitamao, free', preview: 'https://getbandar.kitamao.dev/share.jpg', low: true, buttons: [{ label: '🏁 Play it', act: openDrive }] };
   return sell.length && STALLS.some((s) => Math.hypot(s.x - w.u, s.z - w.v) < 3) ? { title: TAMU_DOCK, low: true, buttons: sell } : null;
 }
 /** Set off from the jetty, in this boat or another of hers. */

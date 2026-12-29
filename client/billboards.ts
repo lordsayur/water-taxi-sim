@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BILLBOARDS, BOARD, boardPosts } from '../shared/islands';
 import { DECK_Y } from '../shared/prefabs';
+import { PORTAL } from './portal';
 import { PAINT, Solid } from './solid';
 import { lightAtNight } from './weather';
 
@@ -30,6 +31,8 @@ const NASI_KATOK: Ad = {
     <a href="https://www.google.com/search?q=nasi+katok">What is nasi katok?</a>
     <small>A sample advert. Warung Tok Tok Tok is made up.</small>`,
 };
+
+const ad: Ad = PORTAL ? { ...NASI_KATOK, html: NASI_KATOK.html.replace(/<a .*<\/a>/, '') } : NASI_KATOK;
 
 /** Put them up. Returns the advert under a ray, if any is near enough to have been meant. */
 export function addBillboards(scene: THREE.Scene): { hit: (ray: THREE.Raycaster) => Ad | null } {
@@ -78,5 +81,5 @@ export function addBillboards(scene: THREE.Scene): { hit: (ray: THREE.Raycaster)
   }
   scene.add(s.mesh(PAINT), lamp.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }), 0xffe2ad, 2.2)));
   // ponytail: a house standing in the way does not stop the tap; upgrade path is casting against the village too.
-  return { hit: (ray) => (ray.intersectObjects(faces, false)[0]?.distance < 260 ? NASI_KATOK : null) };
+  return { hit: (ray) => (ray.intersectObjects(faces, false)[0]?.distance < 260 ? ad : null) };
 }

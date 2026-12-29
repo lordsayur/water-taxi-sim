@@ -1,5 +1,6 @@
 import { stepsFor, deviceOf, type Device } from './keep';
 import { VERSION } from './news';
+import { PORTAL } from './portal';
 
 // The game as an app: kept on the device by client/sw.js so it plays with no signal, put on the
 // home screen from Install on the phone, and turned sideways on a phone.
@@ -14,7 +15,7 @@ const standalone = typeof window !== 'undefined' && (matchMedia('(display-mode: 
 const device = typeof window === 'undefined' ? 'desktop' : deviceOf(navigator.userAgent, navigator.maxTouchPoints, standalone);
 let offer: InstallPrompt | null = null;
 /** Whether it is worth asking the player to install: not when they have, nor on a computer that cannot. */
-export const installable = (): boolean => device !== 'app' && (device !== 'desktop' || !!offer);
+export const installable = (): boolean => !PORTAL && device !== 'app' && (device !== 'desktop' || !!offer);
 
 /** Whether the game runs from the home screen. */
 export const installed = device === 'app';
@@ -47,7 +48,9 @@ export async function paintInstall(): Promise<void> {
   }));
   for (const b of document.querySelectorAll<HTMLElement>('[data-device]')) b.setAttribute('aria-pressed', String(b.dataset.device === shown));
   const sure = device === 'app' || (await navigator.storage?.persisted?.().catch(() => false));
-  el('keep-note').textContent = sure
+  el('keep-note').textContent = PORTAL
+    ? 'Your money and boats are kept in this browser. Copy your progress now and then, in case you clear it or change devices.'
+    : sure
     ? '✓ Your money and boats are saved on this device. Copy your progress now and then, in case you lose it or change phones.'
     : `⚠️ Your money and boats are kept only in this browser. Clearing its data deletes them${device === 'apple' ? ', and so can a week without playing' : ''}. Installing the game keeps them safer.`;
 }
@@ -122,7 +125,7 @@ export function setUpApp(onUpdate: () => void, copy: () => Promise<boolean>): vo
   if (!/Firefox/.test(navigator.userAgent)) persist();
 
   const store = el('settings-offline');
-  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  if (!PORTAL && import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').then((reg) => watchForUpdates(reg, onUpdate), () => { store.textContent = 'This browser cannot keep the game for offline play.'; });
     store.textContent = 'Saving the game for offline play…';
     void navigator.serviceWorker.ready.then(() => { store.textContent = '✓ Saved on this device: it plays without internet.'; });
@@ -166,7 +169,7 @@ export function setUpApp(onUpdate: () => void, copy: () => Promise<boolean>): vo
       setTimeout(away, 6000);
     }
   }
-  toggle.hidden = !phone;
+  toggle.hidden = !phone || PORTAL;
   paint();
   toggle.addEventListener('click', () => {
     wanted = !wanted;
@@ -176,7 +179,7 @@ export function setUpApp(onUpdate: () => void, copy: () => Promise<boolean>): vo
     screen.orientation?.unlock?.();
     if (document.fullscreenElement) void document.exitFullscreen();
   });
-  if (!phone) return;
+  if (!phone || PORTAL) return;
   // The first tap that is not on a box to type in. Once: whoever leaves full screen meant to.
   const first = (e: PointerEvent) => {
     if ((e.target as Element).closest?.('input, #settings-landscape')) return;
