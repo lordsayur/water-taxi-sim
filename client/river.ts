@@ -1,12 +1,9 @@
 import * as THREE from 'three';
 import { GRID, LANE, type Course } from '../shared/race';
 import { RAMP, RAMPS, deckAt, type Ramp } from '../shared/ramps';
-import { PONTOON, SERVICES, type Service } from '../shared/harbour';
 import type { Vessel } from '../shared/traffic';
 import { SHIP, TAXI_NAMES } from '../shared/traffic';
 import { WIND, shipLie, type Lie } from '../shared/waves';
-import { DECK_Y } from '../shared/prefabs';
-import { WORLD_CENTER } from '../shared/islands';
 import { HULLS } from '../shared/rig';
 import { aboard, helmOf, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, signwriting, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
 import { BOMBA, POLICE, assistance, bomba, onDuty, type Beacon } from './patrol';
@@ -15,8 +12,7 @@ import { buildPerson } from './people';
 import { PAINT, Solid, baked, place, type V } from './solid';
 import { lightAtNight } from './weather';
 
-// What shares the river with the player: the other boats, the cruise ship, the hoops to steer
-// through, and the pontoons where a boat is fuelled, mended and fitted out.
+// What shares the river with the player: the other boats, the cruise ship, the hoops to steer through.
 
 export type CraftKind = 'taxi' | 'fisher' | 'police' | 'bomba' | 'launch' | 'racer' | 'regatta' | 'jetski';
 export interface Craft {
@@ -442,81 +438,4 @@ function ramp(s: Solid, { x, z, yaw }: Ramp): void {
   }
   s.bar(at(-half, lip - 0.08, run), at(half, lip - 0.08, run), 0.2, 0.2, '#f2b01e');
   s.bar(at(-half, foot, -run), at(half, foot, -run), 0.2, 0.14, '#6b4a30');
-}
-
-// --- pontoons ------------------------------------------------------------------------------------
-
-function pontoon(s: Solid, lamp: Solid, root: THREE.Group, v: Service): void {
-  const at = (x: number, y: number, z: number): V => [v.x + x, y, v.z + z];
-  const [w, l] = [PONTOON.x * 2, PONTOON.z * 2];
-  const D = 0.75; // deck
-  s.box(at(0, D - 0.1, 0), [w, 0.2, l], '#b9a27a');
-  for (let z = -l / 2 + 1; z < l / 2; z += 2) s.box(at(0, D + 0.01, z), [w, 0.02, 0.06], '#8b7650');
-  for (const e of [-1, 0, 1]) s.box(at(e * 2.7, 0.15, 0), [1.8, 1, l - 0.6], '#2c6ea3');
-  for (let z = -6; z <= 6; z += 3) s.add(new THREE.TorusGeometry(0.34, 0.14, 6, 12), '#1f2022', new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(...at(w / 2 + 0.1, 0.45, z)), true);
-  for (const [x, z] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) s.rod(at(x * 3.7, -4, z * 6.7), at(x * 3.7, 3, z * 6.7), 0.22, 0.22, '#e8e2d2', 8);
-  if (v.x < WORLD_CENTER[0] - 430) s.bar([v.x - 3, D, v.z], [v.x - 9, DECK_Y + 0.02, v.z], 2, 0.15, '#9a8a6a'); // the gangway ashore
-  const roof = (color: string, z0: number, z1: number, y: number) => {
-    for (const e of [-1, 1]) for (const z of [z0 + 0.4, z1 - 0.4]) s.rod(at(e * 3, D, z), at(e * 3, y, z), 0.1, 0.1, '#eceae2', 6);
-    s.box(at(0, y + 0.15, (z0 + z1) / 2), [w - 0.4, 0.3, z1 - z0], '#f6f4ec');
-    s.box(at(0, y + 0.45, (z0 + z1) / 2), [w, 0.35, z1 - z0 + 0.4], color);
-    lamp.box(at(0, y - 0.02, (z0 + z1) / 2), [2.4, 0.08, 0.5], '#fff3d6');
-  };
-  const board = (text: string, color: string, y: number, z = 0, width = 6) => {
-    s.box(at(0, y, z), [0.3, 1.3, width + 0.6], '#f8f5ea');
-    for (const e of [-1, 1]) {
-      const t = lettering(text, width, 1, color);
-      t.position.set(...at(e * 0.17, y, z));
-      t.rotation.y = (e * Math.PI) / 2;
-      root.add(t);
-    }
-  };
-  if (v.kind === 'fuel') {
-    roof('#d2332b', -5, 5, 4.6);
-    for (const z of [-2.4, 2.4]) {
-      s.box(at(1.6, D + 0.95, z), [0.7, 1.9, 1], '#d2332b');
-      s.box(at(1.97, D + 1.35, z), [0.04, 0.6, 0.7], '#e9eef0');
-      s.rod(at(1.6, D + 1.4, z + 0.55), at(2, D + 0.4, z + 0.75), 0.04, 0.04, '#111', 5);
-    }
-    s.rod(at(-2, D, 5.8), at(-2, D + 1.5, 5.8), 0.7, 0.7, '#f3c33a', 12);
-    s.box(at(-2, D + 1.2, 0), [2, 2.4, 3], '#f1eee4');
-    board('MINYAK · FUEL', '#b3241d', 5.9);
-  } else if (!v.showroom) {
-    roof('#3f6f8e', -6, 3, 4.4);
-    s.box(at(-3.2, D + 1.9, -1.5), [0.2, 3.8, 9], '#c9b48c');
-    s.box(at(-2.6, D + 0.5, -4), [1, 1, 2.6], '#7a5a38');
-    s.box(at(-2.6, D + 1.15, -4), [0.5, 0.3, 0.6], '#c0392b');
-    for (const z of [-3.5, 1]) s.box(at(0.8, D + 0.4, z), [1.6, 0.8, 0.25], '#8b6a42');
-    s.take(boatGeometry(LIVERIES[4], { engine: 'longtail', extras: 'none' }).applyMatrix4(new THREE.Matrix4().makeTranslation(...at(0.8, D + 1.35, -1.2))));
-    for (const [x, c] of [[-1, '#c0392b'], [0, '#e2b22c'], [1, '#2d6cb5']] as const) s.rod(at(x * 0.6, D, 5.6), at(x * 0.6, D + 0.5, 5.6), 0.25, 0.25, c, 10);
-    board('BENGKEL PERAHU', '#21405c', 5.7, -1.5, 7);
-  } else {
-    s.box(at(-1.6, D + 1.7, 0), [4, 3.4, 9], '#efe2c4');
-    s.box(at(0.45, D + 1.3, -2.6), [0.1, 2.1, 2.6], '#4b6470');
-    s.box(at(0.45, D + 1.1, 1.8), [0.1, 2.2, 1.2], '#6a3f28');
-    s.box(at(-1.6, D + 3.6, 0), [5, 0.35, 10], '#2f7d6b');
-    s.quad(at(0.4, D + 3.3, -4.5), at(0.4, D + 3.3, 4.5), at(2.8, D + 2.6, 4.5), at(2.8, D + 2.6, -4.5), '#e2b22c', true);
-    for (const [i, part] of (['outboard60', 'outboard90', 'outboard150'] as const).entries()) {
-      const e = buildBoat({ engine: part, name: '' }).engine;
-      e.removeFromParent();
-      e.position.set(...at(2, D + 0.95, -3.4 + i * 1.7));
-      e.rotation.y = Math.PI / 2;
-      const g = new THREE.Group();
-      g.add(e);
-      s.take(baked(g));
-      s.box(at(2.2, D + 0.4, -3.4 + i * 1.7), [0.2, 0.8, 0.5], '#8b6a42');
-    }
-    for (let i = 0; i < 4; i++) s.box(at(0.55, D + 2.1, 3 + i * 0.36), [0.12, 0.55, 0.3], '#ef6a1f'); // vests on hooks
-    lamp.box(at(1.4, D + 3.1, 0), [0.4, 0.1, 5], '#fff3d6');
-    board('BENGKEL PERAHU', '#1f5a4c', 5.4, 0, 6);
-  }
-}
-
-export function addServices(scene: THREE.Scene): void {
-  const [s, lamp, root] = [new Solid(), new Solid(), new THREE.Group()];
-  for (const v of SERVICES) pontoon(s, lamp, root, v);
-  const lights = lamp.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }), 0xffd28a, 2.2));
-  lights.castShadow = false;
-  root.add(s.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), 0xffd9a0, 0.09)), lights);
-  scene.add(root);
 }

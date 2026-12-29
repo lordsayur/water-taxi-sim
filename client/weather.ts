@@ -30,7 +30,7 @@ const COATS: Record<string, string> = {
     c *= 0.93 + 0.12 * wHash(vec3(floor(row), floor(vWPos.xz / 3.0)));
     float wear = wNoise(vec3(vWPos.xz * 1.3, vWPos.y * 0.5).xzy);
     c = mix(c, vec3(dot(c, vec3(0.33))) * 1.25, 0.22 * wear);
-    c *= mix(vec3(0.62, 0.57, 0.5), vec3(1.0), smoothstep(2.4, 3.3, vWPos.y + wear * 0.5));
+    c *= mix(vec3(0.62, 0.57, 0.5), vec3(1.0), smoothstep(2.4, 3.3, vWPos.y + LIFT + wear * 0.5));
     nudge.y -= 0.12 * aa * (e - 0.5);`,
   // Bare boards: silver-grey, each its own shade, streaked by rain.
   WallTimber: /* glsl */ `
@@ -118,7 +118,7 @@ COATS.Render = /* glsl */ `
     float run = wNoise(vec3(vWPos.xz * 2.6, vWPos.y * 0.13).xzy) * 0.65 + wNoise(vec3(vWPos.xz * 7.0, vWPos.y * 0.3).xzy) * 0.35;
     c = mix(c, c * vec3(0.6, 0.57, 0.5), (1.0 - up) * 0.5 * smoothstep(0.5, 0.8, run));
     c = mix(c, vec3(dot(c, vec3(0.33))) * 1.2, 0.3 * smoothstep(0.45, 0.8, big));
-    c *= mix(mix(vec3(0.62, 0.6, 0.52), vec3(1.0), smoothstep(2.5, 3.6, vWPos.y + fine * 0.8)), vec3(1.0), up);`;
+    c *= mix(mix(vec3(0.62, 0.6, 0.52), vec3(1.0), smoothstep(2.5, 3.6, vWPos.y + LIFT + fine * 0.8)), vec3(1.0), up);`;
 // Dressed stone: slabs underfoot, staggered courses up a wall, weed and slime where the tide reaches.
 COATS.Stone = /* glsl */ `
     float up = step(0.6, abs(vWNor.y));
@@ -136,7 +136,7 @@ COATS.Stone = /* glsl */ `
     c = mix(vec3(0.035, 0.042, 0.02), c, smoothstep(0.35, 1.25, vWPos.y + (fine - 0.5) * 0.8));`;
 // Window glass: each pane catches the sky its own way, some with a curtain drawn.
 COATS.Pane = /* glsl */ `
-    vec3 id = floor((vWPos - vWNor * 0.3) / vec3(1.3, 1.75, 1.3));
+    vec3 id = floor(vWPos * (1.0 - abs(vWNor)) / vec3(1.3, 1.75, 1.3) + 0.25);
     float h = wHash(id);
     c *= 0.7 + 0.55 * h;
     c = mix(c, vec3(0.42, 0.56, 0.62), 0.35 * smoothstep(0.35, 0.75, wNoise(vec3(vWPos.x + vWPos.z, vWPos.y * 1.3, 2.0) * 0.55)));
@@ -205,10 +205,10 @@ export function batched(m: THREE.MeshStandardMaterial): THREE.MeshStandardMateri
   return b;
 }
 
-/** A town's surface, vertex-coloured, softly floodlit after dark. */
-export function town(coatKey: 'Plain' | 'Render' | 'WallPaint' | 'Stone' | 'Roof' | 'Shingle' | 'Deck', strength = 0.07): THREE.MeshStandardMaterial {
+/** A town's surface, vertex-coloured, softly floodlit after dark; `lift` as for `coat`. */
+export function town(coatKey: 'Plain' | 'Render' | 'WallPaint' | 'Stone' | 'Roof' | 'Shingle' | 'Deck' | 'Pile', strength = 0.07, lift = 0): THREE.MeshStandardMaterial {
   const m = lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: coatKey === 'Roof' ? 0.6 : 0.82 }), 0xffd9a0, strength);
-  coat(m, coatKey, false, true);
+  coat(m, coatKey, false, true, lift);
   return m;
 }
 
@@ -255,8 +255,8 @@ export function aboardShip(coatKey: 'Teak' | 'Thatch'): THREE.MeshStandardMateri
   return m;
 }
 
-/** `lit`: what glows after dark is light falling on it, so it takes the surface's own colour. */
-function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false, lit = false): void {
+/** `lit`: what glows after dark is light falling on it, so it takes the surface's own colour. `lift`: how far below the walkways the foot of a wall is. */
+function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false, lit = false, lift = 0): void {
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNor;')
@@ -268,10 +268,10 @@ function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false, lit
         vWPos = (whole * vec4(transformed, 1.0)).xyz;
         vWNor = mat3(whole) * objectNormal;`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\n#define LIFT ${lift.toFixed(2)}\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 nudge = vec3(0.0);\n{ vec3 c = diffuseColor.rgb;\n${COATS[coatKey]}\ndiffuseColor.rgb = max(c, 0.0); }`)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + mat3(viewMatrix) * nudge);');
     if (lit) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= diffuseColor.rgb * 1.8;');
   };
-  m.customProgramCacheKey = () => `coat:${coatKey}:${moves}:${lit}`;
+  m.customProgramCacheKey = () => `coat:${coatKey}:${moves}:${lit}:${lift}`;
 }

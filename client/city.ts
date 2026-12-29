@@ -12,27 +12,39 @@ import { GRASS, GREENS, lawn, leafy, lightAtNight, panes, town } from './weather
 // ponytail: landmarks are shaped by eye after photographs, the blocks behind them are plain; upgrade path is measured photos.
 
 const Y = DECK_Y;
-const [STONE, CREAM, TRIM, PAVE, ASPHALT] = ['#bdb4a2', '#efe6d2', '#eee8d8', '#cdbfa4', '#5b5c5c'];
+const [STONE, PAVE, ASPHALT] = ['#bdb4a2', '#cdbfa4', '#5b5c5c'];
+/** White timber round every edge, in the village as in the city. */
+export const TRIM = '#eee8d8';
 const lamps = (): THREE.MeshStandardMaterial => lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }), 0xffd28a, 2.4);
 
 /** One solid for each kind of surface, weathered like the houses over the water (client/weather.ts), so the
  * whole city is a dozen draw calls: posts, trims and signs; plaster and tarmac; painted boards; stone
  * underfoot and in the river wall; tin; shingles; timber; leaves; lawns. */
 const LAYERS = {
-  solid: () => town('Plain'), wall: () => town('Render'), board: () => town('WallPaint'), stone: () => town('Stone'), roof: () => town('Roof'),
-  tile: () => town('Shingle'), wood: () => town('Deck'), leaf: () => leafy(false), grass: () => lawn([]), glass: panes, lamp: lamps,
+  solid: () => town('Plain'), wall: (lift: number) => town('Render', 0.07, lift), board: (lift: number) => town('WallPaint', 0.07, lift), stone: () => town('Stone'), roof: () => town('Roof'),
+  tile: () => town('Shingle'), wood: () => town('Deck'), pile: () => town('Pile'), leaf: () => leafy(false), grass: () => lawn([]), glass: panes, lamp: lamps,
   gold: () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.35, emissive: 0x8a5c0c, emissiveIntensity: 0.35 }),
 };
 type Layer = keyof typeof LAYERS;
 const NAMES = Object.keys(LAYERS) as Layer[];
-type Kit = Record<Layer, Solid> & { root: THREE.Group };
-const newKit = (root = new THREE.Group()): Kit => ({ ...(Object.fromEntries(NAMES.map((n) => [n, new Solid()])) as Record<Layer, Solid>), root });
+export type Kit = Record<Layer, Solid> & { root: THREE.Group };
+export const newKit = (root = new THREE.Group()): Kit => ({ ...(Object.fromEntries(NAMES.map((n) => [n, new Solid()])) as Record<Layer, Solid>), root });
 /** Put what was built in `s` into `k`, moved by `m`. */
 const settle = (k: Kit, s: Kit, m: THREE.Matrix4) => NAMES.forEach((n) => s[n].empty || k[n].take(s[n].geometry().applyMatrix4(m)));
+/** Draw all of `k`. `lift` is how far its floors lie below the city's, so that the damp is at the foot of its walls. */
+export function raise(k: Kit, scene: THREE.Scene, lift = 0): void {
+  for (const n of NAMES) {
+    if (k[n].empty) continue;
+    const m = k[n].mesh(LAYERS[n](lift));
+    if (n === 'glass' || n === 'lamp' || n === 'grass') m.castShadow = false;
+    k.root.add(m);
+  }
+  scene.add(k.root);
+}
 const shade = (color: string, by: number) => new THREE.Color(color).multiplyScalar(by);
 
 /** A hipped roof over a rectangle, eaves at y, with capped ridges and a white board round the eaves. */
-function hip(k: Kit, x: number, y: number, z: number, w: number, d: number, h: number, color: string, layer: Layer = 'roof', board = true): void {
+export function hip(k: Kit, x: number, y: number, z: number, w: number, d: number, h: number, color: string, layer: Layer = 'roof', board = true): void {
   const [a, b] = [w / 2, d / 2];
   const r = Math.min(a, b);
   const [ra, rb] = [Math.max(0.05, a - r), Math.max(0.05, b - r)];
@@ -53,12 +65,12 @@ function hip(k: Kit, x: number, y: number, z: number, w: number, d: number, h: n
 }
 
 /** A wall to hang things on: its middle at the foot, and which way it faces. `u` runs along it, `out` away from it. */
-interface Wall { at: V; n: [number, number] }
+export interface Wall { at: V; n: [number, number] }
 const on = ({ at, n }: Wall, u: number, y: number, out: number): V => [at[0] + n[1] * u + n[0] * out, at[1] + y, at[2] - n[0] * u + n[1] * out];
-const hang = (s: Solid, w: Wall, u: number, y: number, out: number, [a, h, d]: V, color: THREE.ColorRepresentation) => s.box(on(w, u, y, out), w.n[0] ? [d, h, a] : [a, h, d], color);
+export const hang = (s: Solid, w: Wall, u: number, y: number, out: number, [a, h, d]: V, color: THREE.ColorRepresentation) => s.box(on(w, u, y, out), w.n[0] ? [d, h, a] : [a, h, d], color);
 
 /** A window as in the village: a white frame and glazing bars, a sill, and if wanted shutters thrown open and a hood of tin. */
-function casement(k: Kit, wall: Wall, u: number, y: number, w: number, h: number, { frame = TRIM, shutter = '', hood = '', glass = '#4d6a76' } = {}): void {
+export function casement(k: Kit, wall: Wall, u: number, y: number, w: number, h: number, { frame = TRIM, shutter = '', hood = '', glass = '#4d6a76' } = {}): void {
   const put = (s: Solid, du: number, dy: number, out: number, size: V, color: string) => hang(s, wall, u + du, y + dy, out, size, color);
   put(k.solid, 0, 0, 0.04, [w + 0.28, h + 0.28, 0.12], frame);
   put(k.glass, 0, 0, 0.06, [w, h, 0.12], glass);
@@ -74,7 +86,7 @@ function casement(k: Kit, wall: Wall, u: number, y: number, w: number, h: number
 }
 
 /** An air conditioner on its bracket, the pipe running down beside it. */
-function cooler(k: Kit, wall: Wall, u: number, y: number, drop = 0): void {
+export function cooler(k: Kit, wall: Wall, u: number, y: number, drop = 0): void {
   hang(k.solid, wall, u, y, 0.32, [0.95, 0.66, 0.42], '#dcd8cc');
   hang(k.solid, wall, u - 0.12, y, 0.54, [0.5, 0.5, 0.03], '#5e6466');
   hang(k.solid, wall, u, y - 0.4, 0.3, [0.8, 0.07, 0.5], '#8b9094');
@@ -87,7 +99,7 @@ function lampPost(k: Kit, x: number, z: number, y = Y): void {
   k.lamp.ball([x, y + 4.6, z], 0.3, '#fff3d6', [1, 1, 1], 8);
 }
 
-function sign(root: THREE.Group, text: string, at: V, w: number, h: number, yaw: number, color: string): void {
+export function sign(root: THREE.Group, text: string, at: V, w: number, h: number, yaw: number, color: string): void {
   const s = lettering(text, w, h, color);
   s.position.set(...at);
   s.rotation.y = yaw;
@@ -873,10 +885,5 @@ export function addCity(scene: THREE.Scene): void {
   tents(k);
   park(k);
   tamu(k);
-  for (const n of NAMES) {
-    const m = k[n].mesh(LAYERS[n]());
-    if (n === 'glass' || n === 'lamp' || n === 'grass') m.castShadow = false;
-    k.root.add(m);
-  }
-  scene.add(k.root);
+  raise(k, scene);
 }
