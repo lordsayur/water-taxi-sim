@@ -48,13 +48,21 @@ export function prepareWaves(waves: Wave[]): PreparedWave[] {
 }
 
 const PREPARED = prepareWaves(WAVES);
+/** The waves there are just now: all of them, or on light water only the long ones. */
+let SEA = PREPARED;
+/** How many waves light water has, the first of WAVES. */
+export const LIGHT_WAVES = 2;
+let light = false;
 /** The river as it is, or calmer: a share of its waves' height, for everything that floats here. The water drawn follows
- * with `setSwell` in client/ocean.ts. Only for a river nobody shares. */
-export function setSea(share: number): void {
+ * with `setSwell` in client/ocean.ts. `cheap` is light water, for slow devices: fewer waves, and nobody
+ * feels a wake. Only for a river nobody shares. */
+export function setSea(share: number, cheap = false): void {
+  light = cheap;
+  SEA = cheap ? PREPARED.slice(0, LIGHT_WAVES) : PREPARED;
   prepareWaves(WAVES).forEach((w, i) => Object.assign(PREPARED[i], { q: w.q * share, a: w.a * share }));
 }
 
-export function gerstner(x: number, z: number, t: number, waves: PreparedWave[] = PREPARED): GerstnerSample {
+export function gerstner(x: number, z: number, t: number, waves: PreparedWave[] = SEA): GerstnerSample {
   let dx = 0;
   let dy = 0;
   let dz = 0;
@@ -223,10 +231,10 @@ export function waterAt(x: number, z: number, t: number, wake?: Wake, minAge = 0
   let px = x;
   let pz = z;
   // Find the grid point the swell carried here; only the sideways shift is needed for that.
-  for (let i = 0; i < 4; i++) {
+  for (let i = light ? 2 : 4; i > 0; i--) {
     let dx = 0;
     let dz = 0;
-    for (const v of PREPARED) {
+    for (const v of SEA) {
       const c = Math.cos(v.k * (v.dx * px + v.dz * pz - v.c * t));
       dx += v.dx * v.a * c;
       dz += v.dz * v.a * c;
@@ -237,7 +245,7 @@ export function waterAt(x: number, z: number, t: number, wake?: Wake, minAge = 0
   const w = gerstner(px, pz, t);
   let height = w.dy;
   let [nx, ny, nz] = w.normal;
-  if (wake) {
+  if (wake && !light) {
     const wk = wakeAt(wake, px, pz, t, minAge);
     height += wk.h;
     nx = nx / ny - wk.gx;

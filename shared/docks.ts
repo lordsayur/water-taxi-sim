@@ -80,11 +80,15 @@ export function approach(boat: Body, dock: Dock): Approach {
   return { gap, inFront: out > nose && across <= half, off: Math.acos(Math.max(-1, Math.min(1, facing))) };
 }
 
+/** Near enough that her bow could be at the stair: spares the sums for every other dock on the river. */
+const near = ({ pos }: Body, d: Dock): boolean => Math.abs(pos[0] - d.pos[0]) + Math.abs(pos[2] - d.pos[2]) < 50 + (d.half ?? 0) * 2;
+
 /** The dock whose stair the bow is touching, pointing at it and slow; null if none.
  * `held` is the dock it was already at, which takes a bigger slip to lose. */
 export function dockedAt(boat: Body, docks: Dock[] = DOCKS, held: number | null = null): number | null {
   if (horizontalSpeed(boat) >= DOCK_MAX_SPEED) return null;
   const i = docks.findIndex((d, k) => {
+    if (!near(boat, d)) return false;
     const a = approach(boat, d);
     return a.inFront && a.gap <= (k === held ? TOUCH_HELD : TOUCH) && a.off <= (k === held ? FACING_HELD : FACING);
   });
@@ -106,7 +110,7 @@ export function alongStair(boat: Body, dock: Dock): number {
 export function holdStair(boat: Body, docks: Dock[], throttle: number, dt: number): void {
   if (throttle !== 0) return;
   // Judged as if already landed, so one wave does not break the grip.
-  const i = docks.findIndex((_, k) => dockedAt(boat, docks, k) === k);
+  const i = docks.findIndex((d, k) => near(boat, d) && dockedAt(boat, docks, k) === k);
   if (i < 0 || approach(boat, docks[i]).gap > GRIP) return;
   const keep = Math.exp(-3 * dt);
   // Pull the bow towards the middle of the steps, gently: GRIP caps how hard.

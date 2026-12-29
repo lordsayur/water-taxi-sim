@@ -324,9 +324,11 @@ export function shipWall({ ship }: Traffic): Wall {
 
 /** Boats further than this from the player take coarser steps, seconds: nobody is close enough to see. */
 const FAR = { from: 150, step: 1 / 45 };
+/** The same on a slow device, where those nearby take coarser steps too. */
+const FAR_LIGHT = { from: 80, step: 1 / 30, near: 1 / 60 };
 
-/** Everyone else on the water for one step. `water` is the river they float on. */
-export function stepTraffic(t: Traffic, g: GameState, docks: Dock[], layouts: DockLayout[], player: Body, now: number, step: number, sea: number, water: WaterFn): void {
+/** Everyone else on the water for one step. `water` is the river they float on; `light` spares a slow device. */
+export function stepTraffic(t: Traffic, g: GameState, docks: Dock[], layouts: DockLayout[], player: Body, now: number, step: number, sea: number, water: WaterFn, light = false): void {
   cruise(t.ship, step, 2.6, 0.12);
   const world = { pillars: t.world.pillars, walls: [...t.world.walls, shipWall(t)] };
   const ship = { pos: t.ship.body.pos, reach: SHIP.length * 0.75 };
@@ -335,7 +337,9 @@ export function stepTraffic(t: Traffic, g: GameState, docks: Dock[], layouts: Do
   /** How long to step this one for now: 0 is not yet. */
   const due = (v: Vessel): number => {
     v.owed += step;
-    if (v.owed < FAR.step && dist(v.at, [player.pos[0], player.pos[2]]) > FAR.from) return 0;
+    const far = light ? FAR_LIGHT : FAR;
+    if (v.owed < far.step && dist(v.at, [player.pos[0], player.pos[2]]) > far.from) return 0;
+    if (light && v.owed < FAR_LIGHT.near - 1e-9) return 0;
     const s = v.owed;
     v.owed = 0;
     return s;

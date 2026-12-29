@@ -76,6 +76,13 @@ COATS.Leaf = /* glsl */ `
     c = mix(c, c * vec3(1.3, 1.15, 0.75), 0.3 * smoothstep(0.55, 0.85, small));
     float leaf = wNoise(vWPos * vec3(13.0, 19.0, 13.0));
     c *= 1.0 + 0.55 * (leaf - 0.5) * (1.0 - smoothstep(0.02, 0.09, fwidth(vWPos.y) + fwidth(vWPos.x)));
+    #ifdef RICH
+      // Sprays of leaves with the dark of the crown between them.
+      float near = 1.0 - smoothstep(0.05, 0.3, fwidth(vWPos.y) + fwidth(vWPos.x));
+      float spray = wNoise(vWPos * vec3(3.4, 4.6, 3.4) + 2.0 * small);
+      float tip = wNoise(vWPos * vec3(8.0, 11.0, 8.0) + 7.0);
+      c *= mix(0.8, 0.38 + 0.85 * smoothstep(0.25, 0.75, spray * 0.6 + tip * 0.4), near) * (0.75 + 0.35 * smoothstep(-0.6, 0.7, vWNor.y));
+    #endif
     nudge = 0.4 * (vec3(small, wNoise(vWPos * 5.5 + 17.0), wNoise(vWPos * 5.5 + 31.0)) - 0.5);`;
 COATS.Ragged = /* glsl */ `
     float fine = wNoise(vWPos * 7.0) * 0.6 + wNoise(vWPos * 15.0) * 0.4;
@@ -141,6 +148,27 @@ COATS.Pane = /* glsl */ `
     c *= 0.7 + 0.55 * h;
     c = mix(c, vec3(0.42, 0.56, 0.62), 0.35 * smoothstep(0.35, 0.75, wNoise(vec3(vWPos.x + vWPos.z, vWPos.y * 1.3, 2.0) * 0.55)));
     if (h > 0.72) c = mix(c, vec3(0.55, 0.5, 0.4), 0.5);`;
+// Anything varnished, moulded or worn, in its own axes: only the High picture shows more than its colour.
+// Wood is known by its hue, and grained along z: the way a boat's planks run.
+// ponytail: paint of just that brown is grained too; upgrade path is a vertex attribute for the stuff.
+COATS.Fine = /* glsl */ `
+    #ifdef RICH
+      float gr = c.g / max(c.r, 0.001), br = c.b / max(c.r, 0.001);
+      float wood = smoothstep(0.24, 0.32, gr) * (1.0 - smoothstep(0.55, 0.62, gr)) * smoothstep(0.045, 0.075, br) * (1.0 - smoothstep(0.17, 0.25, br));
+      float ring = wNoise(vWPos * vec3(9.0, 9.0, 0.7));
+      float line = wNoise(vec3(vWPos.xy * 75.0, vWPos.z * 2.2) + ring * 5.0);
+      float worn = wNoise(vWPos * 2.1);
+      float speck = wNoise(vWPos * 34.0);
+      c *= mix(0.93 + 0.07 * worn + 0.05 * speck, 0.5 + 0.38 * line + 0.42 * ring, wood);
+      c = mix(c, vec3(dot(c, vec3(0.3, 0.6, 0.1))), 0.16 * wood);
+      richR = mix(0.16 * speck + 0.2 * (worn - 0.6), 0.12 + 0.25 * line, wood) - 0.2;
+    #endif`;
+// Cloth, skin and hair.
+COATS.Cloth = /* glsl */ `
+    #ifdef RICH
+      c *= 0.9 + 0.12 * wNoise(vWPos * 14.0) + 0.06 * wNoise(vWPos * 90.0);
+      richR = 0.16;
+    #endif`;
 COATS.Concrete = COATS.Pile;
 COATS.Beam = COATS.Deck;
 COATS.WallWhite = COATS.Plain;
@@ -255,23 +283,59 @@ export function aboardShip(coatKey: 'Teak' | 'Thatch'): THREE.MeshStandardMateri
   return m;
 }
 
+// The High picture (client/realism.ts): what a coat paints is also felt, as relief and as sheen.
+let rich = false;
+const coated: THREE.Material[] = [];
+export function setRich(on: boolean): void {
+  if (on === rich) return;
+  rich = on;
+  for (const m of coated) m.needsUpdate = true;
+}
+const RELIEF = /* glsl */ `
+#ifdef RICH
+  {
+    vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+    vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+    float det = dot(sx, r1) * faceDirection;
+    float close = 1.0 - smoothstep(0.012, 0.09, length(sx) + length(sy));
+    vec3 tilt = sign(det) * (dFdx(richH) * r1 + dFdy(richH) * r2) * close / max(abs(det), 1e-9);
+    normal = normalize(normal - tilt / max(1.0, length(tilt) * 1.2)); // no steeper than about forty-five degrees
+  }
+#endif`;
+
 /** `lit`: what glows after dark is light falling on it, so it takes the surface's own colour. `lift`: how far below the walkways the foot of a wall is. */
-function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false, lit = false, lift = 0): void {
+export function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false, lit = false, lift = 0): void {
+  coated.push(m);
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNor;')
       .replace('#include <project_vertex>', `#include <project_vertex>
         mat4 whole = ${moves ? 'mat4(1.0)' : 'modelMatrix'};
-        #ifdef USE_INSTANCING
+        #if defined(USE_INSTANCING) && ${moves ? 0 : 1}
           whole = modelMatrix * instanceMatrix;
         #endif
         vWPos = (whole * vec4(transformed, 1.0)).xyz;
         vWNor = mat3(whole) * objectNormal;`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n#define LIFT ${lift.toFixed(2)}\n${NOISE}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 nudge = vec3(0.0);\n{ vec3 c = diffuseColor.rgb;\n${COATS[coatKey]}\ndiffuseColor.rgb = max(c, 0.0); }`)
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + mat3(viewMatrix) * nudge);');
+      .replace('#include <common>', `#include <common>\n${rich ? '#define RICH' : ''}\n#define LIFT ${lift.toFixed(2)}\n${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 nudge = vec3(0.0);
+float richH = 0.0, richR = 0.0;
+{ vec3 c = diffuseColor.rgb;
+${COATS[coatKey]}
+c = max(c, 0.0);
+#ifdef RICH
+  const vec3 lum = vec3(0.3, 0.6, 0.1);
+  float tone = clamp(dot(c, lum) / max(dot(diffuseColor.rgb, lum), 0.001), 0.0, 1.6);
+  ${moves ? 'richH = 0.004 * tone;' : `float gritty = wNoise(vWPos * 17.0);
+  c *= 0.9 + 0.2 * gritty;
+  richH = ${/^(Leaf|Ragged|Lawn)/.test(coatKey) ? '0.07' : '0.014'} * (tone + 0.35 * gritty);
+  richR = 0.22 * (gritty - 0.5) + 0.3 * (1.0 - min(tone, 1.0));`}
+  c = max(mix(vec3(dot(c, lum)), c, ${moves ? '0.97' : '1.06'}), 0.0) * 0.9;
+#endif
+diffuseColor.rgb = c; }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + richR, 0.06, 1.0);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + mat3(viewMatrix) * nudge);' + RELIEF);
     if (lit) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= diffuseColor.rgb * 1.8;');
   };
-  m.customProgramCacheKey = () => `coat:${coatKey}:${moves}:${lit}:${lift}`;
+  m.customProgramCacheKey = () => `coat:${coatKey}:${moves}:${lit}:${lift}:${rich}`;
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { coat } from './weather';
 
 // A tiny modelling kit for the things built in code (boats, people, landmarks): pieces are
 // flat-shaded, vertex-coloured and merged, so a whole part is one mesh and one draw call.
@@ -217,3 +218,7 @@ export const place = (at: V, rot: V = [0, 0, 0], scale: V = [1, 1, 1]): THREE.Ma
 
 /** Vertex-coloured paint for everything built with `Solid`. */
 export const PAINT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.02 });
+coat(PAINT, 'Fine', true);
+/** The same for people: cloth and skin do not shine. */
+export const CLOTH = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.02 });
+coat(CLOTH, 'Cloth', true);

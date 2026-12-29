@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { WAVES, WAKE, createWake, packWakes, type PackedWakes, type Wake } from '../shared/waves';
-import { HAZE, HAZE_DENSITY, setNight } from './weather';
+import { LIGHT_WAVES, WAVES, WAKE, createWake, packWakes, type PackedWakes, type Wake } from '../shared/waves';
+import { HAZE, HAZE_DENSITY, setNight, setRich } from './weather';
+import { makeFilm, makeSkyLight } from './realism';
 import { skyAt } from './daylight';
 import { FOAM_SPAN, makeFoam } from './foam';
 import sceneJson from './scene.manifest.json';
@@ -22,12 +23,15 @@ const SCENE = sceneJson as unknown as SceneEnv;
 // model next to the water imports from here, so relative height is never a
 // duplicated guess.
 
-/** `auto` finds what the device can hold; `high` and `low` stay put. */
-export type Graphics = 'auto' | 'high' | 'low';
+/** `auto` finds what the device can hold; the others stay put. `high` is the realistic picture. */
+export type Graphics = 'auto' | 'high' | 'medium' | 'low';
 
 export interface SceneBuild {
   /** Draws the waves at this share of their height. */
   setSwell: (share: number) => void;
+  /** Cheaper water for slow devices: a coarser surface, no wake in its shape (the foam still shows it), simpler
+   * ripples. `few` leaves out the short waves too, as `setSea` does. */
+  setLightWater: (on: boolean, few: boolean) => void;
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -69,12 +73,12 @@ export const SUN = new THREE.Vector3(...SCENE.sun.dir).normalize();
 // cells doubling where the swell is too far off to need them. The plane follows the boat in
 // steps of the coarsest cell, so every vertex keeps to fixed spots and the waves never swim.
 const CELL = SCENE.water.cell;
-const BANDS = [[24, CELL], [60, CELL * 2], [120, CELL * 4]];
 const SNAP = CELL * 4;
 const HORIZON = 1500;
-const GRID = (() => {
+const grid = (cells: number[]) => {
   const half: number[] = [0];
-  for (const [reach, cell] of BANDS) {
+  for (const [i, reach] of [24, 60, 120].entries()) {
+    const cell = cells[i] * CELL;
     const from = half[half.length - 1];
     const n = Math.round((reach - from) / cell);
     for (let i = 1; i <= n; i++) half.push(from + i * cell);
@@ -82,7 +86,7 @@ const GRID = (() => {
   const [edge, OUT] = [half[half.length - 1], 9];
   for (let i = 1; i <= OUT; i++) half.push(edge + (HORIZON - edge) * (i / OUT) ** 3);
   return [...half.slice(1).reverse().map((v) => -v), ...half];
-})();
+};
 
 const waveUniform = WAVES.map(([dx, dz, q, L]) => {
   const len = Math.hypot(dx, dz) || 1;
@@ -115,7 +119,7 @@ Gerstner gerstner(vec2 p, float t) {
   float dx = 0.0; float dy = 0.0; float dz = 0.0;
   vec3 T = vec3(1.0, 0.0, 0.0);
   vec3 B = vec3(0.0, 0.0, 1.0);
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < uWaves; i++) {
     vec3 w = uWave[i].xyz;
     float L = uWave[i].w;
     float dX = w.x; float dZ = w.y; float Q = w.z;
@@ -170,6 +174,7 @@ vec3 wakeAt(vec2 p, float t) {
 const waterVert = /* glsl */ `
 uniform float uTime;
 uniform vec4 uWave[4];
+uniform int uWaves;
 uniform vec4 uWake[${WAKE.count}];
 uniform int uWakeCount;
 uniform vec4 uWakeBox;
@@ -187,7 +192,11 @@ void main() {
   vec3 world = (modelMatrix * vec4(position, 1.0)).xyz;
   vGrid = world.xz;
   Gerstner g = gerstner(vGrid, uTime);
-  vec3 wk = wakeAt(vGrid, uTime);
+  #ifdef LIGHT
+    vec3 wk = vec3(0.0);
+  #else
+    vec3 wk = wakeAt(vGrid, uTime);
+  #endif
   // The outer grid is far too coarse for the swell; calm it before it can alias.
   float near = 1.0 - smoothstep(95.0, 190.0, distance(vGrid, uCamera.xz));
   vec3 p = world + vec3(g.dx, g.dy + wk.x, g.dz) * near;
@@ -204,6 +213,7 @@ const waterFrag = /* glsl */ `
 uniform vec3 uSun;
 uniform float uTime;
 uniform vec4 uWave[4];
+uniform int uWaves;
 uniform vec3 uCamera;
 uniform sampler2D uReflection;
 uniform float uReflect;
@@ -214,6 +224,9 @@ uniform float uHullOn;
 uniform vec3 uGlow;
 uniform float uSpot;
 uniform float uThick;
+#ifdef RICH
+uniform samplerCube uSkyCube;
+#endif
 varying vec4 vMirror;
 varying vec2 vGrid;
 varying vec3 vWorld;
@@ -229,6 +242,14 @@ float noise(vec2 p) {
   float c = hash(i + vec2(0.0, 1.0)); float d = hash(i + vec2(1.0, 1.0));
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+// Which way noise() slopes, for a quarter of what four of them cost.
+vec2 tilt(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p);
+  float a = hash(i); float b = hash(i + vec2(1.0, 0.0));
+  float c = hash(i + vec2(0.0, 1.0)); float d = hash(i + vec2(1.0, 1.0));
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return 6.0 * f * (1.0 - f) * vec2(mix(b - a, d - c, u.y), mix(c - a, d - b, u.x));
 }
 // The player's hull, as lines() in client/boatModel.ts has it: x is how far p (boat frame) is
 // outside her skin across the beam, y how far beyond bow or stern; both negative inside.
@@ -252,14 +273,32 @@ void main() {
   }
   // Flying, or leaping, she is as far off as she is high: her glow and her shade stay with her.
   float hull = length(max(off, 0.0)) + max(0.0, -hp.y - 0.8);
-  Gerstner g = gerstner(vGrid, uTime);
+  #ifdef LIGHT
+    Gerstner g; g.normal = normalize(vNormal); g.jacobian = 1.0;
+  #else
+    Gerstner g = gerstner(vGrid, uTime);
+  #endif
   float dist = length(vWorld.xz - uCamera.xz);
   // Small wind ripples the mesh is too coarse for, fading out before they can shimmer.
   float rip = 1.0 - smoothstep(10.0, 90.0, dist);
   vec2 q1 = vGrid * 1.1 + vec2(uTime * 0.35, uTime * 0.22);
   vec2 q2 = vGrid * 2.7 - vec2(uTime * 0.3, -uTime * 0.42);
+  #ifdef LIGHT
+  vec2 ripple = tilt(q1) * 0.17 + tilt(q2) * 0.10;
+  #else
   vec2 ripple = vec2(noise(q1 + vec2(0.2, 0.0)) - noise(q1 - vec2(0.2, 0.0)), noise(q1 + vec2(0.0, 0.2)) - noise(q1 - vec2(0.0, 0.2))) * 0.42
               + vec2(noise(q2 + vec2(0.2, 0.0)) - noise(q2 - vec2(0.2, 0.0)), noise(q2 + vec2(0.0, 0.2)) - noise(q2 - vec2(0.0, 0.2))) * 0.26;
+  #endif
+  #ifdef RICH
+    // Finer wind chop, in gusts.
+    float gust = 0.45 + 0.9 * noise(vGrid * 0.06 + uTime * 0.05);
+    for (int i = 0; i < 3; i++) {
+      float k = 5.2 * exp2(float(i) * 1.1);
+      vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * vGrid * k * (i == 1 ? -1.0 : 1.0) + uTime * vec2(0.9, 0.6) * (1.0 + float(i) * 0.5);
+      float fine = gust * (0.16 - 0.035 * float(i)) * (1.0 - smoothstep(6.0, 70.0 / (1.0 + float(i)), dist));
+      ripple += fine * vec2(noise(q + vec2(0.35, 0.0)) - noise(q - vec2(0.35, 0.0)), noise(q + vec2(0.0, 0.35)) - noise(q - vec2(0.0, 0.35)));
+    }
+  #endif
   vec2 slope = vec2(g.normal.x, g.normal.z) / g.normal.y;
   slope *= mix(1.0, 0.22, smoothstep(25.0, 240.0, dist));
   vec3 n = normalize(vec3(slope.x - vWakeSlope.x + ripple.x * rip, 1.0, slope.y - vWakeSlope.y + ripple.y * rip));
@@ -284,12 +323,28 @@ void main() {
     body += vec3(0.62, 0.56, 0.42) * uSpot * smoothstep(0.93, 0.99, b.y / d) * smoothstep(1.5, 7.0, d) * exp(-d / 26.0) * (0.7 + n.x + n.z)
       * smoothstep(0.3, 0.12, max(0.0, abs(hp.y) - 0.8) / d); // only water that the beam comes down to
   }
-  vec3 mirror = sky(r);
+  #ifdef RICH
+    // The same clouds overhead that light everything else, softer the rougher the water looks from here, and the sun's path.
+    float blur = mix(3.2, 3.8, smoothstep(5.0, 160.0, dist));
+    vec3 mirror = textureLod(uSkyCube, r, blur).rgb;
+    float s = max(dot(r, uSunDisc), 0.0);
+    mirror += uSunTint * (pow(s, 1400.0) * 34.0 + pow(s, 160.0) * 1.3) * step(0.0, uSunDisc.y);
+    float moon = max(dot(r, uSun), 0.0) * (1.0 - uDay);
+    mirror += vec3(0.75, 0.82, 1.0) * pow(moon, 500.0) * 1.5 * (1.0 - uRain);
+    // Light let through the thin of a wave, seen against the sun.
+    body += vec3(0.16, 0.13, 0.045) * level * smoothstep(0.05, 0.6, vHeight + 0.1) * pow(max(dot(v, -normalize(vec3(uSun.x, 0.0, uSun.z))), 0.0), 2.0);
+  #else
+    vec3 mirror = sky(r);
+  #endif
   if (uReflect > 0.0) {
     // Close to, chop breaks the image up: a crisp one reads as a hull seen through the water.
     float far = smoothstep(14.0, 50.0, dist);
     vec2 uv = vMirror.xy / vMirror.w + n.xz * mix(vec2(0.10, 0.22), vec2(0.05, 0.11), far);
-    vec4 m = texture2D(uReflection, clamp(uv, 0.002, 0.998));
+    #ifdef RICH
+      vec4 m = textureLod(uReflection, clamp(uv, 0.002, 0.998), mix(4.5, 0.6, far)); // rough water: a smear, not a skyline cut out
+    #else
+      vec4 m = texture2D(uReflection, clamp(uv, 0.002, 0.998));
+    #endif
     mirror = mix(mirror, m.rgb, m.a * uReflect * mix(0.3, 1.0, far));
     fres = max(fres, 0.22 * m.a * uReflect * far); // houses darken the water under them even from above
   }
@@ -324,6 +379,7 @@ void main() {
 `;
 
 const skyFrag = /* glsl */ `
+uniform float uFloor;
 uniform vec3 uSun;
 uniform float uTime;
 varying vec3 vDir;
@@ -359,6 +415,8 @@ void main() {
     cloud *= 1.0 - 0.55 * uRain;
     col = mix(col, cloud, cover * 0.92 * smoothstep(0.015, 0.16, d.y));
   }
+  // As a light: the sun has its own, and from below comes what the river and the ground send back.
+  if (uFloor > 0.5) col = mix(min(col, vec3(1.6)), (vec3(0.17, 0.15, 0.09) + uHaze * 0.1) * mix(0.06, 1.0, uDay), smoothstep(0.02, -0.12, d.y));
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -415,6 +473,7 @@ export function buildOceanScene(
     uTime: { value: 0 },
     uCamera: { value: new THREE.Vector3() },
     uWave: { value: waveUniforms },
+    uWaves: { value: WAVES.length },
     uWake: { value: wakeUniform },
     uWakeCount: { value: 0 },
     uWakeBox: { value: new THREE.Vector4() },
@@ -423,12 +482,15 @@ export function buildOceanScene(
     uReflect: { value: 0 },
   };
 
-  const seg = GRID.length - 1;
-  const plane = new THREE.PlaneGeometry(1, 1, seg, seg).rotateX(-Math.PI / 2);
-  const at = plane.attributes.position;
-  for (let i = 0; i < at.count; i++) at.setXYZ(i, GRID[i % GRID.length], 0, GRID[Math.floor(i / GRID.length)]);
+  const sheet = (cells: number[]) => {
+    const g = grid(cells);
+    const plane = new THREE.PlaneGeometry(1, 1, g.length - 1, g.length - 1).rotateX(-Math.PI / 2);
+    const at = plane.attributes.position;
+    for (let i = 0; i < at.count; i++) at.setXYZ(i, g[i % g.length], 0, g[Math.floor(i / g.length)]);
+    return plane;
+  };
   const water = new THREE.Mesh(
-    plane,
+    sheet([1, 2, 4]),
     new THREE.ShaderMaterial({ uniforms: waterUniforms, vertexShader: waterVert, fragmentShader: waterFrag }),
   );
   water.frustumCulled = false;
@@ -440,7 +502,7 @@ export function buildOceanScene(
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(500, 32, 16),
     new THREE.ShaderMaterial({
-      uniforms: { ...daylight, uTime: waterUniforms.uTime },
+      uniforms: { ...daylight, uTime: waterUniforms.uTime, uFloor: { value: 0 } },
       vertexShader: skyVert,
       fragmentShader: skyFrag,
       side: THREE.BackSide,
@@ -481,14 +543,39 @@ export function buildOceanScene(
   const surface = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.05)];
   const [eye, look, up] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const TO_UV = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-  // 2: everything; 1: no reflections (and on a phone fewer pixels); 0: fewer pixels still
-  let quality = phone ? 1 : 2;
+  const film = makeFilm(renderer);
+  const skyLight = makeSkyLight(renderer, skyDome.material);
+  waterUniforms.uSkyCube = { value: skyLight.texture };
+  const pixels = new THREE.Vector2();
+  /** Materials, lights and lens for the realistic picture, or back. */
+  const dress = () => {
+    const on = quality === 3;
+    if (on === !!scene.environment) return;
+    setRich(on);
+    if (on) water.material.defines.RICH = 1;
+    else delete water.material.defines.RICH;
+    water.material.needsUpdate = true;
+    scene.environment = on ? skyLight.texture : null;
+    scene.environmentIntensity = 0.5;
+    sunLight.shadow.mapSize.setScalar(on ? (phone ? 2048 : 4096) : phone ? 1024 : 2048);
+    mirrorRT.dispose();
+    mirrorRT.texture.generateMipmaps = on;
+    mirrorRT.texture.minFilter = on ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+    sunLight.shadow.map?.dispose();
+    sunLight.shadow.map = null;
+    if (!on) film.dispose();
+    lit = NaN;
+    setHour(hourSet);
+  };
+  // 3: realistic; 2: everything else; 1: no reflections (and on a phone fewer pixels); 0: fewer pixels still
+  let quality = phone ? 1 : 3;
   let graphics: Graphics = 'auto';
   let tried = !phone; // whether a phone has had its go at full quality
   const use = (q: number) => {
     quality = q;
     slow.n = slow.sum = 0;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, (phone ? [1, 1.5, 2] : [1.25, 2, 2])[q]));
+    renderer.setPixelRatio(Math.min(devicePixelRatio, (phone ? [1, 1.5, 2, 2] : [1.25, 2, 2, 2])[q]));
+    dress();
     thin();
   };
   let lookout = false;
@@ -500,7 +587,7 @@ export function buildOceanScene(
   /** The lightest picture: a thicker haze with nothing drawn beyond it, and the coarse versions of things from closer by. */
   const thin = () => {
     const light = quality === 0;
-    waterUniforms.uThick.value = lookout ? 0.75 : light ? 1.6 : 1;
+    waterUniforms.uThick.value = (lookout ? 0.75 : light ? 1.6 : 1) * (quality === 3 ? 0.5 : 1);
     (scene.fog as THREE.FogExp2).density = HAZE_DENSITY * (1 + daylight.uRain.value) * waterUniforms.uThick.value;
     camera.far = light && !lookout ? 520 : SCENE.camera.far; // the sky is at 500
     camera.updateProjectionMatrix();
@@ -509,8 +596,6 @@ export function buildOceanScene(
     });
   };
   const [slow, clock] = [{ n: 0, sum: 0 }, { last: 0 }];
-
-  use(quality);
 
   function drawMirror() {
     camera.updateMatrixWorld();
@@ -545,24 +630,34 @@ export function buildOceanScene(
       if (++slow.n === 90) {
         const mean = slow.sum / 90;
         slow.n = slow.sum = 0;
-        if (quality > 0 && mean > (phone && quality === 2 ? 20 : 27)) {
+        if (quality > 0 && mean > (phone && quality >= 2 ? 20 : 27)) {
           tried = true;
-          use(quality - 1);
+          go(quality - 1);
         } else if (!tried && mean < 19) {
           tried = true;
           void goFull();
         }
       }
     }
-    waterUniforms.uReflect.value = quality === 2 ? 1 : 0;
-    if (quality === 2) drawMirror();
+    if (dressing) return; // the last picture stays up while the new one's shaders are made
+    waterUniforms.uReflect.value = quality >= 2 ? 1 : 0;
+    if (quality >= 2) drawMirror();
+    if (quality < 3) return renderer.render(scene, camera);
+    film.resize(...renderer.getDrawingBufferSize(pixels).toArray());
+    renderer.setRenderTarget(film.main);
     renderer.render(scene, camera);
+    film.develop(camera);
   }
 
+  let [started, dressing] = [false, 0];
   async function compile() {
+    started = true;
     thin(); // now that everything is in the scene
-    await renderer.compileAsync(scene, camera);
-    if (quality === 2) await compileMirror();
+    if (quality === 3) renderer.setRenderTarget(film.main);
+    const made = renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(null);
+    await made;
+    if (quality >= 2) await compileMirror();
   }
 
   async function compileMirror() {
@@ -575,6 +670,15 @@ export function buildOceanScene(
     await mirror;
   }
 
+  /** To another picture; to or from the realistic one every material changes. */
+  function go(q: number) {
+    const all = started && (q === 3) !== (quality === 3);
+    use(q);
+    if (!all) return;
+    const mine = ++dressing;
+    void compile().finally(() => { if (dressing === mine) dressing = 0; });
+  }
+
   async function goFull() {
     const asked = graphics;
     await compileMirror(); // while the lighter picture carries on
@@ -584,9 +688,9 @@ export function buildOceanScene(
   function setGraphics(g: Graphics) {
     graphics = g;
     tried = !phone;
-    if (g === 'low') use(0);
-    else if (g === 'high' || !phone) void goFull();
-    else use(1);
+    const q = g === 'low' ? 0 : g === 'medium' ? 2 : g === 'high' || !phone ? 3 : 1;
+    if (started && q === 2 && quality < 2) void goFull();
+    else go(q);
   }
 
   const packed: PackedWakes = { sources: new Float32Array(WAKE.count * 4), count: 0, box: [0, 0, 0, 0] };
@@ -610,6 +714,7 @@ export function buildOceanScene(
   }
 
   let hourSet = 10;
+  let [lit, litWet] = [NaN, 0]; // the hour and the rain the sky's light was last drawn for
   function setRain(k: number) {
     if (k === daylight.uRain.value) return;
     daylight.uRain.value = k;
@@ -624,6 +729,10 @@ export function buildOceanScene(
     const grey = new THREE.Color(0.4, 0.45, 0.49).multiplyScalar(0.06 + 0.94 * s.day);
     s.haze.lerp(grey, 0.85 * wet);
     s.zenith.lerp(grey, 0.8 * wet);
+    if (quality === 3) { // deeper: the eye of a camera, not of a painter
+      s.haze.multiply(new THREE.Color(0.74, 0.86, 0.97));
+      s.zenith.multiply(new THREE.Color(0.5, 0.62, 0.8));
+    }
     s.sunTint.multiplyScalar(1 - wet);
     s.lightLevel *= 1 - 0.75 * wet;
     s.hemiLevel *= 1 - 0.2 * wet;
@@ -638,13 +747,20 @@ export function buildOceanScene(
     light.copy(s.light);
     sunLight.color.copy(s.lightColor);
     sunLight.intensity = s.lightLevel;
-    sunLight.shadow.intensity = 1 - 0.3 * s.day; // the sky lights the shade
+    const real = quality === 3;
+    if (real) sunLight.intensity *= 1.45;
+    sunLight.shadow.intensity = real ? 1 : 1 - 0.3 * s.day; // the sky lights the shade
     hemi.color.copy(s.hemiSky);
     hemi.groundColor.copy(s.hemiGround);
-    hemi.intensity = s.hemiLevel;
+    hemi.intensity = s.hemiLevel * (real ? 0.75 - 0.67 * s.day : 1); // by day the sky itself lights the realistic picture
+    if (real && !(Math.abs(hour - lit) < 0.1 && Math.abs(wet - litWet) < 0.08)) {
+      [lit, litWet] = [hour, wet];
+      skyLight.draw();
+    }
     setNight(1 - s.day);
     shadowAt.set(Infinity, Infinity); // the shadows have moved: redraw them on the next update
   }
+  use(quality);
   setHour(10);
 
   function setHull(world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number) {
@@ -664,7 +780,18 @@ export function buildOceanScene(
 
   /** The waves drawn, as `setSea` (shared/waves.ts) has them. */
   const setSwell = (share: number) => waveUniforms.forEach((w, i) => { w.z = waveUniform[i][2] * share; });
-  return { setSwell, renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setLookout, isLight: () => quality === 0, setHour, setRain, setHull };
+  let spare = false;
+  function setLightWater(on: boolean, few: boolean) {
+    waterUniforms.uWaves.value = on && few ? LIGHT_WAVES : WAVES.length;
+    if (on === spare) return;
+    spare = on;
+    if (on) water.material.defines.LIGHT = 1;
+    else delete water.material.defines.LIGHT;
+    water.material.needsUpdate = true;
+    water.geometry.dispose();
+    water.geometry = sheet(on ? [2, 2, 4] : [1, 2, 4]);
+  }
+  return { setSwell, setLightWater, renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setLookout, isLight: () => quality === 0, setHour, setRain, setHull };
 }
 
 const LOWEST = 0.05;

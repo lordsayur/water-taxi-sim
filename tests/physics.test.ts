@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { G, WAVES, gerstner, prepareWaves, waterAt, createWake, emitWake, wakeAt } from '../shared/waves';
+import { G, LIGHT_WAVES, WAVES, gerstner, setSea, prepareWaves, waterAt, createWake, emitWake, wakeAt } from '../shared/waves';
 import { createBody, PLANK, stepBody, stepBoat, createBoat, pushAside, floaterSpec, horizontalSpeed, rotate } from '../shared/boat';
 import { flatWater, shipLie } from '../shared/waves';
 import { JONG } from '../shared/islands';
 import { SHIP } from '../shared/traffic';
+import { DEBRIS_TYPES } from '../shared/debris';
 
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b} (eps ${eps})`);
 
@@ -171,4 +172,38 @@ test('big ships move with the river: seen, but gently, the longer the less', () 
     return pitch;
   };
   assert.ok(most(JONG) < most(SHIP));
+});
+
+test('light water: the long waves only, boats and flotsam ride it on the coarse steps it is given', () => {
+  setSea(1, true);
+  try {
+    // The same surface as the shader draws: the first waves, displaced.
+    const g = gerstner(12, -7, 3, prepareWaves(WAVES.slice(0, LIGHT_WAVES)));
+    assert.ok(Math.abs(waterAt(12 + g.dx, -7 + g.dz, 3).height - g.dy) < 0.005);
+    // Nobody feels a wake.
+    const wake = createWake();
+    emitWake(wake, 0, 0, 8, 0);
+    assert.deepEqual(waterAt(2, 0, 1, wake), waterAt(2, 0, 1));
+    const water = (x: number, z: number, t: number) => waterAt(x, z, t);
+    // The player's step, and the ones other boats get near and far (FAR_LIGHT, shared/traffic.ts).
+    const speeds = [1 / 120, 1 / 60, 1 / 30].map((dt) => {
+      const boat = createBoat([0, 0, 0]);
+      for (let t = 0; t < 40; t += dt) {
+        stepBoat(boat, dt, t, { throttle: 1, steer: t > 15 ? 0.6 : 0 }, water);
+        assert.ok(rotate(boat.q, [0, 1, 0])[1] > 0.8 && Math.abs(boat.pos[1]) < 1.2, `upright and afloat at ${dt}`);
+      }
+      return horizontalSpeed(boat);
+    });
+    assert.ok(Math.max(...speeds) - Math.min(...speeds) < 1, `as fast on any step: ${speeds}`);
+    // Flotsam goes three steps at a time.
+    for (const d of DEBRIS_TYPES) {
+      const body = createBody([3, 0.2, 5]);
+      for (let t = 0; t < 30; t += 1 / 40) {
+        stepBody(floaterSpec(d.dims, d.density), body, 1 / 40, t, water);
+        if (t > 5) assert.ok(Math.abs(body.pos[1] - water(body.pos[0], body.pos[2], t).height) < 0.5, `${d.name} stays on the water`);
+      }
+    }
+  } finally {
+    setSea(1);
+  }
 });

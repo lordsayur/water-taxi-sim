@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Pose, Sway } from '../shared/ragdoll';
-import { Solid, type V } from './solid';
+import { CLOTH, Solid, type V } from './solid';
 
 // The people of the river, built in code so shirts, headwear and pose are parameters and
 // the walk is a real stride: a boatman, men in baju melayu with songkok, women in baju
@@ -50,7 +50,7 @@ function vest(s: Solid, y: number, color: string): void {
 export function vestMesh(): THREE.Mesh {
   const s = new Solid();
   vest(s, 0.08, '#ef6a1f');
-  return s.mesh();
+  return s.mesh(CLOTH);
 }
 
 const SKINS = ['#c48a62', '#b07650', '#d39b74'];
@@ -264,10 +264,10 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
       }
     }
   }
-  body.add(torso.mesh());
+  body.add(torso.mesh(CLOTH));
   const nod = new THREE.Group();
   if (child) {
-    const m = skull.mesh();
+    const m = skull.mesh(CLOTH);
     m.scale.set(1.3 / 0.86, 1.3, 1.3);
     m.position.y = -0.5 * 1.3;
     nod.position.y = 0.455;
@@ -281,7 +281,7 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
     const g = new THREE.Group();
     const s = new Solid();
     make(s);
-    g.add(s.mesh());
+    g.add(s.mesh(CLOTH));
     g.position.set(...at);
     parent.add(g);
     return g;

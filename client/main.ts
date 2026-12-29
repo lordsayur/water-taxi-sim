@@ -112,6 +112,7 @@ const {
   setRain,
   setHull,
   setSwell,
+  setLightWater,
 } = buildOceanScene(canvas);
 
 const pillarColliders: Collider[] = [];
@@ -3984,10 +3985,25 @@ lockBtn.addEventListener('click', () => {
 const CALM_KEY = 'water-taxi:calm';
 let calmWater = localStorage.getItem(CALM_KEY) === '1';
 const wavesBtn = document.getElementById('settings-waves')!;
+/** Light water costs a slow device much less, in the physics and on screen; `auto` is light with the lightest picture. */
+const WATER = ['auto', 'full', 'light'];
+const WATER_KEY = 'water-taxi:water';
+let waterMode = Math.max(0, WATER.indexOf(localStorage.getItem(WATER_KEY) ?? ''));
+let lightWater = false;
+const waterBtn = document.getElementById('settings-water')!;
+waterBtn.addEventListener('click', () => {
+  waterMode = (waterMode + 1) % WATER.length;
+  localStorage.setItem(WATER_KEY, WATER[waterMode]);
+  paintWaves();
+});
 function paintWaves(): void {
   const share = calmWater && !net ? 0.45 : 1;
-  setSea(share);
+  // Online the host moves every boat, so its waves stay as they are and only the drawing is spared.
+  lightWater = WATER[waterMode] === 'light' || (WATER[waterMode] === 'auto' && isLight());
+  setSea(share, lightWater && !net);
   setSwell(share);
+  setLightWater(lightWater, !net);
+  waterBtn.textContent = `Water: ${WATER[waterMode]}`;
   wavesBtn.textContent = `Waves: ${calmWater ? (net ? 'calm when you play alone' : 'calm') : 'normal'}`;
 }
 paintWaves();
@@ -4123,9 +4139,9 @@ else if (invited) {
 } else if (SERVER && localStorage.getItem(ONLINE_KEY) === '1') setOnline(true);
 else paintFriends();
 
-// Graphics: auto, high or low, remembered.
+// Graphics: auto, high (realistic), medium or low, remembered.
 const GFX_KEY = 'water-taxi:graphics';
-const GFX: Graphics[] = ['auto', 'high', 'low'];
+const GFX: Graphics[] = ['auto', 'high', 'medium', 'low'];
 const gfxBtn = document.getElementById('settings-graphics');
 let gfx = GFX.find((g) => g === localStorage.getItem(GFX_KEY)) ?? 'auto';
 const paintGfx = () => {
@@ -4487,6 +4503,7 @@ function stepPlane(input: BoatInput): void {
   thud(1.5);
 }
 
+let steps = 0;
 /** One step of everything on the water. */
 function tick(input: BoatInput) {
   const onRope = !net && runTow();
@@ -4530,8 +4547,11 @@ function tick(input: BoatInput) {
   if (!up) containBoat(boat);
   capsized = isCapsized(boat) ? capsized + STEP : 0;
   if (!((boat.air ?? 0) > 0.08)) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
-  for (const d of debris) {
-    stepBody(d.spec, d.body, STEP, sea, debrisWater);
+  const skip = lightWater ? 3 : 1; // on light water a third of the flotsam moves at a time, three steps at once
+  steps++;
+  for (const [i, d] of debris.entries()) {
+    if ((i + steps) % skip) continue;
+    stepBody(d.spec, d.body, STEP * skip, sea, debrisWater);
     if (up || !pushAside(boat, d.body, Math.max(d.type.dims[0], d.type.dims[2]) / 2) || onRope || t - d.hitAt < 2) continue; // the launch looks after her
     d.hitAt = t;
     if (horizontalSpeed(boat) > 2) splashAt(d.body.pos[0], d.body.pos[2], horizontalSpeed(boat) * 0.5);
@@ -4539,7 +4559,7 @@ function tick(input: BoatInput) {
     crash(horizontalSpeed(boat) * Math.min(0.35, d.spec.mass / 300), `Hit a ${d.type.name}!`);
   }
   if (!net) {
-    stepTraffic(traffic, game, docks, layouts, boat, t, STEP, sea, riverWater);
+    stepTraffic(traffic, game, docks, layouts, boat, t, STEP, sea, riverWater, lightWater);
     meetPolice();
     stepMyFire();
     stepFireman();
@@ -5400,6 +5420,7 @@ function frame() {
 
   // The boat is always simulated here, so it answers the helm at once. Online, the server
   // runs the same simulation with the authority, and its snapshots correct this one.
+  if (WATER[waterMode] === 'auto' && lightWater !== isLight()) paintWaves(); // the picture has changed level
   while (acc >= STEP) {
     tick(input);
     acc -= STEP;
