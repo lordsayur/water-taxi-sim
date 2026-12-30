@@ -62,25 +62,39 @@ test('taxis pick up, deliver and earn, sailing like boats', () => {
   const me = createBoat([-230, 0, -300]);
   const dt = 1 / 60;
   let [worst, spin, bangs] = [0, 0, 0];
-  const was = t.taxis.map(({ v }) => [0, 0, v.yaw]);
+  const was = t.taxis.map(() => [0, 0]);
   for (let now = 0; now < 900; now += dt) {
     stepGame(g, null, docks, layouts, now, dt);
     stepTraffic(t, g, docks, layouts, me, now, dt, now, water);
     t.taxis.forEach(({ v }, i) => {
-      const [dv, dy] = [Math.hypot(v.body.vel[0] - was[i][0], v.body.vel[2] - was[i][1]), Math.abs(Math.atan2(Math.sin(v.yaw - was[i][2]), Math.cos(v.yaw - was[i][2]))) / dt];
+      const dv = Math.hypot(v.body.vel[0] - was[i][0], v.body.vel[2] - was[i][1]);
       worst = Math.max(worst, dv);
       if (dv > 2.5) bangs++;
       // A knock from another boat spins one too: that is not the boatman's doing.
-      if (!smallBoats(t).some((o) => o !== v && Math.hypot(o.at[0] - v.at[0], o.at[1] - v.at[1]) < 10)) spin = Math.max(spin, dy);
-      was[i] = [v.body.vel[0], v.body.vel[2], v.yaw];
+      if (!smallBoats(t).some((o) => o !== v && Math.hypot(o.at[0] - v.at[0], o.at[1] - v.at[1]) < 10)) spin = Math.max(spin, Math.abs(v.body.omega[1]));
+      was[i] = [v.body.vel[0], v.body.vel[2]];
     });
   }
   console.log(t.taxis.map((x) => `${x.v.name} ${x.trips} trips B$${x.earned / 100}`).join(', '), `hardest knock ${worst.toFixed(1)} m/s, ${bangs} over 2.5, quickest turn ${spin.toFixed(2)} rad/s`);
   for (const x of t.taxis) assert.ok(x.trips >= 3, `${x.v.name} made ${x.trips} trips, now ${x.state} at ${x.v.at.map(Math.round)}`);
   // Now and then two of the fast ones do meet head on, and that is what sets them alight.
   assert.ok(bangs < 40 && worst < 16, 'they do not ram things');
-  // Customers are random: over 18 seeds the tightest smooth turn was 1.3 to 1.75 rad/s.
-  assert.ok(spin < 2, 'no twitching');
+  // Her own turning, not her heading's: a wave that rolls and pitches her swings that about twice as fast.
+  // Customers are random: over 60 seeds the tightest was 0.7 to 1.35 rad/s.
+  assert.ok(spin < 1.7, 'no twitching');
+});
+
+test('a stair clipped in passing does not spin a boat round', () => {
+  const turned = (speed: number) => {
+    const b = createBoat([0, 0, 0]);
+    b.vel = [0.8, 0, speed]; // sliding past, pressed a little against a stair by her bow
+    collideWalls(b, [{ x1: 1.2, z1: 2.5, x2: 1.2, z2: 3, r: 0.6 }]);
+    return b.omega[1];
+  };
+  // At speed the stair only pushes her bow off, just as it does with no way on her along it.
+  assert.ok(Math.abs(turned(6) - turned(0)) < 0.02, `${turned(6)} rad/s against ${turned(0)}`);
+  // Slowly she is held a little: that is what keeps her there to land.
+  assert.ok(Math.abs(turned(1) - turned(0)) > 0.02, 'fenders hold a slow boat');
 });
 
 test('nothing moored is in the way of anything', () => {
