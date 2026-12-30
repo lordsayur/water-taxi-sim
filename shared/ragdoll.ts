@@ -61,6 +61,36 @@ export function stepSway(s: Sway, push: V3, dt: number, stiff = 1): void {
   }
 }
 
+// --- standing up in a boat ------------------------------------------------------------------
+
+/** A person on their feet: an upright pendulum on ankles that can only push so hard. World x and z. */
+export interface Balance {
+  /** How far the hips are off the feet, metres, and how fast they go there. */
+  off: [number, number];
+  v: [number, number];
+  /** How fast what they stand on was moving, or null before the first step. */
+  floor: [number, number] | null;
+}
+export const newBalance = (): Balance => ({ off: [0, 0], v: [0, 0], floor: null });
+/** Metres from hips to feet. */
+export const LEG = 0.95;
+/** The hardest one can lean against the floor moving under them, m/s²: about a bus pulling away gently. */
+const FEET = 2;
+/** Hips further than this off the feet are not coming back. */
+const GONE = 0.5;
+/** One step on a floor moving at `floor`, with `firm` of their strength to stay up (0: nothing under a foot). True when they go over. */
+export function stepBalance(b: Balance, floor: [number, number], firm: number, dt: number): boolean {
+  const was = b.floor ?? floor;
+  b.floor = floor;
+  const want = b.off.map((o, i) => 34 * o + 9 * b.v[i]);
+  const hard = Math.min(1, (FEET * firm) / (Math.hypot(...want) || 1));
+  for (const i of [0, 1]) {
+    b.v[i] += ((G / LEG) * b.off[i] - want[i] * hard) * dt - (floor[i] - was[i]);
+    b.off[i] += b.v[i] * dt;
+  }
+  return Math.hypot(...b.off) > GONE;
+}
+
 // --- thrown --------------------------------------------------------------------------------
 
 /** The joints of a standing person, metres from between the hips: hips, shoulders, breastbone, head, hands, knees, feet. */
@@ -94,8 +124,9 @@ export function throwDoll(at: V3, yaw: number, vel: V3, spin: V3): Doll {
   const p = AT.map((a) => v3.add(at, rotate(turn, a)));
   return { p, was: p.map((a) => v3.sub(a, v3.scale(v3.add(vel, v3.cross(spin, v3.sub(a, at))), STEP))), t: 0, wet: null };
 }
-/** One step of 1/120 s. `water` is the river's height; `shove` moves a point out of whatever it is in. */
-export function stepDoll(d: Doll, water: (x: number, z: number) => number, shove?: (p: V3) => void): void {
+/** One step of 1/120 s. `water` is the river's height; `shove` moves a point out of whatever it is in; true if that is
+ * something hard that stops it, rather than something it slips past with the speed it has. */
+export function stepDoll(d: Doll, water: (x: number, z: number) => number, shove?: (p: V3) => boolean | void): void {
   d.t += STEP;
   d.p.forEach((p, i) => {
     const v = v3.scale(v3.sub(p, d.was[i]), 1 / STEP);
@@ -120,11 +151,9 @@ export function stepDoll(d: Doll, water: (x: number, z: number) => number, shove
     for (const [a, b, far] of APART) pull(a, b, far, true);
     for (const [a, b, far] of RODS) pull(a, b, far, false);
   }
-  // Moved aside with the speed it has, not flung.
   if (shove) d.p.forEach((p, i) => {
     const from: V3 = [...p];
-    shove(p);
-    d.was[i] = v3.add(d.was[i], v3.sub(p, from));
+    if (!shove(p)) d.was[i] = v3.add(d.was[i], v3.sub(p, from));
   });
 }
 

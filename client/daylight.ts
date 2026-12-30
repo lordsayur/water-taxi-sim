@@ -29,6 +29,8 @@ export interface Sky {
   hemiLevel: number;
   /** 0 at night, 1 by day. */
   day: number;
+  /** How much the sun is in one's eyes when facing it: low, but up. */
+  glare: number;
 }
 
 export function skyAt(hour: number): Sky {
@@ -40,20 +42,22 @@ export function skyAt(hour: number): Sky {
   const low = Math.exp(-((h / 0.2) ** 2)); // the glow either side of sunrise and sunset
   const isDay = h > 0;
   const light = isDay ? sun.clone() : new THREE.Vector3(0.5, 0.75, 0.45);
-  light.y = Math.max(light.y, 0.22);
+  light.y = Math.max(light.y, 0.14);
   light.normalize();
-  const warm = new THREE.Color(1, 0.5, 0.24);
+  // The lower it is the more air the light comes through: gold, then a deep orange.
+  const warm = mix(new THREE.Color(1, 0.36, 0.12), new THREE.Color(1, 0.56, 0.28), step(0.02, 0.16, h));
   return {
     sun,
     light,
     lightColor: isDay ? mix(warm, rgb(SCENE.sun.color), step(0.02, 0.5, h)) : new THREE.Color(0.55, 0.68, 1),
     lightLevel: isDay ? SCENE.sun.intensity * step(-0.02, 0.35, h) : 1.15 * step(0, 0.25, -h),
     sunTint: mix(new THREE.Color(1, 0.55, 0.25), new THREE.Color(1, 0.9, 0.75), step(0.05, 0.5, h)).multiplyScalar(step(-0.12, 0.02, h)),
-    haze: mix(mix(new THREE.Color(0.022, 0.034, 0.062), HAZE, day), new THREE.Color(0.8, 0.45, 0.28), 0.62 * low),
+    haze: mix(mix(new THREE.Color(0.022, 0.034, 0.062), HAZE, day), new THREE.Color(0.8, 0.45, 0.28), 0.45 * low),
     zenith: mix(mix(new THREE.Color(0.006, 0.011, 0.034), new THREE.Color(0.17, 0.4, 0.78), day), new THREE.Color(0.2, 0.17, 0.36), 0.45 * low),
     hemiSky: mix(new THREE.Color(0.32, 0.42, 0.75), rgb(SCENE.hemisphere.sky), day),
     hemiGround: mix(new THREE.Color(0.1, 0.1, 0.14), rgb(SCENE.hemisphere.ground), day),
     hemiLevel: SCENE.hemisphere.intensity * (0.38 + 0.62 * day),
     day,
+    glare: step(-0.04, 0.03, h) * (1 - step(0.12, 0.45, h)),
   };
 }

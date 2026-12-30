@@ -1,5 +1,19 @@
 [
   {
+    "version": "1.14.0",
+    "date": "2026-12-30",
+    "title": "Hold her steady: weather, fog and real boarding",
+    "notes": [
+      "Land with any part of the boat: bow, stern or alongside. Touch the stairs slowly and people can step across.",
+      "Nothing holds the boat for you any more. Waves and wind work her off the stairs, so keep her there with a touch of throttle. On a keyboard, Shift gives slow ahead.",
+      "People now balance on their own feet between boat and stairs. If a gap opens or the boat lurches, they stagger and fall in. Pull them out: they pay half.",
+      "The weather changes: clear, windy, fog, rain and thunderstorms. Wind and storms raise the waves, fog lies low on the river. Choose it in Settings on the phone.",
+      "On a phone, who to take is now one slim row to swipe along, and it folds away while someone steps across, so you can see the stairs.",
+      "A low sun blinds you when you face it, and everything against the light goes dark.",
+      "High graphics has drifting fog with shafts of light, Medium a simpler layer of fog, and Low a plain haze, so slow phones stay smooth."
+    ]
+  },
+  {
     "version": "1.13.2",
     "date": "2026-12-29",
     "title": "Counting visits",

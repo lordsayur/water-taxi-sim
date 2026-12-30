@@ -14,7 +14,7 @@ function roofed(u0: number, u1: number, v0: number, v1: number): THREE.Vector4 {
   const [[xa, za], [xb, zb]] = [toWorld(u0, v0), toWorld(u1, v1)];
   return new THREE.Vector4(Math.min(xa, xb), Math.min(za, zb), Math.max(xa, xb), Math.max(za, zb));
 }
-export function makeRain(scene: THREE.Scene): (t: number, eye: THREE.Vector3, amount: number, day: number) => void {
+export function makeRain(scene: THREE.Scene): (dt: number, eye: THREE.Vector3, amount: number, day: number, wind: number) => void {
   const p = new Float32Array(DROPS * 6);
   for (let i = 0; i < DROPS; i++) {
     const at = [Math.random() * BOX.x, Math.random() * BOX.y, Math.random() * BOX.z];
@@ -24,23 +24,22 @@ export function makeRain(scene: THREE.Scene): (t: number, eye: THREE.Vector3, am
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(p, 3));
   g.setAttribute('end', new THREE.BufferAttribute(end, 1));
-  const uniforms = { uTime: { value: 0 }, uEye: { value: new THREE.Vector3() }, uAmount: { value: 0 }, uDay: { value: 1 },
+  const uniforms = { uFell: { value: new THREE.Vector3() }, uFall: { value: new THREE.Vector3(2.2, -17, 1) }, uEye: { value: new THREE.Vector3() }, uAmount: { value: 0 }, uDay: { value: 1 },
     uHouse: { value: roofed(-HOUSE.u, HOUSE.u, HOUSE.v0, HOUSE.v1) }, uWing: { value: roofed(WING.u0, -HOUSE.u, WING.v0, WING.v1) }, uRoof: { value: DECK_Y + HOUSE.eaves } };
   const m = new THREE.LineSegments(g, new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `
-      attribute float end; uniform float uTime; uniform vec3 uEye; varying float vFade;
+      attribute float end; uniform vec3 uFell; uniform vec3 uFall; uniform vec3 uEye; varying float vFade;
       uniform vec4 uHouse; uniform vec4 uWing; uniform float uRoof;
       bool under(vec2 p, vec4 r) { return all(greaterThan(p, r.xy)) && all(lessThan(p, r.zw)); }
       const vec3 BOX = vec3(${BOX.toArray().map((v) => v.toFixed(1)).join()});
       void main() {
-        vec3 fall = vec3(2.2, -17.0, 1.0);
         // Wrapped round the camera, so the same drops always surround it.
-        vec3 q = mod(position + fall * uTime - uEye, BOX) - BOX * 0.5;
+        vec3 q = mod(position + uFell - uEye, BOX) - BOX * 0.5;
         vFade = 1.0 - smoothstep(10.0, 18.0, length(q.xz));
-        vec3 w = uEye + q - fall * 0.035 * end;
+        vec3 w = uEye + q - uFall * 0.035 * end;
         if (w.y < 0.0 || (w.y < uRoof && (under(w.xz, uHouse) || under(w.xz, uWing)))) vFade = 0.0;
         gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
       }`,
@@ -51,9 +50,13 @@ export function makeRain(scene: THREE.Scene): (t: number, eye: THREE.Vector3, am
   m.frustumCulled = false;
   m.renderOrder = 3;
   scene.add(m);
-  return (t, eye, amount, day) => {
+  return (dt, eye, amount, day, wind) => {
     m.visible = amount > 0.02;
-    uniforms.uTime.value = t % 1000;
+    // Added up step by step, so the drops do not jump when the wind changes.
+    const { uFell: { value: fell }, uFall: { value: fall } } = uniforms;
+    fall.set(1 + 7 * wind, -17, 0.4 + 2 * wind);
+    fell.addScaledVector(fall, dt);
+    fell.set(fell.x % BOX.x, fell.y % BOX.y, fell.z % BOX.z);
     uniforms.uEye.value.copy(eye);
     uniforms.uAmount.value = amount;
     uniforms.uDay.value = day;

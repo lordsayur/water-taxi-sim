@@ -1,4 +1,4 @@
-import { DOCKS, berthPoint, dockedAt, holdStair, type Dock } from './docks';
+import { DOCKS, backwash, berthPoint, dockedAt, type Dock } from './docks';
 import { createGame, stepGame, transferProgress, type DockLayout, type GameEvent, type GameState } from './game';
 import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, stepBoat, type Body, type BoatInput } from './boat';
 import { DECK_Y, type Collider, type Wall } from './prefabs';
@@ -216,9 +216,9 @@ export class World {
       const input = inputs.get(p.id) ?? { throttle: 0, steer: 0 };
       const water = overRamps((x, z, time) => waterAt(x, z, time, p.wake, 1));
       stepBoat(p.boat, dt, this.t, { throttle: p.held ? 0 : input.throttle, steer: input.steer, power: p.power ?? (p.look ? powerOf(p.look) : input.power) }, water);
+      backwash(p.boat, this.geometry.docks, dt);
       collidePillars(p.boat, this.geometry.pillars);
       collideWalls(p.boat, this.geometry.walls);
-      holdStair(p.boat, this.geometry.docks, input.throttle, dt);
       containBoat(p.boat);
       emitWake(p.wake, p.boat.pos[0], p.boat.pos[2], horizontalSpeed(p.boat), this.t);
       if (!this.passengers) continue;

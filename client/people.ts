@@ -22,6 +22,8 @@ export interface Person {
   trunk: THREE.Group;
   /** Shaken: on a seat the trunk and arms swing and the legs stay; standing, it is added to the pose. */
   sway: (s: Sway) => void;
+  /** On their feet and unsure of them, at time `t`: arms out and beating, `k` 0 to 1. After `stride`. */
+  teeter: (k: number, t: number) => void;
   /** Limp, as thrown, `k` 1, easing to standing straight at 0. The root stands HIP below the hips, turned `yaw`. */
   limp: (pose: Pose, k: number, yaw: number) => void;
   /** One who `climbs`: bent arms, wrists at these places in the trunk's axes; null for the arms he has otherwise. */
@@ -394,6 +396,12 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
       body.rotation.set(x + lean, 0, z);
       const out = Math.hypot(ax, az) * 0.6; // thrown wide to keep the balance
       arms.forEach((a, i) => { a.rotation.set(rest[i].x - x * 0.5 - ax * 0.5 - out, 0, rest[i].z + az * 0.5 + (i ? 1 : -1) * out); });
+    },
+    teeter(k, t) {
+      arms.forEach((a, i) => {
+        a.rotation.x += 0.5 * k * Math.sin(t * 11 + i * 2.6);
+        a.rotation.z = (i ? 1 : -1) * k * (1.25 + 0.35 * Math.sin(t * 9 + i));
+      });
     },
     limp({ across, up, arms: a, thighs, shins: s }, k, yaw) {
       const y = new THREE.Vector3(...up);

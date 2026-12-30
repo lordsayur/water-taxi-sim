@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBoat } from '../shared/boat';
 import { createWake, flatWater, waterAt } from '../shared/waves';
-import { DOCKS, approach, berthPoint, dockedAt, holdStair, type Dock } from '../shared/docks';
+import { DOCKS, approach, backwash, berthPoint, dockedAt, touchOf, type Dock } from '../shared/docks';
+import { inBoat, stepBoarding } from '../shared/boarding';
+import { setSea } from '../shared/waves';
 import { villageCollision, villageDocks } from '../shared/villageManifest';
 import {
   MAX_ABOARD,
@@ -87,18 +89,26 @@ function noseIn(dock: Dock, gap = 0, off = 0) {
   return at(10 - zero + gap);
 }
 
-test('landing needs the bow touching the stair, pointing at it, and slow', () => {
+/** A boat turned `off` radians from straight in, moved out until her hull is `gap` metres off the stair. */
+function lying(dock: Dock, off: number, gap = 0) {
+  const at = (d: number) => createBoat([dock.pos[0] + Math.sin(dock.yaw) * d, 0, dock.pos[2] + Math.cos(dock.yaw) * d], dock.yaw + Math.PI + off);
+  let d = 12;
+  while (touchOf(at(d), dock).gap > gap) d -= 0.01;
+  return at(d);
+}
+
+test('any part of the hull touching the stair lands, at any angle, slowly', () => {
   for (const [i, d] of DOCKS.entries()) {
-    assert.equal(dockedAt(noseIn(d)), i, 'bow on the stair lands');
-    assert.equal(dockedAt(noseIn(d, 0, 0.4)), i, 'a little off square still lands');
-    assert.equal(dockedAt(noseIn(d, 0.6)), null, 'short of the stair does not');
-    assert.equal(dockedAt(noseIn(d, 0, 1.2)), null, 'lying across it does not');
+    for (const off of [0, 0.4, 1.2, Math.PI / 2, 2.5, Math.PI, -1]) {
+      assert.equal(dockedAt(lying(d, off)), i, `${off} rad off lands`);
+      assert.equal(dockedAt(lying(d, off, 0.6)), null, `${off} rad off, short of the stair, does not`);
+    }
+    assert.ok(Math.abs(touchOf(lying(d, 0), d).rail[1]) > 3.9, 'bow on, over the bow');
+    assert.ok(touchOf(lying(d, Math.PI), d).rail[1] < -3.9, 'stern on, over the stern');
+    assert.ok(Math.abs(touchOf(lying(d, Math.PI / 2), d).rail[0]) > 0.7, 'alongside, over the side');
     const fast = noseIn(d);
     fast.vel = [2, 0, 0];
     assert.equal(dockedAt(fast), null, 'too fast does not');
-    // Stern first, with the bow pointing away.
-    const b = berthPoint(d);
-    assert.equal(dockedAt(createBoat([b[0], 0, b[2]], d.yaw)), null, 'stern to the stair does not');
   }
 });
 
@@ -109,27 +119,66 @@ test('once landed, a small slip off the stair does not cast off', () => {
   assert.equal(dockedAt(noseIn(DOCKS[1], 1.5), DOCKS, 1), null, 'backing off does');
 });
 
-test('gliding in lands at every Tambing, and the boat stays through a visit', () => {
+/** `seconds` bow on at a real stair in this sea at this throttle: the widest gap, and what came of four people getting in, one by one. */
+function visit(i: number, sea: number, throttle: number, seconds = 20) {
   const docks = villageDocks();
   const { colliders, walls } = villageCollision();
-  docks.forEach((dock, i) => {
-    const wake = createWake();
-    const water = (x: number, z: number, t: number) => waterAt(x, z, t, wake, 1);
-    const boat = noseIn(dock, 1.2);
-    boat.vel = rotate(boat.q, [0, 0, 1.4]);
-    let [held, landed]: [number | null, number] = [null, -1];
-    for (let k = 0; k < 65 * 120; k++) {
-      const t = k / 120;
-      stepBoat(boat, 1 / 120, t, { throttle: 0, steer: 0 }, water);
-      collidePillars(boat, colliders);
-      collideWalls(boat, walls);
-      holdStair(boat, docks, 0, 1 / 120);
-      held = dockedAt(boat, docks, held);
-      if (landed < 0 && held === i) landed = t;
-      if (landed >= 0 && t < landed + 60) assert.equal(held, i, `${dock.name}: slipped off ${(t - landed).toFixed(1)} s after landing, ${JSON.stringify(approach(boat, dock))}`);
-    }
-    assert.ok(landed >= 0, `${dock.name}: never landed, ${JSON.stringify(approach(boat, dock))}`);
-  });
+  setSea(sea);
+  const boat = lying(docks[i], 0, 0.02);
+  const g = createGame(docks, docks.map((d) => ({ wait: [d.pos[0], d.pos[2]], buildings: [] })), 0);
+  g.spawnAt = docks.map(() => 1e9);
+  g.waiting = Array.from({ length: 4 }, () => ({ ...freshWaiting(g, 0), from: i, to: (i + 1) % docks.length }));
+  let [gap, slipped] = [0, 0];
+  for (let k = 0; k < seconds * 120; k++) {
+    const t = k / 120;
+    backwash(boat, docks, 1 / 120, sea);
+    stepBoat(boat, 1 / 120, t, { throttle, steer: 0 }, (x, z, at) => waterAt(x, z, at));
+    collidePillars(boat, colliders);
+    collideWalls(boat, walls);
+    gap = Math.max(gap, touchOf(boat, docks[i]).gap);
+    const at = dockedAt(boat, docks, g.docked);
+    slipped += stepBoarding(g, boat, at === null ? null : docks[at], t, 1 / 120).length;
+    stepGame(g, at, docks, [], t, 1 / 120);
+    for (const c of choices(g)) board(g, c.id, t);
+  }
+  setSea(1);
+  return { gap, slipped, aboard: g.aboard.length };
+}
+
+test('nothing holds her at the stair but her throttle, and the rougher it is the more it takes', () => {
+  for (const i of [0, 4, 8]) {
+    assert.ok(visit(i, 1, 0).gap > 0.8, 'left alone she works her way off');
+    const held = visit(i, 1, 0.35);
+    assert.ok(held.gap < 0.3, `held with a third of the throttle: ${held.gap}`);
+    assert.deepEqual([held.slipped, held.aboard], [0, 4], 'and everybody gets in dry');
+  }
+  const [slack, firm] = [0, 1].map((throttle) => [0, 2, 4, 6, 8].map((i) => visit(i, 1.8, throttle)));
+  const sum = (v: { slipped: number }[]) => v.reduce((n, q) => n + q.slipped, 0);
+  console.log({ slack: sum(slack), firm: sum(firm) });
+  assert.ok(sum(slack) + slack.reduce((n, q) => n + 4 - q.aboard - q.slipped, 0) > 8, 'in a storm hardly anyone gets into a boat nobody holds');
+  assert.ok(firm.reduce((n, q) => n + q.aboard, 0) >= 16, 'and most do when she is held');
+});
+
+test('between boat and stair one falls when she leaves, waits at the edge of a gap, and is wet for it', () => {
+  const setUp = (gap: number) => {
+    const g = createGame(DOCKS, LAYOUTS, 0);
+    const c = freshWaiting(g, 0);
+    g.waiting = [c];
+    stepGame(g, 0, DOCKS, LAYOUTS, 0, 1 / 120);
+    board(g, c.id, 0);
+    return { g, c, boat: lying(DOCKS[0], 0, gap) };
+  };
+  const wide = setUp(0.9);
+  for (let k = 0; k < 6 * 120; k++) assert.equal(stepBoarding(wide.g, wide.boat, DOCKS[0], k / 120, 1 / 120).length, 0);
+  assert.ok(wide.c.wary && inBoat(wide.c, 6) === 0, 'still on the stair');
+
+  const { g, c, boat } = setUp(0.05);
+  let t = 0;
+  while (inBoat(c, t) < 0.4) stepBoarding(g, boat, DOCKS[0], (t += 1 / 120), 1 / 120);
+  boat.pos[2] += 1; // gone from under them
+  const [e] = stepBoarding(g, boat, DOCKS[0], t, 1 / 120);
+  assert.equal(e?.type, 'slipped');
+  assert.deepEqual([g.moving.length, g.overboard[0].id, c.soaked, c.phase], [0, c.id, true, 'overboard']);
 });
 
 test('the helm answers with the throttle shut: well when gliding, very slowly when still', () => {

@@ -135,7 +135,9 @@
         <summary>How to play</summary>
         <ul>
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
-          <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
+          <li>Slow below 5 km/h and touch a Tambing's stairs with any part of the boat to land. Passengers for that stop get off, then you choose who to take.</li>
+          <li>Nothing ties you up: waves and wind work the boat off the stairs. Hold her there with a touch of throttle (keys: hold <kbd>Shift</kbd> for slow ahead) and steer to keep her in place. People step across by themselves; if a gap opens or she lurches under their feet, they fall in. Pull them out and they pay half.</li>
+          <li>The weather changes: wind and storms raise the waves, and fog hides the river, so slow down and use the map. With a low sun in your eyes you see little. <b>Time</b> on the phone picks the weather.</li>
           <li>Most trips cross between town (Yayasan, the Waterfront, the Tamu, the eco corridor) and the water villages.</li>
           <li>Tourists in straw hats pay more for a tour, but it takes patience: at each 📷 sign stop and hold still until they have their pictures. Sometimes they ask you to take one of them: press 📸 when they smile 😁. Then bring them back.</li>
           <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>
@@ -252,7 +254,9 @@
             <button type="button" class="ghost" data-hour="21">Night</button>
           </div>
           <button id="time-real" type="button">Use the real time</button>
-          <button id="time-rain" type="button" class="ghost">Rain: comes and goes</button>
+          <label>Weather</label>
+          <div class="hint weather-now" role="status"></div>
+          <div class="pair three weathers" role="group" aria-label="Weather"></div>
         </div>
         <div data-page="boat" id="yard" hidden></div>
         <div data-page="settings" hidden>
@@ -267,6 +271,9 @@
           <button id="settings-lock" type="button" class="ghost">View at the helm: drag to turn</button>
           <button id="settings-water" type="button" class="ghost">Water: auto</button>
           <button id="settings-waves" type="button" class="ghost">Waves: normal</button>
+          <label>Weather</label>
+          <div class="hint weather-now" role="status"></div>
+          <div class="pair three weathers" role="group" aria-label="Weather"></div>
           <button id="settings-landscape" type="button" class="ghost" hidden>Turn sideways: on</button>
           <button id="settings-online" type="button" class="ghost" hidden>Multiplayer: off</button>
           <button id="settings-count" type="button" class="ghost" hidden>Anonymous visitor count: on</button>
@@ -376,7 +383,9 @@
         <p><b>Be a penambang</b> on the Brunei River.</p>
         <ul>
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
-          <li>Slow below 5 km/h, point the bow at a Tambing's stairs and touch them to land. Passengers for that stop get off, then you choose who to take.</li>
+          <li>Slow below 5 km/h and touch a Tambing's stairs with any part of the boat to land. Passengers for that stop get off, then you choose who to take.</li>
+          <li>Nothing ties you up: waves and wind work the boat off the stairs. Hold her there with a touch of throttle (keys: hold <kbd>Shift</kbd> for slow ahead) and steer to keep her in place. People step across by themselves; if a gap opens or she lurches under their feet, they fall in. Pull them out and they pay half.</li>
+          <li>The weather changes: wind and storms raise the waves, and fog hides the river, so slow down and use the map. With a low sun in your eyes you see little. <b>Time</b> on the phone picks the weather.</li>
           <li>Most trips cross between town (Yayasan, the Waterfront, the Tamu, the eco corridor) and the water villages.</li>
           <li>Tourists in straw hats pay more for a tour, but it takes patience: at each 📷 sign stop and hold still until they have their pictures. Sometimes they ask you to take one of them: press 📸 when they smile 😁. Then bring them back.</li>
           <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>

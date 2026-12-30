@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CITY_DOCKS, worldCollision, worldDocks, worldLayouts } from '../shared/city';
 import { collidePillars, collideWalls, createBoat, stepBoat } from '../shared/boat';
-import { approach, dockedAt, holdStair } from '../shared/docks';
+import { backwash, dockedAt, touchOf } from '../shared/docks';
 import { NIGHT, createGame, isNight, quoteFor, stepGame } from '../shared/game';
 import { HULLS } from '../shared/rig';
 import { CANAL, KEDAYAN, QUAY, containBoat } from '../shared/islands';
@@ -11,23 +11,23 @@ import { createWake, waterAt } from '../shared/waves';
 const docks = worldDocks();
 const { colliders, walls } = worldCollision();
 
-test('a boat lands at every city jetty and stays', () => {
+test('a boat lands at every city jetty and stays while her engine holds her', () => {
   for (const d of CITY_DOCKS) {
     const i = docks.indexOf(d) >= 0 ? docks.indexOf(d) : docks.findIndex((x) => x.name === d.name);
     const [ox, oz] = [Math.sin(d.yaw), Math.cos(d.yaw)];
     const boat = createBoat([d.pos[0] + ox * 9, 0, d.pos[2] + oz * 9], d.yaw + Math.PI);
-    boat.vel = [-ox * 1.4, 0, -oz * 1.4];
+    boat.vel = [-ox * 0.8, 0, -oz * 0.8];
     const wake = createWake();
     let held: number | null = null;
     for (let k = 0; k < 30 * 120; k++) {
-      stepBoat(boat, 1 / 120, k / 120, { throttle: 0, steer: 0 }, (x, z, t) => waterAt(x, z, t, wake, 1));
+      stepBoat(boat, 1 / 120, k / 120, { throttle: 0.35, steer: 0 }, (x, z, t) => waterAt(x, z, t, wake, 1));
       collidePillars(boat, colliders);
       collideWalls(boat, walls);
       containBoat(boat);
-      holdStair(boat, docks, 0, 1 / 120);
+      backwash(boat, docks, 1 / 120);
       held = dockedAt(boat, docks, held);
     }
-    assert.equal(held, i, `${d.name}: ${JSON.stringify(approach(boat, d))}`);
+    assert.equal(held, i, `${d.name}: ${JSON.stringify(touchOf(boat, d))}`);
   }
 });
 
@@ -40,12 +40,12 @@ test('at Yayasan any boat lands anywhere along the river steps, and nowhere past
     boat.vel = [-1.3, 0, 0];
     const wake = createWake();
     for (let k = 0; k < 25 * 120; k++) {
-      stepBoat(boat, 1 / 120, k / 120, { throttle: 0, steer: 0 }, (x, z, t) => waterAt(x, z, t, wake, 1));
+      stepBoat(boat, 1 / 120, k / 120, { throttle: 0.35, steer: 0 }, (x, z, t) => waterAt(x, z, t, wake, 1));
       collideWalls(boat, walls);
       containBoat(boat);
-      holdStair(boat, docks, 0, 1 / 120);
+      backwash(boat, docks, 1 / 120);
     }
-    assert.equal(dockedAt(boat, docks) === i, lands, `${hull} ${side} m along: ${JSON.stringify(approach(boat, d))}`);
+    assert.equal(dockedAt(boat, docks) === i, lands, `${hull} ${side} m along: ${JSON.stringify(touchOf(boat, d))}`);
     if (lands) assert.ok(Math.abs(boat.pos[2] - d.pos[2] + side) < 2.5, `${hull} was dragged along the steps`);
   }
 });

@@ -510,7 +510,7 @@ export interface Wall {
 }
 
 /** The hull capsule's world endpoints, from the boat's current pose. */
-function hullEnds(boat: Body): { ax: number; az: number; bx: number; bz: number; abx: number; abz: number; len2: number } {
+export function hullEnds(boat: Body): { ax: number; az: number; bx: number; bz: number; abx: number; abz: number; len2: number } {
   // The hull is a capsule in the boat's own frame, so its endpoints must be
   // rotated by the hull's heading.
   const ra = rotate(boat.q, (boat.hull ?? PLANK).stern);
@@ -615,7 +615,7 @@ export function collidePillars(boat: Body, pillars: Pillar[]): number {
 }
 
 /** Closest points between segments (ax,az)-(bx,bz) and (cx,cz)-(dx,dz). */
-function closestBetweenSegments(
+export function closestBetweenSegments(
   ax: number,
   az: number,
   bx: number,
@@ -651,6 +651,8 @@ function closestBetweenSegments(
 
 /** A bow nudged up to a stair slower than this (m/s) stays there, not bounced off. */
 const SOFT_TOUCH = 1.5;
+/** Old tyres on wet wood: a hull pressed to a stair by her engine is held there, and only as hard as she is pressed. */
+const FENDER = 0.7;
 
 /**
  * Push the boat off any static wall (a stair's inclined rectangle in plan) it
@@ -666,7 +668,18 @@ export function collideWalls(boat: Body, walls: Wall[]): number {
     // Recompute the hull each wall since a hit moves the boat under us.
     const { ax, az, bx, bz } = hullEnds(boat);
     const { hx, hz, wx, wz } = closestBetweenSegments(ax, az, bx, bz, w.x1, w.z1, w.x2, w.z2);
-    if (pushHull(boat, hx, hz, wx, wz, radius + w.r, SOFT_TOUCH)) hits++;
+    const [vx, , vz] = boat.vel;
+    if (!pushHull(boat, hx, hz, wx, wz, radius + w.r, SOFT_TOUCH)) continue;
+    hits++;
+    // What the wall took off her along the normal is how hard it presses; along the wall it holds up to a share of that.
+    const pressed = Math.hypot(boat.vel[0] - vx, boat.vel[2] - vz);
+    if (!pressed) continue;
+    const [nx, nz] = [(boat.vel[0] - vx) / pressed, (boat.vel[2] - vz) / pressed];
+    const r: V3 = [hx - nx * radius - boat.pos[0], 0, hz - nz * radius - boat.pos[2]];
+    const side: V3 = [-nz, 0, nx];
+    const slide = v3.dot(v3.add(boat.vel, v3.cross(boat.omega, r)), side);
+    const most = FENDER * pressed * (boat.hull ?? PLANK).spec.mass;
+    applyImpulse(boat, r, v3.scale(side, Math.max(-most, Math.min(most, -slide / contactMass(boat, r, side)))), 1);
   }
   return hits;
 }

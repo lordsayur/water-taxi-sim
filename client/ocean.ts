@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { LIGHT_WAVES, WAVES, WAKE, createWake, packWakes, type PackedWakes, type Wake } from '../shared/waves';
 import { HAZE, HAZE_DENSITY, setNight, setRich } from './weather';
-import { makeFilm, makeSkyLight } from './realism';
+import { GLARE, makeFilm, makeSkyLight, type AirUniforms } from './realism';
 import { skyAt } from './daylight';
 import { FOAM_SPAN, makeFoam } from './foam';
 import sceneJson from './scene.manifest.json';
@@ -54,8 +54,10 @@ export interface SceneBuild {
   isLight: () => boolean;
   /** Set the time of day, in hours (0 to 24): sun, moon, sky, haze and every light. */
   setHour: (hour: number) => void;
-  /** How hard it is raining, 0 to 1: clouds over, dims and thickens the air. */
-  setRain: (k: number) => void;
+  /** The weather, each 0 to 1: rain on the water, cloud that greys and dims, fog lying on the river. */
+  setAir: (air: { rain: number; cloud: number; mist: number }) => void;
+  /** Lightning: how bright just now, 0 to 1. */
+  setFlash: (k: number) => void;
   /** A clearer day, for whoever has climbed high enough to see far. */
   setLookout: (on: boolean) => void;
   /** Where the player's hull is this frame: the water keeps out of it, and takes the colour of
@@ -101,13 +103,19 @@ uniform vec3 uZenith;
 uniform vec3 uSunDisc;
 uniform vec3 uSunTint;
 uniform float uDay;
-uniform float uRain;
+uniform float uCloud;
+uniform float uFlash;
 vec3 sky(vec3 d) {
   vec3 col = mix(uHaze, uZenith, pow(max(d.y, 0.0), 0.55));
   float s = max(dot(d, uSunDisc), 0.0);
+  // The low sun sets its own side of the sky alight, along the horizon most.
+  float low = 1.0 - smoothstep(0.04, 0.45, uSunDisc.y);
+  float side = 0.5 + 0.5 * dot(normalize(d.xz + 1e-5), normalize(uSunDisc.xz));
+  col += uSunTint * low * (0.45 * pow(s, 6.0) + 0.3 * side * side * side * exp(-max(d.y, 0.0) * 7.0));
+  col += vec3(0.55, 0.62, 0.8) * uFlash * (0.4 + 0.6 * side);
   col += uSunTint * (pow(s, 900.0) * 30.0 + pow(s, 12.0) * 0.3);
   float m = max(dot(d, uSun), 0.0) * (1.0 - uDay);
-  col += vec3(0.75, 0.82, 1.0) * (smoothstep(0.9994, 0.9997, m) * 1.6 + pow(m, 60.0) * 0.10) * (1.0 - uDay) * (1.0 - uRain);
+  col += vec3(0.75, 0.82, 1.0) * (smoothstep(0.9994, 0.9997, m) * 1.6 + pow(m, 60.0) * 0.10) * (1.0 - uDay) * (1.0 - uCloud);
   return col;
 }
 `;
@@ -223,7 +231,8 @@ uniform mat4 uHull;
 uniform float uHullOn;
 uniform vec3 uGlow;
 uniform float uSpot;
-uniform float uThick;
+uniform float uDense;
+uniform float uRain;
 #ifdef RICH
 uniform samplerCube uSkyCube;
 #endif
@@ -325,7 +334,7 @@ void main() {
     float s = max(dot(r, uSunDisc), 0.0);
     mirror += uSunTint * (pow(s, 1400.0) * 34.0 + pow(s, 160.0) * 1.3) * step(0.0, uSunDisc.y);
     float moon = max(dot(r, uSun), 0.0) * (1.0 - uDay);
-    mirror += vec3(0.75, 0.82, 1.0) * pow(moon, 500.0) * 1.5 * (1.0 - uRain);
+    mirror += vec3(0.75, 0.82, 1.0) * pow(moon, 500.0) * 1.5 * (1.0 - uCloud) + vec3(0.3, 0.34, 0.44) * uFlash;
     // Light let through the thin of a wave, seen against the sun.
     body += vec3(0.16, 0.13, 0.045) * level * smoothstep(0.05, 0.6, vHeight + 0.1) * pow(max(dot(v, -normalize(vec3(uSun.x, 0.0, uSun.z))), 0.0), 2.0);
   #else
@@ -359,7 +368,7 @@ void main() {
   float ring = length(fract(spot) - 0.5);
   float drop = step(0.93, hash(floor(spot) + floor(uTime * 9.0) * 0.37)) * smoothstep(0.2, 0.12, abs(ring - 0.16) + 0.08) * (1.0 - smoothstep(8.0, 45.0, dist));
   col += vec3(0.20, 0.21, 0.20) * drop * uRain * mix(0.25, 1.0, uDay);
-  float fog = 1.0 - exp(-pow(dist * ${HAZE_DENSITY.toFixed(5)} * (1.0 + uRain) * uThick, 2.0));
+  float fog = 1.0 - exp(-pow(dist * uDense, 2.0));
   col = mix(col, uHaze, fog);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -377,6 +386,7 @@ void main() {
 
 const skyFrag = /* glsl */ `
 uniform float uFloor;
+uniform float uVeil;
 uniform vec3 uSun;
 uniform float uTime;
 varying vec3 vDir;
@@ -400,18 +410,21 @@ void main() {
     vec3 cell = floor(q);
     float pick = fract(sin(dot(cell, vec3(12.99, 78.23, 37.72))) * 43758.55);
     float star = step(0.975, pick) * smoothstep(0.3, 0.0, length(fract(q) - 0.5));
-    col += vec3(0.85, 0.9, 1.0) * star * (0.4 + 0.6 * fract(pick * 91.0)) * (1.0 - uDay) * (1.0 - uRain) * smoothstep(0.03, 0.3, d.y);
+    col += vec3(0.85, 0.9, 1.0) * star * (0.4 + 0.6 * fract(pick * 91.0)) * (1.0 - uDay) * (1.0 - uCloud) * smoothstep(0.03, 0.3, d.y);
     // Equatorial cumulus: a flat-based layer seen in perspective, lit from the sun's side.
     vec2 p = d.xz / (d.y + 0.16) * 1.15 + uTime * 0.0025;
     float n = fbm(p);
-    float cover = mix(smoothstep(0.47, 0.72, n), 1.0, uRain * 0.92);
+    float cover = mix(smoothstep(0.47 - 0.3 * uCloud, 0.72 - 0.2 * uCloud, n), 1.0, smoothstep(0.5, 1.0, uCloud) * 0.92);
     float lit = clamp((n - fbm(p + normalize(uSun.xz) * 0.16)) * 3.2 + 0.62, 0.0, 1.0);
     vec3 cloud = mix(vec3(0.50, 0.56, 0.64), vec3(1.12, 1.08, 1.0), lit);
     // Clouds take the light there is: warm at the ends of the day, nearly gone at night.
     cloud = mix(uHaze * 0.9 + uZenith * 0.35, cloud * mix(vec3(1.0), uSunTint * 1.05, 0.55 * (1.0 - smoothstep(0.1, 0.5, uSunDisc.y))), uDay);
-    cloud *= 1.0 - 0.55 * uRain;
+    cloud *= 1.0 - 0.55 * uCloud;
+    cloud += vec3(0.7, 0.75, 0.9) * uFlash * n;
     col = mix(col, cloud, cover * 0.92 * smoothstep(0.015, 0.16, d.y));
   }
+  // Fog where it is not worked out from the depth.
+  if (uVeil > 0.0) col = mix(col, uHaze, uVeil * exp(-max(d.y, 0.0) * 4.0));
   // As a light: the sun has its own, and from below comes what the river and the ground send back.
   if (uFloor > 0.5) col = mix(min(col, vec3(1.6)), (vec3(0.17, 0.15, 0.09) + uHaze * 0.1) * mix(0.06, 1.0, uDay), smoothstep(0.02, -0.12, d.y));
   gl_FragColor = vec4(col, 1.0);
@@ -455,7 +468,8 @@ export function buildOceanScene(
     uHaze: { value: HAZE.clone() },
     uZenith: { value: new THREE.Color() },
     uDay: { value: 1 },
-    uRain: { value: 0 },
+    uCloud: { value: 0 },
+    uFlash: { value: 0 },
   };
   const foam = makeFoam(renderer, phone ? 512 : 1024);
   const waterUniforms: Record<string, THREE.IUniform> = {
@@ -466,7 +480,8 @@ export function buildOceanScene(
     uHullOn: { value: 0 },
     uGlow: { value: new THREE.Color(0, 0, 0) },
     uSpot: { value: 0 },
-    uThick: { value: 1 },
+    uDense: { value: HAZE_DENSITY },
+    uRain: { value: 0 },
     uTime: { value: 0 },
     uCamera: { value: new THREE.Vector3() },
     uWave: { value: waveUniforms },
@@ -499,7 +514,7 @@ export function buildOceanScene(
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(500, 32, 16),
     new THREE.ShaderMaterial({
-      uniforms: { ...daylight, uTime: waterUniforms.uTime, uFloor: { value: 0 } },
+      uniforms: { ...daylight, uTime: waterUniforms.uTime, uFloor: { value: 0 }, uVeil: { value: 0 } },
       vertexShader: skyVert,
       fragmentShader: skyFrag,
       side: THREE.BackSide,
@@ -552,7 +567,22 @@ export function buildOceanScene(
   };
   const [eye, look, up] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const TO_UV = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-  const film = makeFilm(renderer);
+  const air: AirUniforms = {
+    uMist: { value: 0 }, uSunAt: { value: new THREE.Vector3() }, uAspect: { value: 1 }, uEye: { value: new THREE.Vector3() },
+    uBack: { value: new THREE.Matrix4() }, uShadow: { value: null }, uShadowAt: { value: sunLight.shadow.matrix },
+  };
+  const film = makeFilm(renderer, { ...daylight, ...air, uTime: waterUniforms.uTime });
+  // The sun in one's eyes on the lighter pictures, which go straight to the screen: laid over it, whatever stands in front.
+  const dazzle = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { ...daylight, ...air },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `varying vec2 vUv; ${GLARE} void main() { gl_FragColor = vec4(min(glare(vUv), 1.0) * 0.85, 1.0); }`,
+    blending: THREE.AdditiveBlending, transparent: true, depthTest: false, depthWrite: false,
+  }));
+  dazzle.frustumCulled = false;
+  dazzle.renderOrder = 3.5; // under the writing
+  dazzle.layers.set(NO_REFLECT);
+  scene.add(dazzle);
   const skyLight = makeSkyLight(renderer, skyDome.material);
   waterUniforms.uSkyCube = { value: skyLight.texture };
   const pixels = new THREE.Vector2();
@@ -627,11 +657,22 @@ export function buildOceanScene(
     lookout = on;
     thin();
   };
+  /** Fog as ordinary haze, for the pictures that cannot do better: how dense at its thickest. */
+  const FLAT = 0.0075;
+  let mist = 0;
+  const thicken = () => {
+    const flat = quality < 2;
+    const dense = HAZE_DENSITY * (1 + waterUniforms.uRain.value) * (lookout ? 0.75 : quality ? 1 : 1.6) * [1, 1, 0.7, 0.5][quality] + (flat ? FLAT * mist * (lookout ? 0.6 : 1) : 0);
+    waterUniforms.uDense.value = dense;
+    (scene.fog as THREE.FogExp2).density = dense;
+    skyDome.material.uniforms.uVeil.value = flat ? mist : 0;
+    // High has a little of it on the finest day, more when the sun is low: that is what the shafts of light are seen in.
+    air.uMist.value = quality === 3 ? Math.max(mist * 1.25, 0.035 + 0.09 * glare) : flat ? 0 : mist;
+  };
   /** The lightest picture: a thicker haze with nothing drawn beyond it, and the coarse versions of things from closer by. */
   const thin = () => {
     const light = quality === 0;
-    waterUniforms.uThick.value = (lookout ? 0.75 : light ? 1.6 : 1) * [1, 1, 0.7, 0.5][quality];
-    (scene.fog as THREE.FogExp2).density = HAZE_DENSITY * (1 + daylight.uRain.value) * waterUniforms.uThick.value;
+    thicken();
     camera.far = light && !lookout ? 520 : SCENE.camera.far; // the sky is at 500
     camera.updateProjectionMatrix();
     scene.traverse((o) => {
@@ -687,10 +728,12 @@ export function buildOceanScene(
         }
       }
     }
+    const awake = dt < 500 ? dt / 1000 : 0;
     if (dressing) return; // the last picture stays up while the new one's shaders are made
     // Where everything is, worked out once for both passes, and not for the boats and people nobody sees.
     scene.matrixWorldAutoUpdate = false;
     for (const o of scene.children) if (o.visible) o.updateMatrixWorld();
+    faceSun(awake);
     waterUniforms.uReflect.value = quality >= 2 ? 1 : 0;
     if (quality >= 2) drawMirror();
     if (quality >= 2) {
@@ -699,7 +742,31 @@ export function buildOceanScene(
     }
     renderer.render(scene, camera);
     scene.matrixWorldAutoUpdate = true;
+    air.uShadow.value = sunLight.shadow.map?.depthTexture ?? null; // made by the drawing just done, if it was not there
     if (quality >= 2) film.develop(camera, quality === 3);
+    renderer.toneMappingExposure = 1; // the pictures of the models are taken with the same renderer
+  }
+
+  /** How dazzling the sun is for whoever faces it, and what the eye has closed down to for it. */
+  let [glare, iris] = [0, 1];
+  const sunAt = new THREE.Vector3();
+  function faceSun(dt: number) {
+    camera.updateMatrixWorld();
+    camera.getWorldDirection(look);
+    const facing = look.dot(daylight.uSunDisc.value);
+    sunAt.copy(daylight.uSunDisc.value).multiplyScalar(1000).add(camera.position).project(camera);
+    const hard = facing > 0 ? glare * THREE.MathUtils.smoothstep(facing, 0.35, 0.85) : 0;
+    air.uSunAt.value.set(sunAt.x / 2 + 0.5, sunAt.y / 2 + 0.5, hard);
+    dazzle.visible = quality < 2 && hard > 0.02;
+    // Everything against the light goes dark, and with the sun behind one it is all a little brighter.
+    const want = 1 - 0.4 * glare * THREE.MathUtils.smoothstep(facing, 0.4, 0.95) + 0.1 * glare * THREE.MathUtils.smoothstep(-facing, 0.2, 0.9);
+    iris += (want - iris) * (1 - Math.exp(-dt * 2.2));
+    renderer.toneMappingExposure = iris;
+    hemi.intensity = hemiLevel * (1 + 2.5 * daylight.uFlash.value) + 0.8 * daylight.uFlash.value;
+    if (quality < 2) return;
+    air.uAspect.value = camera.aspect;
+    air.uEye.value.copy(camera.position);
+    air.uBack.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
   }
 
   let [started, dressing] = [false, 0];
@@ -765,18 +832,24 @@ export function buildOceanScene(
   }
 
   let hourSet = 10;
-  let [lit, litWet] = [NaN, 0]; // the hour and the rain the sky's light was last drawn for
-  function setRain(k: number) {
-    if (k === daylight.uRain.value) return;
-    daylight.uRain.value = k;
+  let [lit, litWet] = [NaN, 0]; // the hour and the cloud the sky's light was last drawn for
+  let hemiLevel = 1;
+  function setAir(now: { rain: number; cloud: number; mist: number }) {
+    waterUniforms.uRain.value = now.rain;
+    mist = now.mist;
+    const cloud = Math.round(now.cloud * 20) / 20; // in steps: each one redraws the shadows
+    if (cloud === daylight.uCloud.value) return thicken();
+    daylight.uCloud.value = cloud;
     setHour(hourSet);
   }
+  const setFlash = (k: number) => { daylight.uFlash.value = k; };
 
   function setHour(hour: number) {
     hourSet = hour;
     const s = skyAt(hour);
     // Rain cloud: grey, dim and close.
-    const wet = daylight.uRain.value;
+    const wet = daylight.uCloud.value;
+    glare = s.glare * (1 - wet);
     const grey = new THREE.Color(0.4, 0.45, 0.49).multiplyScalar(0.06 + 0.94 * s.day);
     s.haze.lerp(grey, 0.85 * wet);
     s.zenith.lerp(grey, 0.8 * wet);
@@ -787,7 +860,7 @@ export function buildOceanScene(
     s.sunTint.multiplyScalar(1 - wet);
     s.lightLevel *= 1 - 0.75 * wet;
     s.hemiLevel *= 1 - 0.2 * wet;
-    (scene.fog as THREE.FogExp2).density = HAZE_DENSITY * (1 + wet) * waterUniforms.uThick.value;
+    thicken();
     daylight.uSunDisc.value.copy(s.sun);
     daylight.uSun.value.copy(s.light);
     daylight.uSunTint.value.copy(s.sunTint);
@@ -803,7 +876,7 @@ export function buildOceanScene(
     sunLight.shadow.intensity = real ? 1 : 1 - 0.3 * s.day; // the sky lights the shade
     hemi.color.copy(s.hemiSky);
     hemi.groundColor.copy(s.hemiGround);
-    hemi.intensity = s.hemiLevel * (real ? 0.75 - 0.67 * s.day : 1); // by day the sky itself lights the realistic picture
+    hemiLevel = s.hemiLevel * (real ? 0.75 - 0.67 * s.day : 1); // by day the sky itself lights the realistic picture
     if (real && !(Math.abs(hour - lit) < 0.1 && Math.abs(wet - litWet) < 0.08)) {
       [lit, litWet] = [hour, wet];
       skyLight.draw();
@@ -842,7 +915,7 @@ export function buildOceanScene(
     water.geometry.dispose();
     water.geometry = sheet(on ? [2, 2, 4] : [1, 2, 4]);
   }
-  return { setSwell, setLightWater, renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setLookout, isLight: () => quality === 0, setHour, setRain, setHull };
+  return { setSwell, setLightWater, renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setLookout, isLight: () => quality === 0, setHour, setAir, setFlash, setHull };
 }
 
 const LOWEST = 0.05;

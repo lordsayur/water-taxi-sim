@@ -388,7 +388,7 @@ export function stepTraffic(t: Traffic, g: GameState, docks: Dock[], layouts: Do
     }
     if (x.state === 'landed') {
       Object.assign(x.v, { throttle: 0, steer: 0 });
-      holdStair(x.v.body, docks, 0, dt);
+      holdStair(x.v.body, docks, dt);
       sail(x.v, { throttle: 0, steer: 0 }, dt, sea, water, world);
     } else {
       x.v.power = x.goal >= 0 && dist(x.v.at, off(docks[x.goal], OFF)) < 45 ? 1 : x.power;

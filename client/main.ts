@@ -23,10 +23,13 @@ import {
   rotate,
   v3,
   type V3,
+  halfBeam,
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
-import { DOCK_MAX_SPEED, alongStair, approach, berthPoint, dockedAt, holdStair } from '../shared/docks';
-import { ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, cannotPay, choices, createGame, firstFare, isNight, refusing, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
+import { DOCK_MAX_SPEED, STAIR_HALF, backwash, berthPoint, dockedAt, touchOf } from '../shared/docks';
+import { inBoat, stepBoarding } from '../shared/boarding';
+import { WEATHERS, WEATHER_KEYS, airOf, blow, nextWeather, stepAir, type Air, type WeatherKey } from '../shared/sky';
+import { IN_BOAT, ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, cannotPay, choices, createGame, firstFare, isNight, refusing, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, SKYWARD, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
 import { BASE_BOAT, FOREDECK, LAMP, LIVERIES, SCHEMES, SPOT, STICKER_ART, STRUNG, aboard, buildBoat, engineAlone, facing, helmOf, lines, optionsOf, paintFlag, propAlone, seatsOf, setBeam, type Boat } from './boatModel';
@@ -51,7 +54,7 @@ import { packSave, readSave } from './keep';
 import { FEE, receive } from '../shared/berangan';
 import { TUNES, boom, honk, makeRadio, makeSiren } from './radio';
 import { makeSplash } from './splash';
-import { newGrip, newSway, jolt, load, poseOf, stepDoll, stepGrip, stepSway, throwDoll, type Doll, type Grip, type Pose as Limp, type Sway } from '../shared/ragdoll';
+import { LEG, newGrip, newSway, jolt, load, poseOf, stepDoll, stepGrip, stepSway, throwDoll, type Doll, type Grip, type Pose as Limp, type Sway } from '../shared/ragdoll';
 import { HIP, buildPerson, vestMesh, type Look, type Person } from './people';
 import { setWind } from './cloth';
 import { addJong } from './jong';
@@ -111,7 +114,8 @@ const {
   setLookout,
   isLight,
   setHour,
-  setRain,
+  setAir,
+  setFlash,
   setHull,
   setSwell,
   setLightWater,
@@ -310,8 +314,8 @@ function onStair(dock: number, y: number, side = 0): THREE.Vector3 {
   return new THREE.Vector3(s.lo[0] + (s.hi[0] - s.lo[0]) * k + Math.cos(yaw) * side, y, s.lo[1] + (s.hi[1] - s.lo[1]) * k - Math.sin(yaw) * side);
 }
 
-// From the Tambing deck down the steps, onto the foredeck and to the seat. The boat's end
-// follows the hull, so nobody walks on air while she heaves.
+// From the Tambing deck down the steps, over whichever part of her rail is at the stair and to the seat. The
+// boat's end follows the hull, so nobody walks on air while she heaves.
 const hullOf = (host: THREE.Object3D): HullKey => (host === boatGroup ? rig.boat : 'plank');
 const [stem, coaming] = [lines(0.97), lines(0.78)];
 /** A passenger's place on whichever boat. */
@@ -322,9 +326,28 @@ const seatOf = (c: Customer, host: THREE.Object3D) => {
 function stairWalk(c: Customer, host: THREE.Object3D): THREE.Vector3[] {
   const [sx, , sz] = seatOf(c, host);
   const hull = hullOf(host);
-  const over = [aboard([0, stem.top, stem.z], hull), aboard([0, coaming.top, coaming.z], hull), [sx, -0.2, sz] as const].map((p) =>
+  const shape = HULLS[hull].shape;
+  const mine = host === boatGroup;
+  // The rivals always come in bow first.
+  const { rail: [rx, rz], side } = mine ? gangway(c.legDock) : { rail: [0, 9], side: 0 };
+  const at = Math.max(-3.76, Math.min(3.76, rz / shape.length));
+  const { b, top } = lines((at + 4) / 8);
+  const x = Math.max(-b, Math.min(b, rx / shape.beam));
+  // Then along the middle of her, past the coaming if they came over the bow.
+  const inside = at > 2.2 ? [0, coaming.top, coaming.z] as const : [0, -0.2, Math.max(-2.4, at)] as const;
+  const over = [aboard([x, top, at], hull), aboard([...inside], hull), [sx, -0.2, sz] as const].map((p) =>
     new THREE.Vector3(...p).applyQuaternion(host.quaternion).add(host.position));
-  return [waitPoint(c.legDock), onStair(c.legDock, stem.top, host === boatGroup ? alongStair(boat, docks[c.legDock]) : 0), ...over];
+  return [waitPoint(c.legDock), onStair(c.legDock, stem.top, side), ...over];
+}
+/** Where she and the stair of `dock` are nearest, eased, so nobody is whisked along her rail as she turns. */
+const gang = { dock: -1, rail: [0, 0] as [number, number], side: 0 };
+function gangway(dock: number): typeof gang {
+  const { rail, side } = touchOf(boat, docks[dock]);
+  const k = gang.dock === dock ? 1 - Math.exp(-frameTime * 5) : 1;
+  gang.dock = dock;
+  gang.rail = [gang.rail[0] + (rail[0] - gang.rail[0]) * k, gang.rail[1] + (rail[1] - gang.rail[1]) * k];
+  gang.side += (side - gang.side) * k;
+  return gang;
 }
 
 // Put a customer's character where it should be at `now`: a walk along its
@@ -345,7 +368,7 @@ function placeCustomer(rider: Rider, customer: Customer, now: number, host: THRE
     const spread = ((customer.id % 5) - 2) * 1.1;
     const yaw = docks[customer.from].yaw;
     obj.position.set(stand.x + Math.cos(yaw) * spread, stand.y, stand.z - Math.sin(yaw) * spread);
-    obj.rotation.y = yaw;
+    obj.rotation.set(0, yaw, 0);
     rider.stand.stride(null);
     return;
   }
@@ -359,13 +382,15 @@ function placeCustomer(rider: Rider, customer: Customer, now: number, host: THRE
     total += d;
   }
   let target = p * total;
-  // Over the bow: the boat's part and the stair's part each take their set share of the time,
-  // so feet touch the stair at ON_STAIR whichever seat they came from.
+  // The stair's part, the step across and the boat's part each take their set share of the time, as shared/boarding.ts
+  // has it, whichever seat they came from.
   if (customer.phase === 'boarding' || customer.phase === 'unloading') {
     const off = customer.phase === 'unloading';
-    const k = off ? ON_STAIR : 1 - ON_STAIR;
-    const first = off ? total - seg[seg.length - 1] : seg[0];
-    target = p < k ? (p / k) * first : first + ((p - k) / (1 - k)) * (total - first);
+    const [from, to] = off ? [1 - IN_BOAT, ON_STAIR] : [1 - ON_STAIR, IN_BOAT];
+    const step = off ? seg.length - 2 : 1; // which leg goes across
+    const first = seg.slice(0, step).reduce((a, b) => a + b, 0);
+    const across = first + seg[step];
+    target = p < from ? (p / from) * first : p < to ? first + ((p - from) / (to - from)) * seg[step] : across + ((p - to) / (1 - to)) * (total - across);
   }
   let acc = 0;
   let i = 0;
@@ -377,10 +402,19 @@ function placeCustomer(rider: Rider, customer: Customer, now: number, host: THRE
   obj.position.lerpVectors(path[i], path[i + 1], Math.max(0, Math.min(1, t)));
   // Village legs climb an arch bridge: height comes from where they stand.
   if (customer.phase === 'arriving' || customer.phase === 'departing') obj.position.y += archLift(obj.position.x, obj.position.z);
-  rider.stand.stride(p > 0 ? target : null);
+  rider.stand.stride(p > 0 && !customer.wary ? target : null);
   const toward = path[Math.min(i + 1, path.length - 1)];
-  obj.rotation.y = Math.atan2(toward.x - obj.position.x, toward.z - obj.position.z);
+  obj.rotation.set(0, Math.atan2(toward.x - obj.position.x, toward.z - obj.position.z), 0);
+  const { balance } = customer;
+  if (!balance || customer.phase === 'arriving' || customer.phase === 'departing') return;
+  // Over they lean, from the feet, with their arms out.
+  const [ox, oz] = balance.off;
+  tilt.setFromUnitVectors(UP, new THREE.Vector3(ox, LEG, oz).normalize());
+  obj.quaternion.premultiply(tilt);
+  const k = inBoat(customer, now);
+  rider.stand.teeter(Math.min(1, Math.hypot(ox, oz) * 5 + (k > 0 && k < 1 ? 0.35 : 0)), now);
 }
+const tilt = new THREE.Quaternion();
 
 // A customer: a man or a woman from the village in their own colour of baju, so a crowd
 // reads as distinct people.
@@ -585,7 +619,7 @@ function shaken(who: Person, s: Sway, { felt: [x, y, z] }: Grip, yaw: number, st
 }
 
 /** Someone out of the boat: a ragdoll until it floats, then `rise` from 0 to 1 as they come up to swim. */
-interface Fall { doll: Doll; pose: Limp; clock: number; side: number; rise: number }
+interface Fall { doll: Doll; pose: Limp; clock: number; side: number; rise: number; /** Between her and this dock's stair. */ stair?: number }
 function fallFrom(at: V3, yaw: number, side: number, up: number): Fall {
   const away = (v: V3) => rotate(boat.q, v);
   // The way the boat flung them, and what speed she had.
@@ -594,6 +628,41 @@ function fallFrom(at: V3, yaw: number, side: number, up: number): Fall {
   const doll = throwDoll([p.x, p.y + 0.35, p.z], yaw, [boat.vel[0] + x, up, boat.vel[2] + z], away([(Math.random() - 0.5) * 5, (Math.random() - 0.5) * 4, -side * (3 + Math.random() * 3)]));
   return { doll, pose: poseOf(doll), clock: 0, side, rise: 0 };
 }
+/** Off the steps of `dock` a body slides back down into the river; true if they stopped this point of it. */
+function stopStair(p: V3, dock: number): boolean {
+  const f = landingAt(dock, gang.side);
+  if (!f) return false;
+  const [dx, dz] = [f.lo[0] - f.hi[0], f.lo[1] - f.hi[1]];
+  const long = Math.hypot(dx, dz);
+  const down = ((p[0] - f.hi[0]) * dx + (p[2] - f.hi[1]) * dz) / long;
+  const across = ((p[0] - f.hi[0]) * dz - (p[2] - f.hi[1]) * dx) / long;
+  const deep = DECK_Y * (1 - down / long) - p[1];
+  if (Math.abs(across) > STAIR_HALF || down < 0 || deep < 0 || deep > 0.6 || p[1] < -0.2) return false;
+  // Out along the slope's own normal.
+  const l = Math.hypot(long, DECK_Y);
+  const out = (deep * long) / l;
+  p[0] += (dx / long) * out * (DECK_Y / l);
+  p[1] += out * (long / l);
+  p[2] += (dz / long) * out * (DECK_Y / l);
+  return true;
+}
+/** Someone lost their footing between boat and stair: they go over the way they were leaning, and off the end of the steps. */
+function slip(c: Customer): void {
+  const rider = passengers.get(c.id);
+  if (!rider || !c.balance) return;
+  const { off: [ox, oz], v: [vx, vz] } = c.balance;
+  const { yaw } = docks[c.legDock];
+  // To the side of the stair they lean to, where there is water.
+  const over = Math.sign(ox * Math.cos(yaw) - oz * Math.sin(yaw)) || 1;
+  const [px, pz] = [Math.cos(yaw) * over * 1.3 + Math.sin(yaw) * 0.4, -Math.sin(yaw) * over * 1.3 + Math.cos(yaw) * 0.4];
+  const vel: V3 = [boat.vel[0] + vx + px, 0.6, boat.vel[2] + vz + pz];
+  const at = rider.root.position;
+  const doll = throwDoll([at.x + ox, at.y + HIP, at.z + oz], rider.root.rotation.y, vel, [(vz + pz) / LEG, (Math.random() - 0.5) * 2, -(vx + px) / LEG]);
+  const side = Math.sign(rotate(conj(boat.q), [px, 0, pz])[0]) || 1;
+  rider.fall = { doll, pose: poseOf(doll), clock: 0, side, rise: 0, stair: c.legDock };
+  delete c.balance;
+  complain('slip', true, game.aboard[0]);
+}
 /** Move `root` and the limbs of `who` through a fall. True while it lasts; `at` ends up where they swim. */
 function tumble(f: Fall, root: THREE.Object3D, who: Person, at: { x: number; z: number }): boolean {
   const { doll } = f;
@@ -601,11 +670,12 @@ function tumble(f: Fall, root: THREE.Object3D, who: Person, at: { x: number; z: 
   const river = waterAt(at.x, at.z, sea, wake, 0).height;
   if (!f.rise) {
     const { beam, length } = HULLS[rig.boat].shape;
-    const wide = 0.8 * beam;
-    // Once clear of the seat, not back through her side.
     const shove = (p: V3) => {
+      if (f.stair !== undefined && stopStair(p, f.stair)) return true;
+      // Once clear of the seat, not back through her side.
       if (doll.t < 0.25) return;
       const [x, y, z] = rotate(conj(boat.q), v3.sub(p, boat.pos));
+      const wide = halfBeam(Math.max(0, Math.min(1, (z / length + 4) / 8))) * beam + 0.06;
       if (Math.abs(x) > wide || Math.abs(z) > 4 * length || y > 0.4 || y < -0.7) return;
       const out = v3.add(boat.pos, rotate(boat.q, [f.side * wide, y, z]));
       [p[0], p[1], p[2]] = out;
@@ -642,7 +712,7 @@ function seatDown(rider: Rider, c: Customer, host: THREE.Object3D = boatGroup, b
   rider.vest.visible = !!c.vest;
   const seat = seatOf(c, host);
   rider.root.position.set(...seat);
-  rider.root.rotation.y = facing(seat);
+  rider.root.rotation.set(0, facing(seat), 0);
   shaken(rider.sit, rider.sway, by, facing(seat), 0.8 + (c.id % 5) * 0.1);
 }
 
@@ -756,6 +826,7 @@ const GRIPES = {
   shaken: [['Bisai-bisai, bang! 😱', 'Tacabut jantung ku! 💔', 'Kan lumba kah ani? 🏁', 'Gugur gigi palsu ku! 🦷', 'Mama! Mau balik! 😭', 'Ampun bang, ampun! 🙏', 'Kajar-kajar lutut ku! 🦵', 'Tinggal nyawa ku di belakang 👻', 'Membari tungkal! 😖'], ['Slow down! 😱', 'I left my soul back there 👻', 'I feel sick… 🤢', 'Is this the fast ferry? 😵']],
   fast: [['Memius eh! 💨', 'Ijap ku! 😳', 'Telakap karang tudung ku ni 🧕', 'Kajar-kajar lutut ku 🦵'], ['Whoa, fast! 💨', 'Hold my hat! 👒', 'Best ride ever! 🤩']],
   crash: [['Aduh, kapala ku! 🤕', 'Mak oi! 😵', 'Lesen beli di mana, bang? 😤', 'Mata di mana, bang? 👀', 'Atu tiang, bukan jalan! 🤦', 'Banjul sudah dahi ku 🥚'], ['Ouch! My head! 🤕', 'Where did you get your licence? 😤', 'That was a whole village! 🤦', 'Can you even drive? 😳']],
+  slip: [['Eh! Tagalincir ia! 😱', 'Pigang bang, pigang! ✋', 'Rapat sikit, bang! 🛶'], ['They slipped! 😱', 'Hold the boat still! ✋']],
   gone: [['Eh! Ada urang gugur! 😱', 'Bang, kurang satu! ☝️', 'Bah, mandi sungai tah ia 🏊'], ['Someone fell in! 😱', 'We are one short! ☝️', 'Was that on purpose? 😳']],
   help: [['Tolong bang! 🆘', 'Ada buaya kah sini? 🐊', 'Basah telefon ku! 📱', 'Nda ku pandai barenang! 😭'], ['Help! 🆘', 'Are there crocodiles? 🐊', 'My phone! 📱']],
   buaya: [['BUAYAAA! 🐊😱', 'Atu bukan kayu, bang! 🪵', 'Lakas bang! Ia liat ku! 👀', 'Manis ku, bang, jangan ku dulu 😭', 'Angkat kaki! Angkat kaki! 🦶'], ['CROCODILE! 🐊😱', 'That is NOT a log! 🪵', 'It winked at me! 😳', 'I taste terrible! 😭']],
@@ -788,7 +859,7 @@ function listen(dt: number): void {
   if (myFire()) return complain('fire');
   if (grip.lost > 0.25 || load(grip) > 6.5) complain('shaken');
   if (t - moaned < 14) return;
-  const about: Gripe | null = wetness > 0.4 && !hasRoof(rig) ? 'wet' : idle > 10 && !atSight() ? 'stuck' : game.aboard.some((c) => !touring(c) && t - c.boardedAt > 100) ? 'late' : horizontalSpeed(boat) > FAST ? 'fast' : null;
+  const about: Gripe | null = air.rain > 0.4 && !hasRoof(rig) ? 'wet' : idle > 10 && !atSight() ? 'stuck' : game.aboard.some((c) => !touring(c) && t - c.boardedAt > 100) ? 'late' : horizontalSpeed(boat) > FAST ? 'fast' : null;
   if (!about) return;
   moaned = t;
   complain(about);
@@ -1076,15 +1147,17 @@ const bnd = (sen: number) => `${sen < 0 ? '-' : ''}B$${(Math.abs(sen) / 100).toF
 
 // What is still missing for a landing at the Tambing close by (-1: none).
 function landingHint(near: number): string {
+  const crossing = game.moving.filter((c) => c.phase === 'boarding' || c.phase === 'unloading');
+  if (crossing.length && !net) {
+    if (crossing.some((c) => c.wary)) return '✋ Too far to step across: ease her back to the stairs';
+    if (crossing.some((c) => c.balance && Math.hypot(...c.balance.off) > 0.12)) return '😰 They are losing their balance: hold her still';
+  }
   if (game.docked !== null) {
-    const off = game.moving.some((c) => c.phase === 'unloading');
-    return `At the stairs of ${docks[game.docked].name}${off ? ' · passengers getting off' : ''}`;
+    if (crossing.length) return `${crossing[0].phase === 'boarding' ? 'Getting in' : 'Getting off'}: hold her against the stairs with the throttle`;
+    return `At the stairs of ${docks[game.docked].name}. ${touchOf(boat, docks[game.docked]).gap > 0.3 ? 'Drifting off: a touch of throttle' : 'Keep her there with a touch of throttle'}`;
   }
   if (near < 0) return '';
-  if (horizontalSpeed(boat) >= DOCK_MAX_SPEED) return 'Slow down to land';
-  const a = approach(boat, docks[near]);
-  if (a.off > Math.PI / 6) return 'Turn the bow to the stairs';
-  return a.inFront ? 'Ease the bow up to the stairs' : 'Line the bow up with the stairs';
+  return horizontalSpeed(boat) >= DOCK_MAX_SPEED ? 'Slow down to land' : 'Ease her up until any part of her touches the stairs';
 }
 
 // The panel at the bottom: whatever can be done here and now, one button each. Who to take at a
@@ -1100,6 +1173,8 @@ interface Panel {
   preview?: string;
   /** Buttons side by side, to leave what it is about in sight. */
   low?: boolean;
+  /** By touch one slim row, to be swiped along: she has to be held at the stairs meanwhile. */
+  tray?: boolean;
 }
 const picker = document.getElementById('picker')!;
 const pickerTitle = document.getElementById('picker-title')!;
@@ -1127,6 +1202,11 @@ const NUDGE_AGAIN = 7 * 24 * 3600e3;
 /** A fare in, there is something to lose: ask them to install the game, once a week at most. */
 const nudging = () => installable() && game.delivered >= 1 && Date.now() - (Number(localStorage.getItem(NUDGE_KEY)) || 0) > NUDGE_AGAIN;
 const nudged = () => localStorage.setItem(NUDGE_KEY, String(Date.now()));
+
+/** The player opened the list again while someone was crossing. */
+let unfolded = false;
+/** Someone is between the boat and the stairs. */
+const crossing = () => game.moving.some((c) => c.phase === 'boarding' || c.phase === 'unloading');
 
 function currentPanel(): Panel | null {
   if (!waved.has('elsewhere') && outOfDate()) {
@@ -1213,8 +1293,10 @@ function currentPanel(): Panel | null {
     return { title: '🏠 Home', note: why || 'Moor to walk round your house and island', buttons: [{ label: '🚶 Moor and step ashore', off: !!why, act: moor }, { label: '🛶 My boats', act: () => openPhone('garage') }] };
   }
   const list = choices(game);
+  if (!crossing()) unfolded = false;
+  else if (isTouch && !net && list.length && !unfolded) return { title: '', tray: true, buttons: [{ label: `👥 ${list.length} more waiting`, act: () => { unfolded = true; } }] };
   const market = atTamu() && rig.hoard.basket.length ? [{ label: '🧺 Sell your catch', price: `${rig.hoard.basket.length}`, act: () => showCatch('basket') }] : [];
-  if (!list.length && market.length) return { title: TAMU_DOCK, note: 'They buy fish, junk and old things', buttons: [...market, ...off] };
+  if (!list.length && market.length) return { title: TAMU_DOCK, note: 'They buy fish, junk and old things', tray: true, buttons: [...market, ...off] };
   if (list.length) {
     const free = seatsFree(game);
     const wet = refusing(game);
@@ -1222,6 +1304,7 @@ function currentPanel(): Panel | null {
     return {
       title: wet ? 'They will not board an open boat in the rain' : 'Who to take?',
       note: wet ? 'Fit a roof at a workshop' : `${free ? `${free} seat${free > 1 ? 's' : ''} free` : 'boat full'}`,
+      tray: true,
       buttons: [
         ...(unpaid && !wet ? [{ label: 'No cash? Join berangan', act: () => openPhone('berangan') }] : []),
         ...list.map((c) => ({
@@ -1259,7 +1342,7 @@ function currentPanel(): Panel | null {
   if (speed < 3 && !game.aboard.length && nudging()) {
     return { title: '📲 Keep your boats and money safe', note: 'They are kept only in this browser. Install the game so they are not cleared', buttons: [{ label: 'Show me how', act: () => { nudged(); openPhone('install'); } }, { label: 'Not now', act: nudged }] };
   }
-  if (off.length) return { title: docks[atStair()!].name, note: 'Nobody is waiting here just now', low: true, buttons: off };
+  if (off.length) return { title: docks[atStair()!].name, note: 'Nobody is waiting here just now', low: true, tray: true, buttons: off };
   return null;
 }
 
@@ -1317,6 +1400,7 @@ function updatePanel() {
   picker.classList.toggle('fresh', pickerTitle.textContent !== panel.title);
   picker.classList.toggle('story', !!panel.story);
   picker.classList.toggle('low', !!panel.low);
+  picker.classList.toggle('tray', !!panel.tray);
   pickerTitle.textContent = panel.title;
   pickerNote.textContent = panel.note ?? '';
   picker.querySelector('canvas, img')?.remove();
@@ -1364,7 +1448,7 @@ function updateHud(prompt: string) {
   updatePanel();
   if (!hud.score) return;
   const away = (i: number) => {
-    const [b, side, { yaw }] = [berthPoint(docks[i]), alongStair(boat, docks[i]), docks[i]];
+    const [b, side, { yaw }] = [berthPoint(docks[i]), touchOf(boat, docks[i]).side, docks[i]];
     return Math.hypot(boat.pos[0] - b[0] - Math.cos(yaw) * side, boat.pos[2] - b[2] + Math.sin(yaw) * side);
   };
   const nearest = (ids: number[]) => ids.reduce((a, b) => (away(b) < away(a) ? b : a));
@@ -1474,7 +1558,7 @@ function updateHud(prompt: string) {
   if (sos || bird || shoot) prompt = '';
   else if (flight) prompt = flight.landing ? `🛬 ${Math.round(flight.y)} m up, coming down on open water` : `🛩️ ${Math.round(flight.y)} m up. ${isTouch ? 'Tap Fly' : 'Press T'} again to land`;
   else if (rolling) prompt = '🛫 Full throttle: she lifts off by herself';
-  else if (!prompt && firstTrip && !net && !panel) prompt = game.aboard.length ? 'Now follow the arrow and land them at their stairs' : `${isTouch ? '' : 'W to go, A and D to steer. '}Follow the arrow, slow down and touch the stairs bow first`;
+  else if (!prompt && firstTrip && !net && !panel) prompt = game.aboard.length ? 'Now follow the arrow and land them at their stairs' : `${isTouch ? '' : 'W to go, A and D to steer. '}Follow the arrow, slow down and touch the stairs`;
   else if (!prompt && canFly() && game.aboard.some((c) => c.tourist && !c.flown)) prompt = `🧳 Tourists pay ${ALOFT.fare} times as much if you take them up`;
   else if (!prompt && !rescue && !traffic.tow && rig.fuel < tankOf(rig) * 0.15) prompt = '⛽ Fuel is low: a station is on the map';
   else if (!prompt && !race && !rescue && !traffic.tow && rig.hull < HOLED) prompt = `🔧 Damaged hull. ${slowed()}. Free tow: phone > Rescue`;
@@ -1570,6 +1654,10 @@ function applyEvents(events: GameEvent[]) {
     } else if (e.type === 'sight') {
       say(`📷 ${e.left ? `Lovely! ${e.left} more to see` : `Lovely! Now back to ${docks[c.to].name}`}`, 5);
       if (e.portrait && !net) ask = { c, name: e.name, x: e.x, z: e.z };
+    }
+    else if (e.type === 'slipped') {
+      slip(c);
+      say(game.docked === null ? '😱 The boat left them: someone is in the river!' : '😱 Lost their footing! Keep her pressed to the stairs', 5);
     }
     else if (e.type === 'rescued') {
       say(c.robbed ? 'Got them! Wet, one slipper short, and paying half' : c.hunted ? '🐊 Snatched from his jaws! They will pay extra for that' : 'Got them! Wet, cross, and paying half', 4);
@@ -2160,24 +2248,41 @@ function runTow(): boolean {
   return tow.phase === 'towing';
 }
 
-// Rain comes and goes by itself, unless the phone says otherwise. Local, like the clock.
-const RAIN_KEY = 'water-taxi:rain';
-type RainMode = 'auto' | 'dry' | 'rain';
-const RAIN_MODES: RainMode[] = ['auto', 'dry', 'rain'];
-let rainMode: RainMode = RAIN_MODES.find((m) => m === localStorage.getItem(RAIN_KEY)) ?? 'auto';
-let shower = false;
-let turnsAt = 200 + Math.random() * 240;
-let wetness = 0;
+// The weather turns by itself (shared/sky.ts), unless the phone says otherwise. Local, like the clock, and
+// alone on the river it moves the water too; online everyone's boat rides the same waves.
+const WEATHER_KEY = 'water-taxi:weather';
+const RAIN_KEY = 'water-taxi:rain'; // what it was before there was more to it than rain
+let weatherMode: WeatherKey | 'auto' = WEATHER_KEYS.find((k) => k === localStorage.getItem(WEATHER_KEY)) ?? (({ dry: 'clear', rain: 'rain' } as const)[localStorage.getItem(RAIN_KEY) ?? ''] ?? 'auto');
+let weather: WeatherKey = weatherMode === 'auto' ? 'clear' : weatherMode;
+let turnsAt = 120 + Math.random() * 120;
+const air: Air = airOf(weather);
+const lightning = { at: 12, lit: 0 };
+/** The waves as a share of the ordinary ones. */
+const seaShare = () => (net ? 1 : air.sea * (calmWater ? 0.45 : 1));
 function stepWeather(dt: number) {
-  if (t > turnsAt) {
-    shower = !shower;
-    turnsAt = t + (shower ? 90 + Math.random() * 90 : 240 + Math.random() * 240);
-    if (rainMode === 'auto') say(shower ? (game.roof ? '🌧 Rain! They will be glad of your roof' : '🌧 Rain! Nobody boards a boat without a roof') : 'The rain has passed', 5);
+  if (weatherMode !== 'auto') weather = weatherMode;
+  else if (t > turnsAt && !firstTrip) {
+    weather = nextWeather(weather, hourNow(), Math.random());
+    const { lasts: [least, most], news } = WEATHERS[weather];
+    turnsAt = t + least + Math.random() * (most - least);
+    say(weather === 'rain' ? `${news} ${game.roof ? 'They will be glad of your roof' : 'Nobody boards a boat without a roof'}` : news, 5);
   }
-  const want = rainMode === 'rain' || (rainMode === 'auto' && shower) ? 1 : 0;
-  wetness += Math.max(-dt / 8, Math.min(dt / 8, want - wetness));
-  setRain(Math.round(wetness * 20) / 20); // in steps: each one redraws the shadows
-  game.rain = wetness > 0.4;
+  stepAir(air, WEATHERS[weather], dt);
+  setAir(air);
+  game.rain = air.rain > 0.4;
+  if (!net) {
+    const share = seaShare();
+    setSea(share, lightWater);
+    setSwell(share);
+  }
+  // Lightning: a flicker, and the thunder after it.
+  lightning.lit = Math.max(0, lightning.lit - dt * 3.2);
+  if (air.rain > 0.85 && air.wind > 0.8 && t > lightning.at) {
+    lightning.at = t + 7 + Math.random() * 16;
+    lightning.lit = 1;
+    if (audio && !muted) boom(audio.ctx, 0.5 + Math.random() * 3, 0.9, false);
+  }
+  setFlash(calm.matches ? 0 : lightning.lit * (0.55 + 0.45 * Math.sin(lightning.lit * 21)));
 }
 
 // --- The other boats -----------------------------------------------------------
@@ -3853,6 +3958,26 @@ const hourNow = () => {
   return atNight || (showing() && skyAt(fixedHour ?? d.getHours()).day > 0) ? 21 : fixedHour ?? d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
 };
 const hourSlider = document.getElementById('time-slider') as HTMLInputElement;
+/** The same choice of weather under Settings and under Time. */
+const weatherBtns = [...document.querySelectorAll('.weathers')].flatMap((box) => (['auto', ...WEATHER_KEYS] as const).map((k) => {
+  const b = el('button', { type: 'button', onclick: () => pickWeather(k) });
+  box.append(b);
+  return { k, b };
+}));
+function paintWeather(): void {
+  for (const { k, b } of weatherBtns) {
+    b.textContent = k === 'auto' ? 'Changing' : WEATHERS[k].name;
+    b.classList.toggle('ghost', k !== weatherMode);
+    b.setAttribute('aria-pressed', String(k === weatherMode));
+  }
+  for (const e of document.querySelectorAll('.weather-now')) e.textContent = weatherMode === 'auto' ? `Changes by itself. Now: ${WEATHERS[weather].name}` : `Always ${WEATHERS[weatherMode].name}`;
+}
+function pickWeather(k: typeof weatherMode): void {
+  weatherMode = k;
+  localStorage.setItem(WEATHER_KEY, k);
+  if (k !== 'auto') weather = k;
+  paintWeather();
+}
 function paintTime(): void {
   // Night fares go by the real clock, whatever hour the river is showing.
   const real = new Date();
@@ -3865,6 +3990,7 @@ function paintTime(): void {
   document.getElementById('time-mode')!.textContent = fixedHour === null ? 'Following the real time' : 'Held at the hour you picked';
   document.getElementById('time-real')!.classList.toggle('ghost', fixedHour !== null);
   hourSlider.value = String(h);
+  paintWeather();
 }
 function pickHour(h: number | null): void {
   fixedHour = h;
@@ -3877,16 +4003,6 @@ document.getElementById('time-real')?.addEventListener('click', () => pickHour(n
 for (const b of phone.querySelectorAll<HTMLElement>('[data-hour]')) b.addEventListener('click', () => pickHour(Number(b.dataset.hour)));
 paintTime();
 setInterval(paintTime, 15_000);
-const rainBtn = document.getElementById('time-rain');
-const paintRain = () => {
-  if (rainBtn) rainBtn.textContent = `Rain: ${{ auto: 'comes and goes', dry: 'never', rain: 'always' }[rainMode]}`;
-};
-paintRain();
-rainBtn?.addEventListener('click', () => {
-  rainMode = RAIN_MODES[(RAIN_MODES.indexOf(rainMode) + 1) % RAIN_MODES.length];
-  localStorage.setItem(RAIN_KEY, rainMode);
-  paintRain();
-});
 
 settingsSave?.addEventListener('click', () => {
   applyName(settingsName?.value ?? '');
@@ -4033,7 +4149,7 @@ waterBtn.addEventListener('click', () => {
   paintWaves();
 });
 function paintWaves(): void {
-  const share = calmWater && !net ? 0.45 : 1;
+  const share = seaShare();
   // Online the host moves every boat, so its waves stay as they are and only the drawing is spared.
   lightWater = WATER[waterMode] === 'light' || (WATER[waterMode] === 'auto' && isLight());
   setSea(share, lightWater && !net);
@@ -4274,7 +4390,7 @@ function updateAudio(throttle: number, speed: number): void {
   audio.osc.frequency.setTargetAtTime((38 + load * 22 + speed * 3) * (HULLS[rig.boat].jet ? (boat.air ? 2.3 : 1.7) : HULLS[rig.boat].wings ? 1.4 : 1), now, 0.1);
   audio.filter.frequency.setTargetAtTime(250 + speed * 60 + load * 200, now, 0.1);
   audio.gain.gain.setTargetAtTime(ashore || bird || fishing.on || HULLS[rig.boat].paddled ? 0 : 0.05 + load * 0.07, now, 0.1);
-  audio.wash.gain.setTargetAtTime(Math.min(0.12, speed * 0.012) + wetness * 0.09, now, 0.2);
+  audio.wash.gain.setTargetAtTime(Math.min(0.12, speed * 0.012) + air.rain * 0.09 + air.wind * 0.02, now, 0.2);
   audio.siren.play(siren && !bird && !ashore ? 1 : 0);
   audio.radio.play(rig.style.props.includes('speaker') ? TUNES[tune] ?? null : null);
 }
@@ -4428,10 +4544,13 @@ if (import.meta.env.DEV) {
     shoot: () => shoot,
     taxi,
     traffic,
-    rain(k: number) {
-      rainMode = k ? 'rain' : 'dry';
-      wetness = k;
+    /** That weather, at once. */
+    weather(k: WeatherKey) {
+      weatherMode = weather = k;
+      Object.assign(air, airOf(k));
+      stepWeather(0);
     },
+    air,
     crash,
     overboard,
     waypoints: () => waypoints,
@@ -4576,7 +4695,8 @@ function tick(input: BoatInput) {
     }
     shake(before);
   }
-  if (!race && !onRope && !up) holdStair(boat, docks, input.throttle, STEP);
+  if (!race && !onRope && !up && !ashore) backwash(boat, docks, STEP, seaShare());
+  if (!net && !onRope && !up && !ashore) blow(boat, air.wind, STEP);
   // Tied up while she is worked on or waits for fuel with an empty tank, and on her anchor while someone fishes.
   // ponytail: online the server moves her, so there she drifts; upgrade path is an `anchor` flag in the input message.
   if ((phonePage === 'boat' && !input.throttle) || ((anchored || fishing.on || bird || shoot) && !net) || (rig.fuel <= 0 && !onRope && serviceAt(boat.pos[0], boat.pos[2], 0)?.kind === 'fuel')) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
@@ -4629,7 +4749,10 @@ function tick(input: BoatInput) {
     if (roomRace) stepRoomRace(race);
     else stepRivals(race);
   }
-  applyEvents(stepGame(game, race || serving() || bird || up ? null : dockedAt(boat, docks, game.docked), docks, layouts, t, STEP));
+  const landed = race || serving() || bird || up ? null : dockedAt(boat, docks, game.docked);
+  // Made fast at the steps she lies still, and what the server says of her is no floor to stand on.
+  if (!ashore && !net) applyEvents(stepBoarding(game, boat, landed === null ? null : docks[landed], t, STEP, holdOf(rig)));
+  applyEvents(stepGame(game, landed, docks, layouts, t, STEP));
   t += STEP;
   sea += STEP;
 }
@@ -4817,11 +4940,11 @@ const atStair = () => game.docked ?? (serving() ? dockedAt(boat, docks) : null);
 /** Out of the boat and up the steps, in a village or the city. */
 function stepOffButton(): Panel['buttons'] {
   const i = atStair();
-  return net || i === null || game.overboard.length || !landingAt(i) ? [] : [{ label: '🚶 Step ashore', off: !!mooringBlocked(), act: () => stepOff(i) }];
+  return net || i === null || crossing() || game.overboard.length || !landingAt(i) ? [] : [{ label: '🚶 Step ashore', off: !!mooringBlocked(), act: () => stepOff(i) }];
 }
 function stepOff(i: number): void {
   if (mooringBlocked()) return;
-  const at = landingAt(i, alongStair(boat, docks[i]))!;
+  const at = landingAt(i, touchOf(boat, docks[i]).side)!;
   stopFishing();
   ashore = { w: { ...at.start }, yaw: at.yaw, gone: 0, y: at.start.y, run: 0, town: { ...at, name: docks[i].name, boat: [boat.pos[0], boat.pos[2]] } };
   goAshore(true, at.yaw);
@@ -5433,6 +5556,9 @@ function aimCamera(heading: number): void {
   camera.quaternion.copy(level).multiply(look.setFromEuler(new THREE.Euler(-orbit.pitch, orbit.yaw + Math.PI, 0, 'YXZ')));
 }
 
+/** How much of the throttle the keys give with Shift held: for holding her at the stairs. */
+const GENTLE = 0.3;
+
 function frame() {
   const now = performance.now() / 1000;
   // Time itself slows as a hand closes on a chicken.
@@ -5442,11 +5568,12 @@ function frame() {
   last = now;
 
   const keyThrottle = held.has('KeyW') || held.has('ArrowUp') ? 1 : held.has('KeyS') || held.has('ArrowDown') ? BOAT.reverse : 0;
+  const gently = held.has('ShiftLeft') || held.has('ShiftRight') ? GENTLE : 1;
   const keySteer = held.has('KeyA') || held.has('ArrowLeft') ? -1 : held.has('KeyD') || held.has('ArrowRight') ? 1 : 0;
   // Keyboard wins when used; otherwise the touch sliders drive. Reverse is
   // capped at BOAT.reverse, matching the keyboard's S key.
   const waiting = race !== null && race.t < 0; // for the starting signal
-  const throttle = waiting ? 0 : crew ? pull(crew) : keyThrottle !== 0 ? keyThrottle : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
+  const throttle = waiting ? 0 : crew ? pull(crew) : keyThrottle !== 0 ? keyThrottle * (ashore || bird ? 1 : gently) : touchInput.throttle > 0 ? touchInput.throttle : touchInput.throttle * -BOAT.reverse;
   const steer = keySteer !== 0 ? keySteer : touchInput.steer;
   const input = ashore || bird || fishing.on || shoot ? helm(0, 0) : helm(throttle, steer);
   if (bird?.swim) stepPaddle(bird, dt, throttle < 0 ? throttle / -BOAT.reverse : throttle, steer);
@@ -5530,7 +5657,7 @@ function frame() {
     camera.position.set(...devEye[0]);
     camera.lookAt(...devEye[1]);
   }
-  drawRain(t, camera.position, wetness, day);
+  drawRain(dt, camera.position, air.rain, day, air.wind);
   splash.draw(t, day, renderer.domElement.height);
 
   studio.step(dt);

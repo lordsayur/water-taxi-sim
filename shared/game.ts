@@ -1,18 +1,19 @@
 import { NO_CASH, feeOn } from './berangan';
 import type { Dock } from './docks';
+import type { Balance } from './ragdoll';
 import { ALOFT, PICTURES, PORTRAIT, SHOTS, TOURS, UNSEEN_BONUS } from './tours';
 
 /** Seats on the standard boat. */
 export const MAX_ABOARD = 4;
 /** Seconds a passenger takes over the bow and the stair, on or off the boat. */
-export const TRANSFER_TIME = 3;
+export const TRANSFER_TIME = 4.5;
 /** Seconds between one passenger setting off and the next: they go in single file. */
 export const TRANSFER_GAP = 1;
 /** Share of the way off at which a passenger's feet are on the stair (boarding runs it in
  * reverse). The client paces the walk to it, so what is seen and what counts agree. */
 export const ON_STAIR = 0.6;
-/** Share of the way on by which they are over the bow and in the boat. */
-const IN_BOAT = 0.55;
+/** Share of the way on by which they are over her rail and in the boat. */
+export const IN_BOAT = 0.6;
 /** Metres per second a customer walks through the village. A brisk pace, so
  * even a building at the far end of a village spine reaches the Tambing in a
  * reasonable time. */
@@ -94,6 +95,10 @@ export interface Customer {
   extra?: number;
   /** The bomoh buaya, whom the crocodile listens to. */
   bomoh?: boolean;
+  /** On their feet between seat and stair (shared/boarding.ts). */
+  balance?: Balance;
+  /** Waiting at the edge for the boat to come closer or lie quieter. */
+  wary?: boolean;
   /** Where they fell in, and when. */
   fell?: { x: number; z: number; at: number };
 }
@@ -153,6 +158,8 @@ export type GameEvent =
   /** A stop done with, whether they want one of themselves there too, and where it is. */
   | { type: 'sight'; customer: Customer; name: string; left: number; portrait: boolean; x: number; z: number }
   | { type: 'picture'; customer: Customer; n: number; of: number; sen: number }
+  /** Lost their footing on the way on or off. */
+  | { type: 'slipped'; customer: Customer }
   | { type: 'rescued'; customer: Customer }
   | { type: 'lost'; customer: Customer };
 
@@ -343,6 +350,7 @@ function transfer(g: GameState, c: Customer, phase: 'boarding' | 'unloading', do
   c.legDock = dock;
   c.moveAt = Math.max(now, ...ahead);
   c.moveDur = TRANSFER_TIME;
+  delete c.balance;
   g.moving.push(c);
 }
 
@@ -515,10 +523,13 @@ export const TUMBLE = 3;
 /** Someone goes over the side at (x, z). Null if nobody is aboard. */
 export function spill(g: GameState, x: number, z: number, now: number): Customer | null {
   const [c] = g.aboard.splice(pickIndex(g.aboard.length), 1);
-  if (!c) return null;
+  if (c) soak(g, c, x, z, now);
+  return c ?? null;
+}
+/** `c`, already taken off whichever list they were on, is in the river at (x, z). */
+export function soak(g: GameState, c: Customer, x: number, z: number, now: number): void {
   Object.assign(c, { phase: 'overboard', soaked: true, fell: { x, z, at: now } });
   g.overboard.push(c);
-  return c;
 }
 
 /** Pull in whoever is in reach of a boat at (x, z) doing `speed`; give up those left too long. */
