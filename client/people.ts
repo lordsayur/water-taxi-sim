@@ -14,8 +14,8 @@ export interface Person {
   stride: (metres: number | null, run?: number) => void;
   /** Both arms up, waving for help at time `t`. */
   wave: (t: number) => void;
-  /** Astride a saddle, both hands on the bars; or off it, sitting as before. */
-  mount: (on: boolean) => void;
+  /** Astride a saddle, both hands on the bars; on her feet on a board, knees bent, hips where they were; or sitting as before. */
+  mount: (how: 'seat' | 'saddle' | 'board') => void;
   /** Both hands on a fishing rod held out in front, turned `lean` (-1 left to 1 right) and drawn back by `pull`, 0 to 1. */
   hold: (lean: number, pull: number) => void;
   /** What turns at the hips: whatever is worn goes in here. */
@@ -299,7 +299,22 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
     } else s.tube([[0, y + 0.034, z - 0.045], [0, y + 0.03, z + 0.045], [0, y + 0.018, z + 0.13]], [[0.038, 0.036], [0.042, 0.03], [0.032, 0.017]], shoe, 10);
     s.pad([0, y, z + 0.04], [0.085, 0.018, 0.23], 0.008, look === 'man' ? '#0e0d0c' : '#3a2c24');
   };
+  /** One leg to stand on, in two pieces. */
+  const upright = (host: THREE.Object3D, x: number): { leg: THREE.Group; shin: THREE.Group } => {
+    const leg = limb(host, [x * 0.086, 0, 0], (s) => {
+      s.tube([[0, 0.01, 0], [0, -0.2, 0.004], [0, KNEE + (bare ? 0.03 : 0), 0.002]], [0.084, 0.074, bare ? 0.069 : 0.06], trousers, 12);
+      if (bare) s.tube([[0, KNEE + 0.06, 0.002], [0, KNEE, 0.004]], [0.052, 0.049], skin, 10);
+    });
+    const shin = limb(leg, [0, KNEE, 0], (s) => {
+      if (bare) s.tube([[0, 0.005, 0.004], [0, -0.12, -0.01], [0, -0.34, 0]], [0.049, 0.049, 0.03], skin, 10);
+      else s.tube([[0, 0.005, 0.002], [0, -0.16, -0.004], [0, -0.355, 0]], [0.06, 0.056, 0.054], trousers, 12);
+      foot(s, -0.421, 0.01);
+    });
+    return { leg, shin };
+  };
   const shins: THREE.Group[] = [];
+  /** The legs of one who sits, for when they stand on a board. Made when first asked for. */
+  let standing: THREE.Group | null = null;
   const legs = [-1, 1].map((x) => {
     if (sit) return limb(seat, [x * 0.088, 0, 0], (s) => {
       // A bent leg in one skin; a long skirt lies over both.
@@ -311,15 +326,8 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
       } else s.tube([[0, 0, 0], [0, 0.015, 0.18], knee, [0, -0.045, 0.408], [0, -0.15, 0.412], [0, -0.285, 0.42]], [0.086, 0.077, 0.067, 0.063, 0.058, 0.054], trousers, 12);
       foot(s, -0.325, 0.44);
     });
-    const leg = limb(body, [x * 0.086, 0, 0], (s) => {
-      s.tube([[0, 0.01, 0], [0, -0.2, 0.004], [0, KNEE + (bare ? 0.03 : 0), 0.002]], [0.084, 0.074, bare ? 0.069 : 0.06], trousers, 12);
-      if (bare) s.tube([[0, KNEE + 0.06, 0.002], [0, KNEE, 0.004]], [0.052, 0.049], skin, 10);
-    });
-    shins.push(limb(leg, [0, KNEE, 0], (s) => {
-      if (bare) s.tube([[0, 0.005, 0.004], [0, -0.12, -0.01], [0, -0.34, 0]], [0.049, 0.049, 0.03], skin, 10);
-      else s.tube([[0, 0.005, 0.002], [0, -0.16, -0.004], [0, -0.355, 0]], [0.06, 0.056, 0.054], trousers, 12);
-      foot(s, -0.421, 0.01);
-    }));
+    const { leg, shin } = upright(body, x);
+    shins.push(shin);
     return leg;
   });
   const loose = look === 'woman' || look === 'man';
@@ -376,11 +384,26 @@ export function buildPerson(look: Look, shirt: THREE.ColorRepresentation, opts: 
       body.rotation.set(metres === null ? 0 : 0.2 * run, -swing * 0.12, 0);
       body.position.y = HIP + (metres === null ? 0 : Math.abs(Math.cos(k)) * (0.03 + 0.04 * run) - 0.015);
     },
-    mount(on) {
-      lean = on ? 0.24 : 0;
+    mount(how) {
+      const [on, board] = [how === 'saddle', how === 'board'];
+      lean = on ? 0.24 : board ? 0.12 : 0;
       body.rotation.x = lean;
       legs.forEach((l, i) => l.rotation.set(on ? 0.42 : 0, on ? (i ? 0.42 : -0.42) : 0, 0));
-      rest = on ? arms.map((_, i) => new THREE.Euler(i ? -0.95 : -0.72, 0, (i ? 1 : -1) * 0.42)) : seated;
+      if (board && !standing) {
+        standing = new THREE.Group();
+        standing.position.y = body.position.y;
+        // One foot ahead of the other, turned out, knees giving.
+        for (const x of [-1, 1]) {
+          const { leg, shin } = upright(standing, x);
+          leg.rotation.set(x < 0 ? -0.72 : 0.12, 0, x * 0.1);
+          shin.rotation.x = x < 0 ? 0.5 : 0.52;
+        }
+        standing.traverse((o) => { o.castShadow = false; });
+        root.add(standing);
+      }
+      if (standing) standing.visible = board;
+      seat.visible = !board || !sit;
+      rest = on ? arms.map((_, i) => new THREE.Euler(i ? -0.95 : -0.72, 0, (i ? 1 : -1) * 0.42)) : board ? arms.map((_, i) => new THREE.Euler(i ? 0.25 : -0.1, 0, (i ? 1 : -1) * 0.75)) : seated;
       arms.forEach((a, i) => a.rotation.copy(rest[i]));
     },
     wave(t) {

@@ -18,9 +18,12 @@ if (isProd) {
   const { createServer: createVite } = await import('vite');
   const vite = await createVite({
     configFile: resolve(rootDir, 'vite.config.ts'),
-    server: { middlewareMode: true, hmr: { server: httpServer } },
+    // No hot reload, and what was served is kept until `npm run restart` (`watch: null` would keep nothing).
+    server: { middlewareMode: true, hmr: false, ws: false, watch: { ignored: ['**'] } },
     appType: 'mpa',
   });
+  // The built Storybook (`npm run build-storybook`), whose feature stories play the game served here.
+  app.use('/storybook', express.static(resolve(rootDir, 'storybook-static')));
   app.use(vite.middlewares);
 }
 

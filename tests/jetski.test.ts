@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBoat, horizontalSpeed, rotate, stepBoat, type WaterFn } from '../shared/boat';
 import { RAMPS, collideRamps, overRamps } from '../shared/ramps';
-import { HULLS, powerOf } from '../shared/rig';
+import { HULLS, boatsFor, powerOf, readRig } from '../shared/rig';
 import { PACES, drum, newCrew, offBeat, pull, stepCrew, strike } from '../shared/regatta';
 import { waterAt } from '../shared/waves';
 
@@ -30,6 +30,29 @@ test('she rights herself when thrown on her back', () => {
   b.q = [0, 0, Math.sin(1.5), Math.cos(1.5)];
   for (let i = 0; i < 4 * 120; i++) stepBoat(b, STEP, i * STEP, { throttle: 0, steer: 0 }, river);
   assert.ok(rotate(b.q, [0, 1, 0])[1] > 0.8);
+});
+
+test('a hoverboard rides clear of the river, upright, still or flat out and turning', () => {
+  const push = powerOf({ boat: 'hoverboard', engine: 'outboard60' });
+  for (const [throttle, steer] of [[0, 0], [1, 0], [1, 1], [1, -0.5]]) {
+    const b = createBoat([0, 0, 0], 1.33, HULLS.hoverboard.shape);
+    let [low, high, sum, up, top, n] = [9, 0, 0, 1, 0, 0];
+    for (let i = 0; i < 40 * 120; i++) {
+      stepBoat(b, STEP, i * STEP, { throttle, steer, power: push }, river);
+      if (i < 360) continue;
+      const over = b.pos[1] - river(b.pos[0], b.pos[2], i * STEP).height;
+      [low, high, sum, n] = [Math.min(low, over), Math.max(high, over), sum + over, n + 1];
+      up = Math.min(up, rotate(b.q, [0, 1, 0])[1]);
+      top = Math.max(top, horizontalSpeed(b) * 3.6);
+    }
+    console.log(`hoverboard, throttle ${throttle}, helm ${steer}: ${low.toFixed(2)} to ${high.toFixed(2)} m up, mean ${(sum / n).toFixed(2)}, up ${up.toFixed(2)}, top ${top.toFixed(0)} km/h`);
+    assert.ok(low > 0 && sum / n > 0.35 && sum / n < 1 && up > 0.6 && (throttle ? top > (steer ? 25 : 40) && top < 80 : top < 8));
+  }
+});
+
+test('a present is not for sale, and shows only once it is hers', () => {
+  assert.ok(!boatsFor({ owned: ['plank'] }).includes('hoverboard') && boatsFor({ owned: ['hoverboard'] }).includes('hoverboard'));
+  assert.equal(readRig({ boat: 'hoverboard', owned: ['hoverboard'] }).boat, 'hoverboard');
 });
 
 test('a ramp throws a jet ski through the air and boosts her; its back is a wall', () => {

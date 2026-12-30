@@ -49,7 +49,7 @@
       </div>
       <div id="mode" role="group" hidden><div id="mode-head"><b id="mode-name"></b><span id="mode-note"></span></div><div id="mode-list"></div></div>
       <div id="hud-job">
-        <div id="guide" hidden><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span></div>
+        <button id="guide" type="button" disabled hidden><svg id="guide-arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 20 22 12 17 4 22Z"/></svg><span id="guide-text"></span><b id="guide-more"></b></button>
         <div id="lens" hidden><span id="lens-face" aria-hidden="true"></span><i><b id="lens-bar"></b></i><span id="lens-note"></span></div>
         <div id="hud-prompt"></div>
       </div>
@@ -137,6 +137,7 @@
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
           <li>Slow below 5 km/h and touch a Tambing's stairs with any part of the boat to land. Passengers for that stop get off by themselves.</li>
           <li>Coming up to a jetty, pick who to take, then <b>Call</b> them: they come down the steps and get in once the boat touches. Open the list again to change your mind or take more.</li>
+          <li>The list shows each fare and how far it is. With passengers for more than one place, tap the line at the top to choose who goes first; the arrow then points there.</li>
           <li>Nothing ties you up: waves and wind work the boat off the stairs. Hold her there with a touch of throttle (keys: hold <kbd>Shift</kbd> for slow ahead) and steer to keep her in place. People step across by themselves; if a gap opens or she lurches under their feet, they fall in. Pull them out and they pay half.</li>
           <li>The weather changes: wind and storms raise the waves, and fog hides the river, so slow down and use the map. With a low sun in your eyes you see little. <b>Time</b> on the phone picks the weather.</li>
           <li>Most trips cross between town (Yayasan, the Waterfront, the Tamu, the eco corridor) and the water villages.</li>
@@ -144,7 +145,7 @@
           <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>
+          <li>Fuel stations and workshops, in the city and by the villages, are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🛩️ The seaplane is the dearest boat there is. Tap <b>Fly</b> (<kbd>T</kbd>) and give full throttle over open water: she lifts off by herself. In the air the throttle climbs and dives; Fly again brings her down on open water. Tourists pay 3 times as much once they have flown, and take their pictures as you pass a 📷 sign. She flies only when you play alone.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
@@ -266,6 +267,8 @@
             <input id="settings-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
             <button id="settings-save" type="button">Save</button>
           </div>
+          <button id="settings-arcade" type="button" class="ghost">Mode: simulation</button>
+          <div class="hint">Arcade: more customers, they get in by themselves, and the boat stays at the stairs when you let go of the throttle. When you play alone.</div>
           <button id="settings-mute" type="button" class="ghost">Sound: on</button>
           <button id="settings-graphics" type="button" class="ghost">Graphics: auto</button>
           <button id="settings-maprot" type="button" class="ghost">Minimap: north up</button>
@@ -386,14 +389,17 @@
           <li><kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>A</kbd>/<kbd>D</kbd> steer (touch: two sliders). She still steers while gliding, and very slowly at a standstill. Drag to look, wheel to zoom.</li>
           <li>Slow below 5 km/h and touch a Tambing's stairs with any part of the boat to land. Passengers for that stop get off by themselves.</li>
           <li>Coming up to a jetty, pick who to take, then <b>Call</b> them: they come down the steps and get in once the boat touches. Open the list again to change your mind or take more.</li>
+          <li>The list shows each fare and how far it is. With passengers for more than one place, tap the line at the top to choose who goes first; the arrow then points there.</li>
           <li>Nothing ties you up: waves and wind work the boat off the stairs. Hold her there with a touch of throttle (keys: hold <kbd>Shift</kbd> for slow ahead) and steer to keep her in place. People step across by themselves; if a gap opens or she lurches under their feet, they fall in. Pull them out and they pay half.</li>
+          <li>Too tricky? <b>Settings</b> has an <b>arcade</b> mode: more customers who wait longer and get in by themselves, whatever the weather or how they pay, and a boat that stays at the stairs when you let go of the throttle. Tours you still pick yourself.</li>
+          <li>Listen to people at the stairs and aboard: they pass on news, about the other boatmen, about you, and about what is coming up on the river.</li>
           <li>The weather changes: wind and storms raise the waves, and fog hides the river, so slow down and use the map. With a low sun in your eyes you see little. <b>Time</b> on the phone picks the weather.</li>
           <li>Most trips cross between town (Yayasan, the Waterfront, the Tamu, the eco corridor) and the water villages.</li>
           <li>Tourists in straw hats pay more for a tour, but it takes patience: at each 📷 sign stop and hold still until they have their pictures. Sometimes they ask you to take one of them: press 📸 when they smile 😁. Then bring them back.</li>
           <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel stations and two workshops are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>
+          <li>Fuel stations and workshops, in the city and by the villages, are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>
           <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🛩️ The seaplane is the dearest boat there is. Tap <b>Fly</b> (<kbd>T</kbd>) and give full throttle over open water: she lifts off by herself. In the air the throttle climbs and dives; Fly again brings her down on open water. Tourists pay 3 times as much once they have flown, and take their pictures as you pass a 📷 sign. She flies only when you play alone.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>

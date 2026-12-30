@@ -230,7 +230,7 @@ export function stepBoat(boat: Body, dt: number, t: number, input: BoatInput, wa
   const s = water(wProp[0], wProp[2], t);
 
   const extra: [V3, V3][] = [];
-  if (s.height > wProp[1]) {
+  if (s.height + spec.offset > wProp[1]) {
     const mag = BOAT.thrust * input.throttle * (input.power ?? 1) * (boat.boost ? BOOST.push : 1);
     // The more push for her weight the less helm she is given, or it would throw her over.
     const angle = (input.steer * BOAT.maxSteer) / Math.max(1, ((input.power ?? 1) * BOAT.mass) / spec.mass) ** 3;

@@ -9,7 +9,7 @@ const LOOK = `
   h3 { margin: 0.8rem 0 0.2rem; font-size: 1.05rem; }
   p { margin: 0.5rem 0; } ul, ol { margin: 0.4rem 0; padding-left: 1.3rem; } li { margin: 0.3rem 0; }
   small { opacity: 0.7; } table { width: 100%; border-collapse: collapse; } td { padding: 0.35rem 0; border-bottom: 1px solid #ffffff22; } td:last-child { text-align: right; }
-  a { display: block; margin: 0.8rem 0; padding: 0.8rem; border-radius: 0.8rem; background: #ffd24a; color: #14181d; font-weight: 700; text-align: center; text-decoration: none; }
+  a, button { display: block; box-sizing: border-box; width: 100%; border: 0; font: inherit; cursor: pointer; margin: 0.8rem 0; padding: 0.8rem; border-radius: 0.8rem; background: #ffd24a; color: #14181d; font-weight: 700; text-align: center; text-decoration: none; }
 `;
 
 const webLink = (raw: string | null): URL | null => {
@@ -55,6 +55,15 @@ export function showHtml(host: HTMLElement, html: string): void {
     e.preventDefault();
     if (a.href) askToLeave(new URL(a.href));
   }));
+}
+
+/** A button under the page in `host`: the game's own, not the page's. */
+export function addButton(host: HTMLElement, text: string, act: () => void): void {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = text;
+  b.addEventListener('click', act);
+  host.shadowRoot?.append(b);
 }
 
 /** Ask before opening a page outside the game. The answer is a real link, so no browser takes it for a pop-up. */

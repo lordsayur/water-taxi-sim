@@ -4,6 +4,7 @@ import { HULLS, type EngineKey, type HullKey, type Look, type PropKey, type Roof
 import { SHEET } from '../shared/drawing';
 import { paintDrawing } from './pad';
 import { buildPerson } from './people';
+import { STANCE, hoverboardHull, underglow } from './hoverboard';
 import { SADDLE, jetskiHull } from './jetski';
 import { rudder, wings } from './seaplane';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -343,7 +344,7 @@ export const seatsOf = (hull: HullKey): V[] => (hull === 'tourist' ? CRUISE : SE
 export const facing = ([x]: V): number => (x > 0 ? -Math.PI / 2 : Math.PI / 2);
 export const HELM: V = [-0.26, SEAT_Y, -3.28];
 /** Where whoever steers this boat sits. */
-export const helmOf = (hull: HullKey): V => (HULLS[hull].jet ? SADDLE : aboard(HELM, hull));
+export const helmOf = (hull: HullKey): V => (HULLS[hull].hovers ? STANCE : HULLS[hull].jet ? SADDLE : aboard(HELM, hull));
 /** On her foredeck, clear of any roof: where the child dances, and where one stands to fish. */
 export const FOREDECK: V = [0, lines(0.85).top, lines(0.85).z];
 /** The benches run from the platform to the bow; the platform from PLATFORM[0] to the benches. */
@@ -558,7 +559,7 @@ const badge = (p: BoatPaint, cowl: string, flash: string): BoatPaint => (p.cowl 
 
 /** Every slot and what can go in it. `none` leaves the slot empty. */
 export const PARTS = {
-  hull: { plank: (p) => hull(p), temuai: temuaiHull, speed: speedHull, racer: racerHull, tourist: touristHull, regatta: regattaHull, jetski: jetskiHull, seaplane: speedHull } satisfies Record<HullKey, Part>,
+  hull: { plank: (p) => hull(p), temuai: temuaiHull, speed: speedHull, racer: racerHull, tourist: touristHull, regatta: regattaHull, jetski: jetskiHull, seaplane: speedHull, hoverboard: hoverboardHull } satisfies Record<HullKey, Part>,
   deck: { none: () => new THREE.Group(), boards: deck },
   bow: { none: () => new THREE.Group(), foredeck },
   seats: {
@@ -1310,7 +1311,7 @@ function trimmings(o: BoatOptions): THREE.Group {
   const [s, lit] = [new Solid(), new Solid()];
   const { beam: wide, length } = HULLS[o.hull].shape;
   const stretch = new THREE.Matrix4().makeScale(wide, 1, length);
-  const { jet, wings } = HULLS[o.hull];
+  const { jet, wings, hovers } = HULLS[o.hull];
   if (!jet && !wings) for (const k of o.props) {
     const [a, b] = [new Solid(), new Solid()];
     PROPS[k](a, b, o);
@@ -1321,7 +1322,8 @@ function trimmings(o: BoatOptions): THREE.Group {
     const m = STRUNG.includes(k) ? stretch : new THREE.Matrix4().makeTranslation(x * (wide - 1), 0, z * (length - 1));
     for (const { geo, to } of made) to.take(geo.applyMatrix4(m));
   }
-  if (o.neon) for (const side of [-1, 1]) {
+  if (o.neon && hovers) underglow(lit, o.neon);
+  else if (o.neon) for (const side of [-1, 1]) {
     // A tube tucked under the rub rail.
     for (let i = 1; i < T - 1; i++) {
       const [a, b] = [i, i + 1].map((k): V => {

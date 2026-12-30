@@ -56,7 +56,7 @@ export function buildCraft(kind: CraftKind, i: number): Craft {
     const root = new THREE.Group();
     const [ski, rider] = [new THREE.Mesh(boatGeometry({ ...HULLS.jetski.paint, ...SKI_PAINTS[i % 3] }, fit), PAINT), buildPerson('boatman', ['#e8e4da', '#3b6ea5', '#b5483a'][i % 3], { sit: true, seed: i })];
     rider.root.position.set(...helmOf('jetski'));
-    rider.mount(true);
+    rider.mount('saddle');
     root.add(ski, rider.root);
     return { root, beacon: null };
   }

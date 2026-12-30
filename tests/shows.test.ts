@@ -21,7 +21,8 @@ test('every picture uses every drone and keeps to its frame; the show ends on th
   for (const f of all) {
     const d = dots(f, 640);
     assert.equal(d.length, 640);
-    for (const p of d) assert.ok(Math.abs(p.x) <= 51 && p.y >= 0 && p.y <= 72, `${f.name}: ${p.x}, ${p.y}`);
+    for (const p of d) assert.ok(Math.abs(p.x) <= 51 && p.y >= 0 && p.y <= 72 && Math.abs(p.z) <= 28, `${f.name}: ${p.x}, ${p.y}, ${p.z}`);
+    assert.ok(Math.max(...d.map((p) => p.z)) - Math.min(...d.map((p) => p.z)) > 8, `${f.name} is flat`);
   }
   assert.equal(pictureAt(0, all.length).i, -1);
   assert.equal(pictureAt(7, all.length).i, 0);

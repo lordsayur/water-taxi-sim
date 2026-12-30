@@ -16,7 +16,7 @@ const grid = navGrid(world);
 const water = (x: number, z: number, t: number) => waterAt(x, z, t);
 
 test('only a hard knock starts a fire, and buckets can put it out', () => {
-  assert.ok(!catches(3, 0) && catches(6, 0.2) && !catches(6, 0.3) && !catches(20, 0.6));
+  assert.ok(!catches(4.4, 0) && catches(6, 0.05) && !catches(6, 0.07) && !catches(20, 0.21));
   const f = kindle(createBoat([0, 0, 0]));
   let s = 0;
   for (; s < 60 && stepFire(f, 0.1); s += 0.1) if (Math.round(s * 10) % 5 === 0) douse(f, BUCKET); // two a second

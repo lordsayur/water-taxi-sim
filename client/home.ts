@@ -385,8 +385,7 @@ function inside(k: Kit): void {
   // Dresser with a television (its screen is hung in buildHome), books and a racing cup.
   s.pad([shelf.u, Y + 0.3, shelf.v], [shelf.w, 0.6, shelf.d], 0.02, '#8a5a34');
   for (const e of [-1, 1]) s.pad([shelf.u - shelf.w / 2 - 0.01, Y + 0.3, shelf.v + e * 0.42], [0.025, 0.5, 0.78], 0.01, '#a06c40');
-  s.pad([shelf.u + 0.05, Y + 1.07, shelf.v - 0.17], [0.05, 0.75, 1.3], 0.015, '#14171a');
-  s.box([shelf.u + 0.02, Y + 0.65, shelf.v - 0.17], [0.16, 0.1, 0.3], '#14171a');
+  s.pad([TV.u + 0.05, TV.y, TV.v], [0.08, TV.h + 0.07, TV.w + 0.07], 0.015, '#14171a');
   s.lathe([shelf.u, Y + 0.6, shelf.v + 0.62], [[0.06, 0], [0.06, 0.03], [0.015, 0.06], [0.015, 0.11], [0.07, 0.17], [0.075, 0.27], [0.06, 0.27], [0.01, 0.18]], '#e0ab36', 16);
   // The display cabinet: a back, shelves and uprights, a lamp strip over each row, a carved crown.
   {
@@ -640,6 +639,60 @@ export interface HomeScene {
   update(eye: THREE.Vector3, surface: (x: number, z: number) => { height: number; nx: number; ny: number; nz: number }): void;
 }
 
+/** The television on the living room wall: the middle of its screen, and its size. */
+const TV = { u: 1.52, y: Y + 1.62, v: 11.2, w: 2, h: 1.125 };
+/** What it shows: a title, then each game in turn, its picture cut out of one of the games' home page.
+ * ponytail: names and places by hand; take a new picture and look at SLIDES when that page changes. */
+const SLIDES: { name: string; about: string; x?: number; rim: string }[] = [
+  { name: 'PLAY TOGETHER', about: 'One big screen. Your phones are the controllers', rim: '#ffd24a' },
+  { name: 'COIN CLASH', about: 'Climb, grab the coins, shove your friends', x: 30, rim: '#ff9a4a' },
+  { name: 'AYAM RUSH', about: 'Two neighbours, nineteen loose chickens', x: 355, rim: '#9cf04a' },
+  { name: 'PANJAT KELAPA', about: 'Climb a coconut palm together', x: 682, rim: '#4af0c0' },
+];
+/** Call `play` each frame: it paints only when something on the screen changes, twice a second, and gives the light round it. */
+function makeReel(): { map: THREE.CanvasTexture; play(): string } {
+  const c = document.createElement('canvas');
+  const [W, H] = [c.width, c.height] = [768, 432];
+  const x = c.getContext('2d')!;
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const page = new Image();
+  page.src = './ad-coop-games.webp';
+  let was = -1;
+  const write = (text: string, y: number, size: number, color: string) => {
+    x.font = `900 ${size}px system-ui, sans-serif`;
+    x.lineWidth = size / 6;
+    x.strokeText(text, W / 2, y, W - 40);
+    x.fillStyle = color;
+    x.fillText(text, W / 2, y, W - 40);
+  };
+  return { map, play() {
+    const beat = Math.floor(performance.now() / 500);
+    const { name, about, x: from, rim } = SLIDES[Math.floor(beat / 7) % SLIDES.length];
+    if (beat === was || !page.complete) return rim;
+    was = beat;
+    x.fillStyle = '#2b2350';
+    x.fillRect(0, 0, W, H);
+    if (from !== undefined && page.naturalWidth) x.drawImage(page, from, 278, 312, 175, 0, 0, W, H);
+    x.textAlign = 'center';
+    x.lineJoin = 'round';
+    x.strokeStyle = '#17122e';
+    if (from === undefined) write('📺 📱📱📱📱', 120, 76, '#fff');
+    write(name, from === undefined ? 232 : 84, 84, rim);
+    write(about, from === undefined ? 290 : 134, 32, '#fff');
+    x.fillStyle = beat % 2 ? '#ffd24a' : '#fff';
+    x.beginPath();
+    x.roundRect(W / 2 - 170, H - 100, 340, 76, 38);
+    x.fill();
+    x.fillStyle = '#17122e';
+    x.font = '900 40px system-ui, sans-serif';
+    x.fillText('▶ TAP TO PLAY', W / 2, H - 47, 310);
+    map.needsUpdate = true;
+    return rim;
+  } };
+}
+
 /** From here on the house is lost in the haze, its furniture and the boats well before. */
 const [SIGHT, NEAR] = [420, 150];
 
@@ -667,15 +720,16 @@ export function buildHome(scene: THREE.Scene): HomeScene {
   sign.position.set(0, FLOORS.head.y0 + 2.85, 36.4);
   near.add(sign);
   scene.add(root);
-  // ponytail: a picture of the games' home page, as no browser paints another site onto a model; take a new one when that page changes.
-  // The picture is of another of our sites, so on a portal the screen is dark.
-  const page = PORTAL ? null : new THREE.TextureLoader().load('./ad-coop-games.webp');
-  if (page) page.colorSpace = THREE.SRGBColorSpace;
-  if (page) page.anisotropy = 4;
-  const tv = new THREE.Mesh(new THREE.PlaneGeometry(1.24, 0.6975), new THREE.MeshBasicMaterial({ map: page, color: page ? 0xffffff : 0x1b2226, toneMapped: false }));
-  tv.position.set(FURNITURE.shelf.u + 0.022, Y + 1.07, FURNITURE.shelf.v - 0.17);
+  const reel = PORTAL ? null : makeReel(); // it is about another of our sites, so on a portal the screen is dark
+  const tv = new THREE.Mesh(new THREE.PlaneGeometry(TV.w, TV.h), new THREE.MeshBasicMaterial({ map: reel?.map, color: reel ? 0xffffff : 0x1b2226, toneMapped: false }));
+  tv.position.set(TV.u, TV.y, TV.v);
   tv.rotation.y = -Math.PI / 2;
   near.add(tv);
+  // Light all round its edge, on the wall behind.
+  const rim = new THREE.Mesh(new THREE.PlaneGeometry(TV.w + 0.2, TV.h + 0.2), new THREE.MeshBasicMaterial({ toneMapped: false }));
+  rim.position.set(TV.u + 0.07, TV.y, TV.v);
+  rim.rotation.y = tv.rotation.y;
+  if (reel) near.add(rim);
   // Her finds: one mesh for those under the lamps, one for those out of doors.
   const finds = [material('Room'), PAINT].map((m) => {
     const o = new THREE.Mesh(new THREE.BufferGeometry(), m);
@@ -757,6 +811,7 @@ export function buildHome(scene: THREE.Scene): HomeScene {
       const d = Math.hypot(eye.x - HOME.x, eye.z - HOME.z);
       root.visible = d < SIGHT;
       near.visible = d < NEAR;
+      if (reel && d < 40) rim.material.color.set(reel.play());
       for (const { boat, v } of boats.values()) {
         boat.root.visible = d < NEAR;
         if (boat.root.visible) float(boat.root, v, surface(v.body.pos[0], v.body.pos[2]));

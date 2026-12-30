@@ -26,12 +26,14 @@ import {
   halfBeam,
 } from '../shared/boat';
 import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
-import { DOCK_MAX_SPEED, STAIR_HALF, backwash, berthPoint, dockedAt, touchOf } from '../shared/docks';
+import { DOCK_MAX_SPEED, STAIR_HALF, backwash, berthPoint, dockedAt, ropeIn, touchOf } from '../shared/docks';
 import { inBoat, stepBoarding } from '../shared/boarding';
+import { carry, heardAt, lineOf, replyOf, showTalk, tell, type Item, type News, type Topic } from '../shared/gossip';
 import { WEATHERS, WEATHER_KEYS, airOf, blow, nextWeather, stepAir, type Air, type WeatherKey } from '../shared/sky';
-import { IN_BOAT, ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, MEET, TRANSFER_TIME, call, cannotPay, createGame, firstFare, isNight, pick, refusing, release, roomAt, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
+import { nextOff, IN_BOAT, ON_STAIR, SWIM_TIME, MEET, TRANSFER_TIME, call, cannotPay, createGame, firstFare, isNight, patience, pick, refusing, release, roomAt, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, SKYWARD, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
+import { NOZZLES } from './hoverboard';
 import { BASE_BOAT, FOREDECK, LAMP, LIVERIES, SCHEMES, SPOT, STICKER_ART, STRUNG, aboard, buildBoat, engineAlone, facing, helmOf, lines, optionsOf, paintFlag, propAlone, seatsOf, setBeam, type Boat } from './boatModel';
 import { openPad } from './pad';
 import { makeStudio, type Shot } from './studio';
@@ -49,7 +51,7 @@ import { makeFishing } from './fishing';
 import { addBillboards, type Ad } from './billboards';
 import { PORTAL } from './portal';
 import { INSTALL_ID, VERSION, isRead, loadNotices, markRead, type Notice } from './news';
-import { askToLeave, setUpLeaving, showHtml } from './pane';
+import { addButton, askToLeave, setUpLeaving, showHtml } from './pane';
 import { packSave, readSave } from './keep';
 import { FEE, receive } from '../shared/berangan';
 import { TUNES, boom, honk, makeRadio, makeSiren } from './radio';
@@ -76,8 +78,8 @@ import { askMama, type Role } from './mama';
 import { makeShows } from './shows';
 import { SHOW_FOR, showAt, type ShowKind } from '../shared/shows';
 import { ALOFT, JONG_BATU_LEGEND, JONG_STORY, PICTURES, PORTRAIT, SHOTS, TOURS } from '../shared/tours';
-import { SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
-import { ENGINES, FITTINGS, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, basketOf, tankOf, burn, fillUp, handOutVests, hasRoof, holdOf, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type FittingKey, type TankKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
+import { BENGKEL, SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
+import { ENGINES, FITTINGS, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, basketOf, boatsFor, tankOf, burn, fillUp, handOutVests, hasRoof, holdOf, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type FittingKey, type TankKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
 import { SHIP, callTow, createTraffic, fireOn, ignite, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Taxi, type Vessel } from '../shared/traffic';
 import { addLandmarks, landHeight } from './landmarks';
 import { skyAt } from './daylight';
@@ -184,7 +186,7 @@ const makeDriver = () => buildPerson('boatman', '#e8e4da', { sit: true });
 /** Put him where this boat is steered from: on her thwart, or astride. */
 function atHelm(who: Person, hull: HullKey): void {
   who.root.position.set(...helmOf(hull));
-  who.mount(!!HULLS[hull].jet);
+  who.mount(HULLS[hull].hovers ? 'board' : HULLS[hull].jet ? 'saddle' : 'seat');
 }
 
 // Buildings, bridges and the Tambing come from the baked village
@@ -776,12 +778,12 @@ function syncPassengers() {
   const starts = net || race ? [] : COURSES;
   showStarts(!!starts.length);
   const seen = sights().filter((s) => !s.wild || Math.hypot(s.x - boat.pos[0], s.z - boat.pos[2]) > 55); // no sign over him: he is to be looked for
-  setLabels(ashore?.town && !bird ? (Math.hypot(ashore.w.u - CAR.x, ashore.w.v - CAR.z) < 45 ? [{ text: '🚙 Round Bandar', look: 'sight', x: CAR.x, y: 4.5, z: CAR.z }] : []) : race || ashore ? [] : [
+  setLabels(ashore?.town && !bird ? (Math.hypot(ashore.w.u - CAR.x, ashore.w.v - CAR.z) < 45 ? [{ text: '🚙 Round Bandar', look: 'sight', x: CAR.x, y: 4.5, z: CAR.z }] : []) : ashore && !PORTAL && homeOnFoot() && !inHouse() && !jump && !climb ? [{ text: '🎮 Play with friends', look: 'sight', ...ON_TV }] : race || ashore ? [] : [
     ...calls(),
     ...grumbles(),
     ...starts.filter((c) => Math.hypot(boat.pos[0] - c.start.x, boat.pos[2] - c.start.z) < 300).map((c): Label => ({ text: c.name, look: 'race', x: c.start.x, y: 7.5, z: c.start.z })),
     ...seen.map((q): Label => ({ text: `📷 ${q.name}`, look: 'sight', x: q.x, y: 5, z: q.z })),
-  ], camera.position);
+  ], camera.position, 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
   if (race) {
     setHoops(gateHoops(race));
     placeBeacons(sos);
@@ -815,6 +817,28 @@ const SHOUTS = {
 };
 /** Seconds between shouts at one stair, and how long each stays up. */
 const [CALL_EVERY, CALL_FOR] = [3.6, 2.5];
+/** What people are talking about (shared/gossip.ts), and what was said last at each stair. */
+const news: News[] = [];
+const talk = new Map<number, { turn: number; text: string; news: boolean }>();
+const nearestDock = (x: number, z: number): number => docks.reduce((a, d, i) => (Math.hypot(d.pos[0] - x, d.pos[2] - z) < Math.hypot(docks[a].pos[0] - x, docks[a].pos[2] - z) ? i : a), 0);
+/** Something worth telling has happened, here or where `v` is. */
+const spread = (topic: Topic, who?: string, at: readonly number[] = [boat.pos[0], boat.pos[2]]): void => { if (!net) tell(news, topic, who, nearestDock(at[0], at[1]), t); };
+/** Something to say at a dock: news that has got there, the shows if they are near, or what everybody knows about a rival. */
+function rumour(dock: number): Item | null {
+  const fresh = heardAt(news, dock, t);
+  const shows = showTalk(new Date());
+  const roll = Math.random();
+  if (shows.length && roll < 0.35) return shows[Math.floor(Math.random() * shows.length)];
+  if (fresh.length && roll < 0.85) return fresh[Math.floor(Math.random() * fresh.length)];
+  if (net) return null; // no rivals there
+  const by = [...traffic.taxis].sort((a, b) => b.earned - a.earned);
+  const wild = traffic.taxis.filter((x) => x.greed >= 0.4);
+  const known: Item[] = [
+    ...(by[0].earned ? [{ topic: 'top', who: by[0].v.name }, { topic: 'slow', who: by[by.length - 1].v.name }] as Item[] : []),
+    { topic: roll < 0.95 ? 'wild' : 'snatch', who: wild[Math.floor(Math.random() * wild.length)].v.name },
+  ];
+  return known[Math.floor(Math.random() * known.length)];
+}
 /** The speech bubbles up now: one customer at a time at each stair in earshot. */
 function calls(): Label[] {
   return docks.flatMap((d, i): Label[] => {
@@ -826,8 +850,16 @@ function calls(): Label[] {
     const at = c && passengers.get(c.id)?.root.position;
     if (!at || into > CALL_FOR) return [];
     const mood = c.tourist ? 1 : 0;
-    const say = refusing(game) ? SHOUTS.wet[mood] : cannotPay(game, c) ? SHOUTS.cashless[mood] : !c.first && WAIT_TIMEOUT - (t - c.waitSince) < 20 ? SHOUTS.late[mood] : c.bomoh ? SHOUTS.bomoh : c.tourist ? SHOUTS.tourist : SHOUTS.local;
-    return [{ text: say[(turn + c.id) % say.length], look: 'bubble', x: at.x, y: at.y + 1.8, z: at.z, size: Math.min(1, 0.3 + into * 5) }];
+    const say = refusing(game) ? SHOUTS.wet[mood] : cannotPay(game, c) ? SHOUTS.cashless[mood] : !c.first && patience(game) - (t - c.waitSince) < 20 ? SHOUTS.late[mood] : c.bomoh ? SHOUTS.bomoh : c.tourist ? SHOUTS.tourist : SHOUTS.local;
+    // Every other time it is not the boat they talk to, but each other: some news, and what the next one makes of it.
+    let last = talk.get(i);
+    if (last?.turn !== turn) {
+      const item = turn % 4 === 1 && !c.first ? rumour(i) : null;
+      const reply = turn % 4 === 2 && last?.news && last.turn === turn - 1 && queue.length > 1;
+      last = { turn, news: !!item, text: item ? lineOf(item, !!c.tourist, Math.random()) : reply ? replyOf(!!c.tourist, Math.random()) : say[(turn + c.id) % say.length] };
+      talk.set(i, last);
+    }
+    return [{ text: last.text, look: 'bubble', x: at.x, y: at.y + 1.8, z: at.z, size: Math.min(1, 0.3 + into * 5) }];
   });
 }
 
@@ -868,11 +900,30 @@ function listen(dt: number): void {
   if (!game.aboard.length) return;
   if (myFire()) return complain('fire');
   if (grip.lost > 0.25 || load(grip) > 6.5) complain('shaken');
+  gossip();
   if (t - moaned < 14) return;
   const about: Gripe | null = air.rain > 0.4 && !hasRoof(rig) ? 'wet' : idle > 10 && !atSight() ? 'stuck' : game.aboard.some((c) => !touring(c) && t - c.boardedAt > 100) ? 'late' : horizontalSpeed(boat) > FAST ? 'fast' : null;
   if (!about) return;
   moaned = t;
   complain(about);
+}
+/** On a quiet stretch they pass on what they heard where they got in, and someone else aboard has a word to say about it. */
+let [gossiped, answer] = [0, null as { id: number; text: string; at: number } | null];
+function gossip(): void {
+  if (grumble && t - grumble.at < GRUMBLE_FOR) return;
+  if (answer && t > answer.at) {
+    if (game.aboard.some((c) => c.id === answer!.id)) grumble = { ...answer, at: t };
+    answer = null;
+    return;
+  }
+  if (t - gossiped < 20 || t - moaned < 5 || (grumble && t - grumble.at < 8)) return;
+  gossiped = t;
+  const c = game.aboard[Math.floor(Math.random() * game.aboard.length)];
+  const item = rumour(c.from);
+  if (!item) return;
+  grumble = { id: c.id, text: lineOf(item, !!c.tourist, Math.random()), at: t };
+  const other = game.aboard.find((o) => o !== c);
+  if (other) answer = { id: other.id, text: replyOf(!!other.tourist, Math.random()), at: t + GRUMBLE_FOR + 0.3 };
 }
 /** What the rival boatmen have to say to the player. */
 const TAUNTS = {
@@ -884,7 +935,9 @@ const TAUNTS = {
 };
 const banter = new Map<Taxi, { text: string; at: number }>();
 function retort(x: Taxi, impact: number): void {
-  if (impact > 1) quip(x, 'bump');
+  if (impact <= 1) return;
+  quip(x, 'bump');
+  spread('bump', x.v.name);
 }
 function quip(x: Taxi, about: keyof typeof TAUNTS): void {
   const last = banter.get(x);
@@ -892,16 +945,21 @@ function quip(x: Taxi, about: keyof typeof TAUNTS): void {
   banter.set(x, { text: TAUNTS[about][Math.floor(Math.random() * TAUNTS[about].length)], at: t });
 }
 /** What each was up to when last looked at. */
-const taxiWas = new Map<Taxi, { crew: number; alight: boolean; charred: boolean }>();
+const taxiWas = new Map<Taxi, { crew: number; riders: Customer[]; alight: boolean; charred: boolean }>();
 function listenToTaxis(): void {
   for (const x of traffic.taxis) {
     const was = taxiWas.get(x);
-    const now = { crew: x.crew.length, alight: !!fireOn(traffic, x.v.body), charred: x.charred };
+    const now = { crew: x.crew.length, riders: [...x.crew], alight: !!fireOn(traffic, x.v.body), charred: x.charred };
     taxiWas.set(x, now);
     if (!was) continue;
+    for (const c of was.riders) if (!x.crew.includes(c)) carry(news, c.from, c.to);
+    if (now.alight && !was.alight) spread('fire', x.v.name, x.v.at);
     if (now.alight && (!was.alight || Math.random() < 0.004)) quip(x, 'fire');
     else if (was.alight && !now.alight) quip(x, 'saved');
-    else if (now.crew > was.crew && Math.hypot(x.v.at[0] - boat.pos[0], x.v.at[1] - boat.pos[2]) < 70) quip(x, 'snatch');
+    else if (now.crew > was.crew && Math.hypot(x.v.at[0] - boat.pos[0], x.v.at[1] - boat.pos[2]) < 70) {
+      quip(x, 'snatch');
+      spread('snatch', x.v.name, x.v.at);
+    }
   }
 }
 /** Their bubbles: whoever aboard is speaking, and everyone in the water calling in turn. */
@@ -932,7 +990,11 @@ function grumbles(): Label[] {
 /** They are at the sight, or among the crocodile's thickets: lying still is what they want. */
 const atSight = () => !!shoot || sights().some((s) => Math.hypot(s.x - boat.pos[0], s.z - boat.pos[2]) < Math.max(s.r, s.wild ? 60 : 0));
 /** The next sight of every tour aboard. */
-const sights = () => game.aboard.filter(touring).map((c) => TOURS[c.tour!].stops[c.stop ?? 0]).map((s) => (s.wild && !net && croc.haunt === 0 ? { ...s, x: croc.x, z: croc.z } : s));
+const sights = () => game.aboard.filter(touring).map(sightOf);
+const sightOf = (c: Customer) => {
+  const s = TOURS[c.tour!].stops[c.stop ?? 0];
+  return s.wild && !net && croc.haunt === 0 ? { ...s, x: croc.x, z: croc.z } : s;
+};
 
 // Where to go: docks a passenger aboard wants (deliver) and docks with someone
 // waiting (pickup). Drives the beacons, the guide arrow and both maps.
@@ -1164,6 +1226,8 @@ function landingHint(near: number): string {
   }
   if (game.docked !== null) {
     if (!crossing.length && game.waiting.some((c) => c.picked && c.called === undefined)) return `${isTouch ? 'Tap' : 'Press'} 👋 Call, and those you picked come aboard`;
+    if (game.arcade) return crossing.length ? '🕹️ Let go of the throttle: she stays at the stairs' : `At the stairs of ${docks[game.docked].name}`;
+    if (!crossing.length && !listOpen && jetty !== null && roomAt(game, jetty) && !refusing(game) && game.waiting.some((c) => c.from === jetty) && !game.waiting.some((c) => c.picked)) return `${isTouch ? 'Tap' : 'Press'} 👥 to choose who comes aboard`;
     if (crossing.length) return `${crossing[0].phase === 'boarding' ? 'Getting in' : 'Getting off'}: hold her against the stairs with the throttle`;
     return `At the stairs of ${docks[game.docked].name}. ${touchOf(boat, docks[game.docked]).gap > 0.3 ? 'Drifting off: a touch of throttle' : 'Keep her there with a touch of throttle'}`;
   }
@@ -1178,8 +1242,8 @@ interface Panel {
   note?: string;
   /** The note is something to read, not a few words. */
   story?: boolean;
-  /** `on`: chosen, a tap lets go of it. `fold`: puts the list away; stays put beside it. */
-  buttons: { label: string; price?: string; off?: boolean; on?: boolean; fold?: boolean; act: () => void }[];
+  /** `on`: chosen, a tap lets go of it. `fold`: puts the list away; stays put beside it. `no`: says no to all of it. `about`: read out for a sign. */
+  buttons: { label: string; price?: string; off?: boolean; on?: boolean; fold?: boolean; no?: boolean; about?: string; act: () => void }[];
   shot?: Shot;
   /** The picture another site gives out for links to it, straight from there: never keep a copy. */
   preview?: string;
@@ -1187,6 +1251,8 @@ interface Panel {
   low?: boolean;
   /** By touch one slim row, to be swiped along: she has to be held at the stairs meanwhile. */
   tray?: boolean;
+  /** Comes up by itself. Only for what he has just done, or cannot wait: anything else is a button first (`tucked`). */
+  open?: boolean;
 }
 const picker = document.getElementById('picker')!;
 const pickerTitle = document.getElementById('picker-title')!;
@@ -1217,8 +1283,8 @@ const nudged = () => localStorage.setItem(NUDGE_KEY, String(Date.now()));
 
 /** The jetty whose customers the player can pick from, in or on the way in, and whether the list is open. */
 let jetty: number | null = null;
-let listOpen = true;
-/** Metres of water between hull and stairs at which the list comes up, at no more than so many m/s, and at which those picked are let go. */
+let listOpen = false;
+/** Metres of water between hull and stairs at which the list is offered, at no more than so many m/s, and at which those picked are let go. */
 const HAIL = { from: 35, speed: 6, to: 50 };
 function hail(): void {
   const gap = (i: number) => touchOf(boat, docks[i]).gap;
@@ -1234,7 +1300,7 @@ function hail(): void {
     }
   }
   if (jetty === was) return;
-  listOpen = true;
+  listOpen = false;
   release(game, jetty);
 }
 /** Who to take at `jetty`: picked first, and nobody moves until the list is folded away. */
@@ -1256,10 +1322,11 @@ function takePanel(off: Panel['buttons']): Panel | null {
     title: wet ? 'They will not board an open boat in the rain' : at === null ? docks[jetty!].name : 'Who to take?',
     note: wet ? 'Fit a roof at a workshop' : free ? `${free} seat${free > 1 ? 's' : ''} free` : 'no seats left',
     tray: true,
+    open: true,
     buttons: [
       ...list.map((c) => ({
         label: `${c.picked ? '✓ ' : ''}${c.tour === undefined ? `${c.bomoh ? '🧿 Bomoh buaya, to ' : ''}${c.tourist ? '🧳 ' : ''}${docks[c.to].name}` : `📷 ${TOURS[c.tour].name}`}`,
-        price: cannotPay(game, c) ? 'berangan only' : `${c.cashless ? '🍌 ' : ''}${c.night ? '🌙 ' : ''}${bnd(quoted(c))}`,
+        price: cannotPay(game, c) ? 'berangan only' : `${c.cashless && game.cashless ? '🍌 ' : ''}${c.night ? '🌙 ' : ''}${bnd(quoted(c))} · ${metresTo(c, docks[jetty!].pos[0], docks[jetty!].pos[2])}\u00a0m`,
         off: !c.picked && (!free || wet || cannotPay(game, c)),
         on: !!c.picked,
         act: () => void pick(game, c.id),
@@ -1273,12 +1340,57 @@ function takePanel(off: Panel['buttons']): Panel | null {
     ],
   };
 }
+// --- Who goes first --------------------------------------------------------------
+/** Metres from (x, z) to where they want to be next, to the nearest ten. */
+function metresTo(c: Customer, x: number, z: number): number {
+  const [tx, , tz] = touring(c) ? [sightOf(c).x, 0, sightOf(c).z] : berthPoint(docks[c.to]);
+  return Math.max(10, Math.round(Math.hypot(tx - x, tz - z) / 10) * 10);
+}
+const metresOff = (c: Customer) => metresTo(c, boat.pos[0], boat.pos[2]);
+/** One of the passengers for each place those aboard want to go to. */
+const stopsAboard = (): Customer[] => game.aboard.filter((c, i, all) => touring(c) || all.findIndex((o) => !touring(o) && o.to === c.to) === i);
+/** The passenger he takes first; nobody chosen is whoever is nearest. */
+let firstOff: number | null = null;
+/** The list of them while it is open: in the order it opened in and with distances a few seconds old, so that nothing moves under a finger. */
+let plan: { at: number; rows: { id: number; metres: number }[] } | null = null;
+/** Until when he is told, once, that the line on top can be tapped. */
+let tellPlan = Infinity;
+function planPanel(): Panel | null {
+  const stops = stopsAboard();
+  if (!plan || stops.length < 2) return (plan = null);
+  if (t - plan.at > 5) plan = { at: t, rows: plan.rows.map((r) => ({ ...r, metres: metresOff(stops.find((c) => c.id === r.id) ?? stops[0]) })) };
+  return {
+    title: 'Who goes first?',
+    note: 'Distance from here',
+    tray: true,
+    open: true,
+    buttons: [
+      ...plan.rows.flatMap(({ id, metres }) => {
+        const c = stops.find((o) => o.id === id);
+        if (!c) return [];
+        const n = touring(c) ? 1 : game.aboard.filter((o) => !touring(o) && o.to === c.to).length;
+        const on = firstOff === id;
+        return [{ label: `${on ? '✓ ' : ''}${touring(c) ? `📷 ${sightOf(c).name}` : docks[c.to].name}${n > 1 ? ` · ${n} people` : ''}`, price: `${metres}\u00a0m`, on, act: () => {
+          firstOff = on ? null : id;
+          plan = null;
+        } }];
+      }),
+      { label: '▾ Hide', fold: true, act: () => { plan = null; } },
+    ],
+  };
+}
+document.getElementById('guide')!.addEventListener('click', () => {
+  tellPlan = 0;
+  plan = plan ? null : { at: t, rows: stopsAboard().map((c) => ({ id: c.id, metres: metresOff(c) })).sort((a, b) => a.metres - b.metres) };
+  canvas.focus();
+});
+
 /** Someone is between the boat and the stairs. */
 const crossing = () => game.moving.some((c) => c.phase === 'boarding' || c.phase === 'unloading');
 
 function currentPanel(): Panel | null {
   if (!waved.has('elsewhere') && outOfDate()) {
-    return { title: 'Playing in another tab', note: 'This one is no longer saving, so that it does not undo the other', buttons: [{ label: 'Carry on here', act: () => location.reload() }, { label: 'Play without saving', act: () => void waved.add('elsewhere') }] };
+    return { open: true, title: 'Playing in another tab', note: 'This one is no longer saving, so that it does not undo the other', buttons: [{ label: 'Carry on here', act: () => location.reload() }, { label: 'Play without saving', act: () => void waved.add('elsewhere') }] };
   }
   if (roomRace && roomRace.go === null && !waved.has('calling')) {
     const [{ name, craft }, me] = [COURSES[roomRace.course], roomRace.racers.some(([id]) => id === myId)];
@@ -1288,10 +1400,10 @@ function currentPanel(): Panel | null {
       title: `🏁 ${name}`,
       note: why || `${craft ? `Everyone is lent a ${HULLS[craft].name.toLowerCase()}. ` : ''}In: ${who}`,
       buttons: me ? [{ label: hosting ? 'Call it off' : 'Leave the race', act: () => (hosting ? net?.sendRace(null) : net?.sendEnter(false)) }]
-        : [{ label: 'Join the race', off: !!why, act: () => net?.sendEnter(true) }, { label: 'Not now', act: () => void waved.add('calling') }],
+        : [{ label: 'Join the race', off: !!why, act: () => net?.sendEnter(true) }, { label: 'Not now', no: true, act: () => void waved.add('calling') }],
     };
   }
-  if (raceNews) return { title: 'Race finished', note: raceNews, buttons: [{ label: 'Close', act: () => { raceNews = ''; } }] };
+  if (raceNews) return { title: 'Race finished', note: raceNews, buttons: [{ label: 'Close', no: true, act: () => { raceNews = ''; } }] };
   if (caught) {
     const { what, news } = caught;
     const { name, about, sort } = CATCHES[what.k];
@@ -1302,6 +1414,7 @@ function currentPanel(): Panel | null {
       note: `${full ? `Your basket is full (${holds})` : news === 'first' ? 'Your first one!' : news === 'longest' ? 'Your longest yet!' : about}`,
       shot: pictureOf(what),
       low: true,
+      open: true,
       buttons: [
         { label: '🧺 Keep it', price: bnd(worth(what)), off: full, act: () => {
           rig.hoard.basket.push(what);
@@ -1313,13 +1426,13 @@ function currentPanel(): Panel | null {
     };
   }
   if (fishing.on) return null;
-  if (bird) return Math.hypot(bird.x - boat.pos[0], bird.z - boat.pos[2]) < 14 && bird.y < 14 && !waved.has('perch') ? { title: bird.swim ? '🐊 Your boat' : '🐦 Your boat', low: true, buttons: [{ label: bird.swim ? '🛶 Be a boatman again' : '🛶 Land on her', act: land }, { label: bird.swim ? 'Swim on' : 'Fly on', act: () => void waved.add('perch') }] } : null;
+  if (bird) return Math.hypot(bird.x - boat.pos[0], bird.z - boat.pos[2]) < 14 && bird.y < 14 && !waved.has('perch') ? { title: bird.swim ? '🐊 Your boat' : '🐦 Your boat', low: true, buttons: [{ label: bird.swim ? '🛶 Be a boatman again' : '🛶 Land on her', act: land }, { label: bird.swim ? 'Swim on' : 'Fly on', no: true, act: () => void waved.add('perch') }] } : null;
   if (flight) return null;
   if (ashore?.town) return townPanel(ashore, ashore.town);
   if (ashore) {
     const { w } = ashore;
     const [near] = rig.owned.filter((k): k is HullKey => k in HULLS).map((k) => ({ k, d: Math.hypot(boardingSpot(k).u - w.u, boardingSpot(k).v - w.v) })).filter((q) => q.d < 2).sort((a, b) => a.d - b.d);
-    return near ? { title: HULLS[near.k].name, note: HULLS[near.k].about, buttons: [{ label: '🛶 Get in and set off', act: () => castOff(near.k) }, { label: '🏠 My boats', act: () => openPhone('garage') }] } : homePanel(ashore);
+    return near ? { title: `🛶 ${HULLS[near.k].name}`, note: HULLS[near.k].about, buttons: [{ label: '🛶 Get in and set off', act: () => castOff(near.k) }, { label: '🏠 My boats', act: () => openPhone('garage') }] } : homePanel(ashore);
   }
   if (capsized > CAPSIZED_FOR) return null; // first things first: the phone, and Rescue on it
   const pump = rig.fuel <= 0 && serviceAt(boat.pos[0], boat.pos[2], horizontalSpeed(boat));
@@ -1339,22 +1452,24 @@ function currentPanel(): Panel | null {
     const { c, name } = ask;
     return { title: '🤳 "Can you take one of us?"', note: `With ${name}. Catch them smiling`, low: true, buttons: [
       { label: '📸 Take their picture', price: `+${bnd(PORTRAIT.sen)} each`, off: horizontalSpeed(boat) > 2.5, act: () => pose(c) },
-      { label: 'Sorry, no time', act: () => { ask = null; } },
+      { label: 'Sorry, no time', no: true, act: () => { ask = null; } },
     ] };
   }
   const off = stepOffButton();
   if (serving()) return off.length ? { title: docks[atStair()!].name, low: true, buttons: off } : null; // on duty: no customers, no races, and the police see to their own boat
+  const order = planPanel();
+  if (order) return order;
   // The legend, told on arrival; it goes away with the boat, and is told again another time.
   const near = Math.hypot(boat.pos[0] - JONG_BATU.x, boat.pos[2] - JONG_BATU.z);
   if (near > 90) waved.delete('legend');
-  if (near < 45 && !waved.has('legend')) return { title: '📖 The legend of Jong Batu', note: JONG_BATU_LEGEND, story: true, buttons: [{ label: 'Close', act: () => void waved.add('legend') }] };
+  if (near < 45 && !waved.has('legend')) return { title: '📖 The legend of Jong Batu', note: JONG_BATU_LEGEND, story: true, buttons: [{ label: 'Close', no: true, act: () => void waved.add('legend') }] };
   const alongJong = Math.hypot(boat.pos[0] - JONG.x, boat.pos[2] - JONG.z);
   if (alongJong > 110) waved.delete('jong');
-  if (alongJong < 60 && !waved.has('jong')) return { title: '📖 The jong of Nakhoda Ragam', note: JONG_STORY, story: true, buttons: [{ label: 'Close', act: () => void waved.add('jong') }] };
+  if (alongJong < 60 && !waved.has('jong')) return { title: '📖 The jong of Nakhoda Ragam', note: JONG_STORY, story: true, buttons: [{ label: 'Close', no: true, act: () => void waved.add('jong') }] };
   const holed = rig.hull < HOLED;
   if (!holed) waved.delete('holed');
   if (holed && !waved.has('holed') && game.docked === null && serviceAt(boat.pos[0], boat.pos[2], horizontalSpeed(boat))?.kind !== 'workshop') {
-    return { title: '🔧 Your boat is damaged', note: slowed(), buttons: [{ label: '🛟 Tow to the workshop', price: 'free', act: () => callForHelp('workshop') }, { label: 'Not now', act: () => void waved.add('holed') }] };
+    return { title: '🔧 Your boat is damaged', note: slowed(), buttons: [{ label: '🛟 Tow to the workshop', price: 'free', act: () => callForHelp('workshop') }, { label: 'Not now', no: true, act: () => void waved.add('holed') }] };
   }
   if (atHome(boat.pos[0], boat.pos[2], horizontalSpeed(boat))) {
     const why = mooringBlocked();
@@ -1370,7 +1485,7 @@ function currentPanel(): Panel | null {
     return {
       title: `🏁 ${course.name}`,
       note: why || `${course.craft && rig.boat !== course.craft ? `You are lent a ${HULLS[course.craft].name.toLowerCase()}. ` : ''}${RIVALS.length} boats are waiting. Prizes ${PRIZES.map(bnd).join(', ')}${best ? ` · your best ${clockTime(best)}` : ''}`,
-      buttons: [{ label: 'Join the race', off: !!why, act: () => startRace(course) }, { label: 'Not now', act: () => void waved.add('race') }],
+      buttons: [{ label: 'Join the race', off: !!why, act: () => startRace(course) }, { label: 'Not now', no: true, act: () => void waved.add('race') }],
     };
   }
   if (!course) waved.delete('race');
@@ -1379,12 +1494,12 @@ function currentPanel(): Panel | null {
   if (takers) return takers; // still on the way in: whatever is right here comes first
   const vests = vestButton();
   if (!vests.length) waved.delete('vests');
-  if (vests.length && game.docked === null && !game.overboard.length && !capsized && !waved.has('vests')) return { title: 'Passengers without a vest', note: 'The river police fine for it', buttons: [...vests, { label: 'Not now', act: () => void waved.add('vests') }] };
+  if (vests.length && game.docked === null && !game.overboard.length && !capsized && !waved.has('vests')) return { title: 'Passengers without a vest', note: 'The river police fine for it', buttons: [...vests, { label: 'Not now', no: true, act: () => void waved.add('vests') }] };
   if (updateReady && speed < 3 && !game.aboard.length && !net && !waved.has('update')) {
-    return { title: '✨ New version ready', note: 'It takes a few seconds. Your boats and money stay', buttons: [{ label: 'Update now', act: () => location.reload() }, { label: 'Later', act: () => void waved.add('update') }] };
+    return { title: '✨ New version ready', note: 'It takes a few seconds. Your boats and money stay', buttons: [{ label: 'Update now', act: () => location.reload() }, { label: 'Later', no: true, act: () => void waved.add('update') }] };
   }
   if (speed < 3 && !game.aboard.length && nudging()) {
-    return { title: '📲 Keep your boats and money safe', note: 'They are kept only in this browser. Install the game so they are not cleared', buttons: [{ label: 'Show me how', act: () => { nudged(); openPhone('install'); } }, { label: 'Not now', act: nudged }] };
+    return { title: '📲 Keep your boats and money safe', note: 'They are kept only in this browser. Install the game so they are not cleared', buttons: [{ label: 'Show me how', act: () => { nudged(); openPhone('install'); } }, { label: 'Not now', no: true, act: nudged }] };
   }
   if (off.length) return { title: docks[atStair()!].name, note: game.waiting.some((c) => c.from === game.docked) ? 'Boat full' : 'Nobody is waiting here just now', low: true, tray: true, buttons: off };
   return null;
@@ -1413,13 +1528,13 @@ function servicePanel({ kind, name }: Service): Panel {
   if (kind === 'fuel') {
     const full = tankOf(rig) - rig.fuel < 0.5;
     return {
-      title: name,
+      title: `⛽ ${name}`,
       note: `${bnd(FUEL_PRICE)} a litre · tank ${Math.round(rig.fuel)} of ${tankOf(rig)} litres · ${purse}`,
       buttons: full ? [{ label: 'Tank is full', off: true, act: () => {} }] : settle((loan) => fillUp(rig, game.score, loan), (w) => w.litres, (w) => `⛽ Fill ${Math.ceil(w.litres)} litres`, (w) => { rig.fuel += w.litres; }),
     };
   }
   return {
-    title: name,
+    title: `🔧 ${name}`,
     note: `Hull ${Math.round(rig.hull)}% · ${purse}`,
     buttons: [
       ...(rig.hull > 99 ? [] : settle((loan) => mend(rig, game.score, loan), (w) => w.points, (w) => `🔧 Mend to ${Math.round(rig.hull + w.points)}%`, (w) => { rig.hull = Math.min(100, rig.hull + w.points); })),
@@ -1428,9 +1543,20 @@ function servicePanel({ kind, name }: Service): Panel {
   };
 }
 
+/** The title of the panel he has opened. */
+let opened = '';
+/** Nothing comes up over the river by itself: a panel is a button until he opens it, or its own button if that is all it has. */
+function tucked(p: Panel | null): Panel | null {
+  if (p?.title !== opened) opened = '';
+  if (!p?.title || p.open) return p;
+  const no = p.buttons.filter((b) => b.no);
+  if (opened) return no.length ? p : { ...p, buttons: [...p.buttons, { label: '▾ Hide', fold: true, act: () => { opened = ''; } }] };
+  if (p.low && p.buttons.length === 1 && !p.buttons[0].off && !p.preview) return { title: '', tray: true, buttons: p.buttons };
+  return { title: '', tray: true, buttons: [{ label: `${p.title} ▴`, act: () => { opened = p.title; } }, ...no.map((b) => ({ ...b, label: '✕', about: b.label }))] };
+}
 function updatePanel() {
   hail();
-  panel = showWas && orbit.pitch < -0.1 ? null : currentPanel(); // nothing in front of the show while he looks up at it
+  panel = showWas && orbit.pitch < -0.1 ? null : tucked(currentPanel()); // nothing in front of the show while he looks up at it
   // Rebuilt only when it changes, so a tap never lands on a button being replaced.
   const key = panel ? JSON.stringify(panel) : '';
   if (key === panelKey) return;
@@ -1438,11 +1564,14 @@ function updatePanel() {
   picker.hidden = !panel;
   document.body.classList.toggle('picking', !!panel);
   if (!panel) {
-    pickerTitle.textContent = '';
+    pickerTitle.textContent = picker.dataset.what = '';
     return;
   }
   // The buttons come in one by one for a new panel, not each time a price on it changes.
-  picker.classList.toggle('fresh', pickerTitle.textContent !== panel.title);
+  const what = panel.title || panel.buttons[0].label;
+  picker.classList.toggle('fresh', picker.dataset.what !== what);
+  picker.dataset.what = what;
+  picker.classList.toggle('pill', !panel.title);
   picker.classList.toggle('story', !!panel.story);
   picker.classList.toggle('low', !!panel.low);
   picker.classList.toggle('tray', !!panel.tray);
@@ -1461,6 +1590,7 @@ function updatePanel() {
     b.disabled = !!p.off;
     if (p.on !== undefined) b.setAttribute('aria-pressed', String(p.on));
     b.classList.toggle('fold', !!p.fold);
+    if (p.about) b.setAttribute('aria-label', p.about);
     const [what, price] = [document.createElement('span'), document.createElement('b')];
     what.textContent = `${isTouch ? '' : `${i + 1}. `}${p.label}`;
     price.textContent = p.price ?? '';
@@ -1514,7 +1644,11 @@ function updateHud(prompt: string) {
     aim = { x: b[0], z: b[2], look };
     job = `${docks[i].name} · ${metres(i)}`;
   };
-  const [swimmer, sight] = [game.overboard[0], sights()[0]];
+  const next = nextOff(game.aboard, firstOff, (c) => away(c.to));
+  const swimmer = game.overboard[0];
+  const sight = next && touring(next) ? sightOf(next) : null;
+  /** The line is about the passengers, and there is a choice to make. */
+  let choice = 0;
   const me = race?.racers[0];
   const gate = race && me ? race.course.gates[Math.min(me.gate, race.course.gates.length - 1)] : null;
   const sos = capsized > CAPSIZED_FOR && !helped() && !bird;
@@ -1557,7 +1691,8 @@ function updateHud(prompt: string) {
     job = `Overboard! Come slowly · ${far(x, z)} · ${Math.max(0, Math.ceil(SWIM_TIME - (t - at)))}s`;
     aim = { x, z, look: 'sos' };
   } else if (sight) {
-    const c = game.aboard.find(touring)!;
+    const c = next!;
+    choice = stopsAboard().length;
     const d = Math.hypot(boat.pos[0] - sight.x, boat.pos[2] - sight.z);
     const n = c.pics ?? 0;
     aim = { x: sight.x, z: sight.z, look: '' };
@@ -1586,21 +1721,23 @@ function updateHud(prompt: string) {
     const next = alight();
     job = next ? `🚒 ${ownerOf(next.body)} is on fire · ${far(next.body.pos[0], next.body.pos[2])}` : '🚒 On call · no fires just now';
     if (next) aim = { x: next.body.pos[0], z: next.body.pos[2], look: 'sos' };
-  } else if (game.aboard.length) {
-    toDock(nearest(game.aboard.map((c) => c.to)), '');
-    job = `Drop off: ${job}`;
+  } else if (next) {
+    choice = stopsAboard().length;
+    toDock(next.to, '');
+    job = `${firstOff === next.id ? 'First' : 'Drop off'}: ${job}`;
   } else if (game.waiting.length) {
     const first = game.waiting.find((c) => c.first);
     const from = first?.from ?? nearest(game.waiting.map((c) => c.from));
     toDock(from, 'pickup');
     const oldest = Math.min(...game.waiting.filter((c) => c.from === from && !c.first).map((c) => c.waitSince));
-    const left = Math.max(0, Math.ceil(WAIT_TIMEOUT - (t - oldest)));
+    const left = Math.max(0, Math.ceil(patience(game) - (t - oldest)));
     job = `${first ? 'First passenger' : 'Pick up'}: ${job}${left < 20 ? ` · ${left}s left` : ''}`;
   }
   // The player's own waypoint comes before the job.
   const [mine] = waypoints;
   if (mine && !bird && !ashore && !fishing.on && !sos && !race && !swimmer && !rescue && !traffic.tow) {
     aim = { ...mine, look: 'mine' };
+    choice = 0;
     job = `📍 ${mine.name} · ${far(mine.x, mine.z)}`;
   }
   if (!prompt && !race && !sos && !ashore && !fishing.on && !panel && Math.hypot(boat.pos[0] - HOME_GATE.x, boat.pos[2] - HOME_GATE.z) < 28 && boat.vel[0] * (HOME.x - boat.pos[0]) + boat.vel[2] * (HOME.z - boat.pos[2]) > 0) prompt = 'Come in slowly beside the jetty to moor';
@@ -1617,7 +1754,12 @@ function updateHud(prompt: string) {
   const status = !net ? '' : connected ? `online${remoteBoats.size ? ` (${remoteBoats.size + 1})` : ''}` : 'connecting…';
   showLens(shoot ? null : lens);
   showMoney();
-  const key = `${job}|${prompt}|${status}|${aim?.look}`;
+  if (choice < 2) plan = null;
+  else if (!prompt && !firstTrip && t < tellPlan) {
+    tellPlan = Math.min(tellPlan, t + 8);
+    prompt = `👆 ${isTouch ? 'Tap' : 'Click'} the line above to choose who goes first`;
+  }
+  const key = `${job}|${prompt}|${status}|${aim?.look}|${choice}`;
   // Speed changes every frame, so it updates outside the change gate; the rest
   // only touches the DOM when a displayed value actually differs.
   const kmh = Math.round((bird ? Math.abs(bird.speed) : horizontalSpeed(boat)) * 3.6);
@@ -1636,6 +1778,8 @@ function updateHud(prompt: string) {
   hud.guide!.className = aim ? aim.look : sos ? 'still sos' : 'still';
   hud.guide!.hidden = !job;
   hud.guideText!.textContent = job;
+  (hud.guide as HTMLButtonElement).disabled = choice < 2;
+  document.getElementById('guide-more')!.textContent = choice < 2 ? '' : `👥 ${choice} ▾`;
   // A new job slides in; one that only counts down does not.
   const [what] = job.split(' · ');
   if (what !== lastJob) slideIn(hud.guide!);
@@ -1690,12 +1834,14 @@ function applyEvents(events: GameEvent[]) {
         localStorage.removeItem(FIRST_KEY);
       }
       if (c.tour !== undefined) earned('tours');
-      if (c.cashless) {
+      const app = c.cashless && game.cashless;
+      carry(news, c.from, c.to);
+      if (app) {
         receive(rig.berangan, { at: Date.now(), from: c.from, to: c.to, sen: e.fare, fee: e.fee });
         if (phonePage === 'berangan') paintBerangan();
       }
       if (c.bomoh) bless();
-      say(`"${c.bomoh ? 'Buaya will leave you alone today 🧿' : c.robbed ? 'And my slipper?!' : c.soaked && c.hunted ? 'You saved me from the crocodile!' : c.soaked ? 'I am soaked!' : 'Terima kasih!'}" +${bnd(e.fare)}${c.cashless ? ` by berangan, less ${bnd(e.fee)}` : ''}`);
+      say(`"${c.bomoh ? 'Buaya will leave you alone today 🧿' : c.robbed ? 'And my slipper?!' : c.soaked && c.hunted ? 'You saved me from the crocodile!' : c.soaked ? 'I am soaked!' : 'Terima kasih!'}" +${bnd(e.fare)}${app ? ` by berangan, less ${bnd(e.fee)}` : ''}`);
       saveCareer();
     } else if (e.type === 'picture') {
       noise('click');
@@ -1707,9 +1853,11 @@ function applyEvents(events: GameEvent[]) {
     }
     else if (e.type === 'slipped') {
       slip(c);
-      say(game.docked === null ? '😱 The boat left them: someone is in the river!' : '😱 Lost their footing! Keep her pressed to the stairs', 5);
+      spread('fell');
+      say(game.docked === null ? '😱 The boat left them: someone is in the river!' : '😱 Lost their footing! Keep her pressed to the stairs. Too tricky? Settings has an arcade mode', 6);
     }
     else if (e.type === 'rescued') {
+      spread('saved');
       say(c.robbed ? 'Got them! Wet, one slipper short, and paying half' : c.hunted ? '🐊 Snatched from his jaws! They will pay extra for that' : 'Got them! Wet, cross, and paying half', 4);
       complain(c.robbed ? 'robbed' : 'soaked', true, c);
     }
@@ -1882,6 +2030,7 @@ function crash(impact: number, what: string) {
   thud(impact);
   say(`${what} Hull -${Math.ceil(loss)}%`);
   complain('crash', true);
+  if (impact > 2.5) spread('crashed');
   if (impact > 3.5) overboard(`${what} Someone went over the side!`);
   if (!net && !race && !serving() && !helped() && !HULLS[rig.boat].jet && catches(impact)) catchFire();
 }
@@ -2501,7 +2650,7 @@ let viewLocked = localStorage.getItem(LOCK_KEY) === '1';
 // Only at the helm: on foot, fishing and in the workshop, dragging is how one looks round.
 const orbitControl = attachOrbit(canvas, { yaw: 0, pitch: 0.33, distance: 15 }, {}, () => viewLocked && !ashore && !bird && !fishing.on && !shoot && !orbitWas);
 const orbit = orbitControl.state;
-/** The camera comes in closer behind a jet ski. */
+/** The camera comes in closer behind a jet ski or a board. */
 function frameBoat() {
   orbitControl.home.distance = HULLS[rig.boat].jet ? 9 : HULLS[rig.boat].wings ? 18 : 15;
   if (!ashore && !fishing.on) orbit.distance = orbitControl.home.distance;
@@ -2805,7 +2954,10 @@ function stepRivals(r: Race) {
   const time = r.racers[0].finished!;
   const best = keepBest(r.course, time);
   game.score += prize;
-  if (spot === 0) earned('wins');
+  if (spot === 0) {
+    earned('wins');
+    spread('won');
+  }
   saveCareer();
   raceNews = `${r.course.name}: ${ORDINAL[spot]} in ${clockTime(time)}${prize ? `, +${bnd(prize)}` : ''}${best ? ' · best time!' : ''}`;
   setTimeout(() => {
@@ -3118,9 +3270,32 @@ setUpLeaving();
 const adBody = document.getElementById('ad-body')!;
 function openAd(ad: Ad): void {
   showHtml(adBody, ad.html);
+  const { gift } = ad;
+  if (gift) addButton(adBody, gift.line, () => accept(gift.boat));
   openPhone('ad');
   phoneTitle.textContent = ad.title;
   adBody.closest('.phone-screen')!.scrollTop = 0;
+}
+/** A boat given to the player: hers for good, and under her at once where she can change over. */
+function accept(k: HullKey): void {
+  const label = HULLS[k].name.toLowerCase();
+  if (!rig.owned.includes(k)) rig.owned.push(k);
+  openPhone(null);
+  const busy = net || race || roomRace || serving() || ashore || bird || flight || rolling || shoot || fishing.on || capsized || helped() || myFire() || game.moving.length || game.overboard.length || boatBlocked(k);
+  if (rig.boat === k) say(`🎁 You are on it already: enjoy your ${label}!`, 4);
+  else if (busy) {
+    home.berth(rig);
+    say(`🎁 The ${label} is yours! It waits at your jetty: change over there or at a workshop`, 7);
+  } else {
+    takeOut(rig, k);
+    dressUp();
+    showLook();
+    frameBoat();
+    place({ x: boat.pos[0], z: boat.pos[2], yaw: camHeading });
+    splashAt(boat.pos[0], boat.pos[2], 6);
+    say(`🎁 The ${label} is yours! Your other boat waits at your jetty: change back there or at a workshop`, 7);
+  }
+  saveCareer();
 }
 const pointing = new THREE.Raycaster();
 let pressed: { id: number; x: number; y: number; at: number } | null = null;
@@ -3358,6 +3533,13 @@ function visitYard(on: boolean): void {
   fromHelm = false;
   comeRound = null;
   if (on) {
+    // Out of a village workshop's garage first, or its walls hide her.
+    const s = nearestService('workshop', boat.pos[0], boat.pos[2]);
+    if (s.house && (boat.pos[0] - s.x) * s.house.face < BENGKEL.x + 3) {
+      const [x, z] = alongside(s);
+      place({ x, z, yaw: 0 });
+      camHeading = 0;
+    }
     orbitWas = { ...orbit };
     Object.assign(orbit, { yaw: clearSide(2.35), pitch: 0.3, distance: yardDistance() });
   } else {
@@ -3518,7 +3700,7 @@ const FORWARD: PropKey[] = ['spot', 'fruit', 'cat', 'figurehead'];
 const swap = <T>(list: T[], one: T): T[] => (list.includes(one) ? list.filter((o) => o !== one) : [...list, one]);
 
 const goods = {
-  hull: () => (Object.keys(HULLS) as HullKey[]).map((k): Good => ({
+  hull: () => boatsFor(rig).map((k): Good => ({
     key: k, name: HULLS[k].name, about: HULLS[k].about, price: HULLS[k].price, buys: k, on: rig.boat === k, no: rig.boat === k ? '' : boatBlocked(k), view: BOW,
     fit: (r) => takeOut(r, k), shot: { key: JSON.stringify(lookFor(k)), look: lookFor(k) },
   })),
@@ -3676,7 +3858,7 @@ function atBoats(): { here: boolean; yard: boolean } {
 /** Every kind of boat, hers or to buy: a tap opens one. */
 function paintGarage(): void {
   document.getElementById('garage-note')!.textContent = `${purseNote()}. ${atBoats().here ? 'Those you are not using lie at your jetty.' : 'Look at any of them here; buy or change over at home or at a workshop.'}`;
-  document.getElementById('garage-list')!.replaceChildren(...(Object.keys(HULLS) as HullKey[]).map((k) => {
+  document.getElementById('garage-list')!.replaceChildren(...boatsFor(rig).map((k) => {
     const [mine, out] = [rig.owned.includes(k), rig.boat === k];
     const look = lookFor(k);
     const card = el('button', { type: 'button', className: 'ghost good', onclick: () => {
@@ -3691,7 +3873,7 @@ function paintGarage(): void {
 let viewed: HullKey = 'plank';
 function paintHull(): void {
   const k = viewed;
-  const { name: label, about, price, seats, paddled, roofed, jet, wings } = HULLS[k];
+  const { name: label, about, price, seats, paddled, roofed, jet, wings, hovers } = HULLS[k];
   const [mine, out, { here, yard }] = [rig.owned.includes(k), rig.boat === k, atBoats()];
   phoneTitle.textContent = label;
   studio.turn(document.getElementById('hull-view') as HTMLCanvasElement, lookFor(k));
@@ -3699,7 +3881,7 @@ function paintHull(): void {
   document.getElementById('hull-about')!.textContent = about;
   document.getElementById('hull-facts')!.replaceChildren(...[
     `👥 ${seats || 'No'} passengers`,
-    paddled ? '🛶 Paddles, no fuel' : jet ? '🌊 Water jet, leaps over waves' : wings ? '🛩️ Flies, with no engine to choose' : `⚙️ ${ENGINES[kept.engine].name}`,
+    paddled ? '🛶 Paddles, no fuel' : hovers ? '🌊 Floats on jets of water' : jet ? '🌊 Water jet, leaps over waves' : wings ? '🛩️ Flies, with no engine to choose' : `⚙️ ${ENGINES[kept.engine].name}`,
     roofed || (!paddled && !jet && kept.roof !== 'none') ? '⛱️ Roofed' : '🌧️ Open to the rain',
     ...(mine ? [`🔧 Hull ${Math.round(kept.hull)}%`, ...(paddled ? [] : [`⛽ Tank ${Math.round((kept.fuel / tankOf(rig)) * 100)}%`])] : []),
   ].map((t) => el('span', {}, t)));
@@ -3762,6 +3944,8 @@ function putDown(what: Thing): boolean {
 }
 /** What can be done on foot with the things about the house. */
 /** The television at home: our games for one big screen, with phones as the controllers. */
+/** In the front door, below the bars at the top of the screen: that there is something in there to play. */
+const ON_TV = (([x, z]) => ({ x, y: DECK_Y + 0.8, z }))(toWorld(0, 12.6));
 const openGames = () => askToLeave(new URL('https://lordsayur.github.io/local-coop-games/'), '📺 Best on a bigger screen. On your laptop, tablet or TV, open lordsayur.github.io/local-coop-games');
 function homePanel({ w, yaw }: Ashore): Panel | null {
   if (jump) return null;
@@ -3791,7 +3975,7 @@ function homePanel({ w, yaw }: Ashore): Panel | null {
   const { cabinet } = FURNITURE;
   if (w.u < cabinet.u && cabinet.u - w.u < 1.5 && Math.abs(w.v - cabinet.v) < 1.3) return { title: '🗄️ Display cabinet', note: `${hoard.cabinet.length} of ${CABINET_HOLDS} places filled`, low: true, buttons: [{ label: '🗄️ Open it', act: () => showCatch('cabinet') }, ...(hoard.basket.length ? [{ label: '🧺 Fill it', act: () => showCatch('basket') }] : [])] };
   const { shelf } = FURNITURE;
-  if (!PORTAL && w.u < shelf.u && shelf.u - w.u < 2.6 && Math.abs(w.v - shelf.v) < 1.2 && Math.sin(yaw + orbit.yaw) > 0.7) return { title: '📺 Local Co-op Games', note: 'Games for one big screen and your friends', low: true, buttons: [{ label: '📺 Open it', act: openGames }] };
+  if (!PORTAL && indoors(w.u, w.v) && w.u < shelf.u && Math.hypot(w.u - shelf.u, w.v - shelf.v) < 5) return { title: '📺 Local Co-op Games', low: true, buttons: [{ label: '🎮 Play with friends on the TV', act: openGames }] };
   return null;
 }
 function paintCatch(): void {
@@ -4184,6 +4368,19 @@ if (ANALYTICS && countMe() && !navigator.webdriver) { // a browser run by a scri
   beacon.dataset.cfBeacon = JSON.stringify({ token: ANALYTICS });
   document.head.append(beacon);
 }
+
+// Arcade: more customers, who get in by themselves, and a boat that lies still at the stairs. Alone on the river only.
+const ARCADE_KEY = 'water-taxi:arcade';
+var arcade = localStorage.getItem(ARCADE_KEY) === '1';
+const arcadeBtn = document.getElementById('settings-arcade')!;
+const paintArcade = () => { arcadeBtn.textContent = `Mode: ${arcade ? '🕹️ arcade' : '⚓ simulation'}`; };
+paintArcade();
+arcadeBtn.addEventListener('click', () => {
+  arcade = !arcade;
+  localStorage.setItem(ARCADE_KEY, arcade ? '1' : '0');
+  if (arcade) game.spawnAt = game.spawnAt.map((at) => Math.min(at, t + Math.random() * 6)); // no waiting for what the slower clock had in store
+  paintArcade();
+});
 
 // Calmer water, on a river nobody shares: online everyone's boat rides the same waves.
 const CALM_KEY = 'water-taxi:calm';
@@ -4747,13 +4944,17 @@ function tick(input: BoatInput) {
     }
     shake(before);
   }
-  if (!race && !onRope && !up && !ashore) backwash(boat, docks, STEP, seaShare());
-  if (!net && !onRope && !up && !ashore) blow(boat, air.wind, STEP);
+  const roped = arcade && !net && !race && !serving() && !input.throttle;
+  if (!race && !onRope && !up && !ashore && !roped) backwash(boat, docks, STEP, seaShare());
+  if (!net && !onRope && !up && !ashore && !roped) blow(boat, air.wind, STEP);
+  if (roped && !onRope && !up && !ashore) ropeIn(boat, docks, STEP);
   // Tied up while she is worked on or waits for fuel with an empty tank, and on her anchor while someone fishes.
   // ponytail: online the server moves her, so there she drifts; upgrade path is an `anchor` flag in the input message.
   if ((phonePage === 'boat' && !input.throttle) || ((anchored || fishing.on || bird || shoot) && !net) || (rig.fuel <= 0 && !onRope && serviceAt(boat.pos[0], boat.pos[2], 0)?.kind === 'fuel')) boat.vel = [boat.vel[0] * (1 - 2 * STEP), boat.vel[1], boat.vel[2] * (1 - 2 * STEP)];
   if (!up) containBoat(boat);
+  const upright = capsized <= CAPSIZED_FOR;
   capsized = isCapsized(boat) ? capsized + STEP : 0;
+  if (upright && capsized > CAPSIZED_FOR) spread('capsized');
   if (!((boat.air ?? 0) > 0.08)) emitWake(wake, boat.pos[0], boat.pos[2], horizontalSpeed(boat), sea);
   steps++;
   for (const [i, d] of debris.entries()) {
@@ -4775,6 +4976,7 @@ function tick(input: BoatInput) {
     stepBuaya(input);
   }
   game.croc = !net;
+  game.arcade = arcade && !net;
   game.aloft = up;
   const { pos } = boat;
   applyEvents([...stepTours(game, pos[0], pos[2], horizontalSpeed(boat), STEP, net ? undefined : { x: croc.x, z: croc.z, up: isUp(croc) && croc.mode === 'look', easy: croc.wary < SHY.easy }), ...stepOverboard(game, pos[0], pos[2], capsized ? Infinity : horizontalSpeed(boat), t)]);
@@ -4834,6 +5036,17 @@ function spray(b: Pick<Body, 'pos' | 'q' | 'vel' | 'hull'>, dt: number, share: n
   }
   for (let i = some(45 * k * (0.35 + 0.65 * power)); i > 0; i--) {
     throwOne((Math.random() - 0.5) * 0.5, -0.05, -4.5, (Math.random() - 0.5) * 1.4, 0.8 + Math.random() * 1.8 * k, 3 * k, 0.2 + Math.random() * 0.35, 0.5 + Math.random() * 0.4);
+  }
+}
+/** What the hoverboard's jets throw up where they strike the river. */
+function jets(dt: number, power: number): void {
+  const [x, y, z] = sv.set(0, 0, 0).applyMatrix4(boatGroup.matrixWorld).toArray();
+  const river = boatWater(x, z, sea).height;
+  if (y - river > 1.6 || !driver.visible) return;
+  for (const at of NOZZLES) for (let i = Math.floor((22 + 26 * power) * dt + Math.random()); i > 0; i--) {
+    const [px, , pz] = sv.set(...at).applyMatrix4(boatGroup.matrixWorld).toArray();
+    const [way, out] = [Math.random() * Math.PI * 2, 0.5 + Math.random() * 1.3];
+    splash.drop(px, river + 0.03, pz, Math.cos(way) * out + boat.vel[0] * 0.6, 0.5 + Math.random() * 0.9, Math.sin(way) * out + boat.vel[2] * 0.6, Math.random() < 0.5 ? 0.05 : 0.2 + Math.random() * 0.2, 0.35 + Math.random() * 0.35);
   }
 }
 let bowDepth = 0;
@@ -4907,7 +5120,7 @@ function fishingBlocked(): string {
   if (race) return 'Finish the race first';
   if (helped() || capsized) return 'Not while you are being helped';
   if (game.aboard.length || game.moving.some((c) => c.phase === 'boarding') || game.overboard.length) return 'Drop your passengers off first';
-  if (HULLS[rig.boat].jet) return 'There is nowhere to stand on a jet ski';
+  if (HULLS[rig.boat].jet) return `There is no room to fish on a ${HULLS[rig.boat].name.toLowerCase()}`;
   if (HULLS[rig.boat].paddled) return 'Her crew take up all the room: fish from another boat';
   return horizontalSpeed(boat) > 1.5 ? 'Stop the boat first' : '';
 }
@@ -4984,7 +5197,7 @@ function moor(): void {
   setWaypoints(waypoints.filter((q) => q.name !== 'Home'));
   goAshore(true, Math.PI + HOME.yaw);
   restock(hens, w);
-  say(`${HOW_TO_WALK()}. There are chickens loose on the grass 🐔`, 6);
+  say(`${HOW_TO_WALK()}. There are chickens loose on the grass 🐔${PORTAL ? '' : ', and games for you and your friends on the TV indoors 📺'}`, 6);
 }
 const HOW_TO_WALK = () => (isTouch ? 'The joystick walks, and runs when pushed to its edge. Drag anywhere to look round' : 'W and S walk, Shift runs, A and D turn, drag to look');
 /** The dock whose steps the bow is on: the police land there too, though not for customers. */
@@ -5255,7 +5468,7 @@ function climbPanel(c: Climb): Panel | null {
   if (!atTop(c)) return null;
   const [palm, full] = [palms[c.tree], rig.hoard.basket.length >= basketOf(rig)];
   const left = nutsOn(palm, t);
-  return { title: c.phase === 'sit' ? '🌴 On top' : '🌴 At the top!', note: full ? 'Your basket is full' : left ? `${left} coconut${left > 1 ? 's' : ''} left` : 'No nuts left. They grow back', low: true, buttons: [
+  return { title: c.phase === 'sit' ? '🌴 On top' : '🌴 At the top!', note: full ? 'Your basket is full' : left ? `${left} coconut${left > 1 ? 's' : ''} left` : 'No nuts left. They grow back', low: true, open: true, buttons: [
     { label: '🥥 Pick', off: full || !left, act: () => {
       if (rig.hoard.basket.length >= basketOf(rig) || !pickNut(palm, t)) return;
       const nut: Thing = { k: 'kelapa', cm: CATCHES.kelapa.cm };
@@ -5405,7 +5618,7 @@ interface Control { icon: string; label: string; short?: string; key?: string; o
 const back = (label: string, act: () => void): Control => ({ icon: '🛶', label, short: 'My boat', act });
 const lampSwitch: Control = { icon: '💡', label: 'Lights', key: 'L', on: () => lampsOn, act: () => { lampsOn = !lampsOn; if (!lampsOn) siren = false; } };
 const flySwitch: Control = { icon: '🛫', label: 'Fly', key: 'T', on: () => rolling || (!!flight && !flight.landing), act: () => toggleFlight() };
-const MODES: Record<'taxi' | 'police' | 'fire' | 'bird' | 'croc' | 'jetski' | 'regatta' | 'plane' | 'air', { name: string; note?: string; up: string; down: string; controls: Control[] }> = {
+const MODES: Record<'taxi' | 'police' | 'fire' | 'bird' | 'croc' | 'jetski' | 'hover' | 'regatta' | 'plane' | 'air', { name: string; note?: string; up: string; down: string; controls: Control[] }> = {
   taxi: { name: '', up: 'Go', down: 'Back', controls: [] },
   police: { name: '🚓 Police boat', up: 'Go', down: 'Back', controls: [
     { icon: '🚨', label: 'Siren', key: 'H', on: () => siren, act: () => horn() },
@@ -5425,6 +5638,7 @@ const MODES: Record<'taxi' | 'police' | 'fire' | 'bird' | 'croc' | 'jetski' | 'r
     back('Back to my boat', () => land()),
   ] },
   jetski: { name: '🌊 Jet ski', note: 'Hit ramps straight, land upright', up: 'Go', down: 'Back', controls: [] },
+  hover: { name: '🛹 Water hoverboard', up: 'Go', down: 'Back', controls: [] },
   plane: { name: '🛩️ Seaplane', note: 'Tap Fly, then full throttle over open water', up: 'Go', down: 'Back', controls: [flySwitch] },
   air: { name: '🛩️ Flying', note: 'Fly again comes down to land', up: 'Climb', down: 'Dive', controls: [flySwitch] },
   regatta: { name: '🥁 Regatta perahu', note: 'Paddled: no engine', up: 'Paddle', down: 'Back', controls: [] },
@@ -5434,8 +5648,8 @@ const modeList = document.getElementById('mode-list')!;
 if (isTouch) document.getElementById('toots')!.prepend(modeList); // under the thumb, with the other small buttons
 let modeShown = '';
 function showMode(): void {
-  const { jet, paddled, wings } = HULLS[rig.boat];
-  const mode = bird ? (bird.swim ? 'croc' : 'bird') : police ? 'police' : fireman ? 'fire' : jet ? 'jetski' : flight ? 'air' : wings ? 'plane' : paddled ? 'regatta' : 'taxi';
+  const { jet, hovers, paddled, wings } = HULLS[rig.boat];
+  const mode = bird ? (bird.swim ? 'croc' : 'bird') : police ? 'police' : fireman ? 'fire' : hovers ? 'hover' : jet ? 'jetski' : flight ? 'air' : wings ? 'plane' : paddled ? 'regatta' : 'taxi';
   const { name, note = '', up, down, controls } = MODES[mode];
   const hidden = !name || (!!ashore && !bird) || (!!race && !controls.length) || !!orbitWas;
   anchorBtn.hidden = !!net || !!race || !!flight || !!bird || !!ashore || (!anchored && horizontalSpeed(boat) > 2.5);
@@ -5664,7 +5878,8 @@ function frame() {
   boatGroup.updateMatrixWorld();
   drawBeacon();
   showMode();
-  setHull(boatGroup.matrixWorld, HULLS[fitted().boat].shape, neonGlow, bigLamp() ? 1 : 0.6);
+  setHull(boatGroup.matrixWorld, HULLS[fitted().boat].shape, neonGlow, bigLamp() ? 1 : 0.6, !!HULLS[fitted().boat].hovers);
+  if (HULLS[rig.boat].hovers && !ashore) jets(dt, Math.abs(input.throttle));
   spotlight.intensity = (bigLamp() ? 420 : 170) * (1 - day);
   setBeam(1 - day);
   updateOcean(sea, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], [wake, ...[...remoteBoats.values(), ...rivals].map((r) => r.wake), ...trafficWakes()]);

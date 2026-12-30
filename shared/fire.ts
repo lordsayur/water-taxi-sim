@@ -13,7 +13,7 @@ export interface Fire {
 }
 
 /** Whether a knock at `impact` m/s starts one: never below the first figure, and at most this often. */
-const SPARK = { from: 3.2, per: 0.09, most: 0.55 };
+const SPARK = { from: 4.5, per: 0.04, most: 0.2 };
 export const catches = (impact: number, roll = Math.random()): boolean => roll < Math.min(SPARK.most, (impact - SPARK.from) * SPARK.per);
 
 export const kindle = (body: Body): Fire => ({ body, heat: 0.35, age: 0 });

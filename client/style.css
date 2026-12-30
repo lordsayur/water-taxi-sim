@@ -755,7 +755,25 @@ body.touch #minimap {
 #guide.still {
   padding-left: 0.9rem;
 }
+/* With people aboard for more than one place it is a button: who goes first? */
+#guide:enabled {
+  pointer-events: auto;
+  cursor: pointer;
+}
+#guide-more:empty {
+  display: none;
+}
+#guide-more {
+  flex: none;
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px;
+  background: var(--gold);
+  color: #17212b;
+  font-size: 13px;
+}
 #guide {
+  border: 0;
+  text-align: left;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -3097,19 +3115,34 @@ body.touch #picker.tray button {
 body.touch #picker.tray b:empty {
   display: none;
 }
-/* Folded away while someone crosses: a pill, no wider than its words. */
-body.touch #picker.tray:has(#picker-title:empty) {
+/* Put away: a pill or two, no wider than their words. Nothing to do here comes up over the river before it is asked for. */
+#picker.pill.pill.pill {
   padding: 0;
   background: none;
   box-shadow: none;
   pointer-events: none;
 }
-body.touch #picker.tray:has(#picker-title:empty) #picker-list {
+#picker.pill #picker-list {
+  display: flex;
+  gap: 0.45rem;
   justify-content: safe center;
 }
-body.touch #picker.tray:has(#picker-title:empty) button {
-  flex-grow: 0;
+#picker.pill #picker-list button {
+  flex: 0 0 auto;
+  max-width: 100%;
+  white-space: nowrap;
   pointer-events: auto;
+}
+#picker.pill #picker-list button:has(+ [aria-label]) {
+  max-width: calc(100% - 3.4rem);
+}
+#picker.pill button span {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+#picker.pill b:empty {
+  display: none;
 }
 @media (orientation: portrait) {
   body.touch.picking:has(#picker.tray) :is(#minimap, #hud-speed) {

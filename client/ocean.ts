@@ -64,7 +64,7 @@ export interface SceneBuild {
   setLookout: (on: boolean) => void;
   /** Where the player's hull is this frame: the water keeps out of it, and takes the colour of
    * her neon (black for none) and her headlamp (`spot`, 0 to 1) after dark. */
-  setHull: (world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number) => void;
+  setHull: (world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number, hovers?: boolean) => void;
 }
 
 /** Objects on this layer are left out of the water's mirror image (the water itself,
@@ -644,11 +644,12 @@ export function buildOceanScene(
     }
     return true;
   };
-  const use = (q: number) => {
+  /** `hold`: the pixels wait, as changing them wipes the picture that is up. */
+  const use = (q: number, hold = false) => {
     quality = q;
     slow.n = slow.sum = 0;
     Object.assign(sharp, { step: 0, before: 0, late: 0, good: 0, stuck: false, barred: false });
-    sharpen();
+    if (!hold) sharpen();
     if (q < 2) film.dispose();
     dress();
     thin();
@@ -793,10 +794,10 @@ export function buildOceanScene(
   /** To another picture; to or from the realistic one, or one with a mirror, every material changes. */
   function go(q: number) {
     const all = started && ((q === 3) !== (quality === 3) || (q >= 2) !== (quality >= 2));
-    use(q);
+    use(q, all || dressing > 0);
     if (!all) return;
     const mine = ++dressing;
-    void compile().finally(() => { if (dressing === mine) dressing = 0; });
+    void compile().finally(() => { if (dressing !== mine) return; dressing = 0; sharpen(); });
   }
 
   async function goFull() {
@@ -889,9 +890,9 @@ export function buildOceanScene(
   use(quality);
   setHour(10);
 
-  function setHull(world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number) {
+  function setHull(world: THREE.Matrix4, size: { length: number; beam: number }, glow: THREE.Color, spot: number, hovers = false) {
     (waterUniforms.uHull.value as THREE.Matrix4).copy(world).invert().premultiply(new THREE.Matrix4().makeScale(1 / size.beam, 1, 1 / size.length)); // to the standard hull
-    waterUniforms.uHullOn.value = world.elements[5] > 0.5 ? 1 : 0; // on her side the river has her
+    waterUniforms.uHullOn.value = !hovers && world.elements[5] > 0.5 ? 1 : 0; // on her side the river has her; a hoverboard has it under her
     waterUniforms.uGlow.value.copy(glow);
     waterUniforms.uSpot.value = spot * (1 - daylight.uDay.value);
   }

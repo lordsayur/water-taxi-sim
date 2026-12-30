@@ -192,11 +192,11 @@ export const indoors = (u: number, v: number): boolean => v > HOUSE.v0 - 0.7 && 
 export interface Berth { x: number; z: number; yaw: number }
 /** Every kind of boat has a place of her own, three a side and two at the end, bow to the jetty. */
 const SLOTS: HullKey[] = ['plank', 'speed', 'temuai', 'tourist', 'racer', 'regatta'];
-/** At the jetty's head: one small, and one whose wings need the room. */
-const AT_HEAD: Partial<Record<HullKey, number>> = { jetski: 1, seaplane: -1 };
+/** At the jetty's head: two small, and one whose wings need the room. Which side, and how far out. */
+const AT_HEAD: Partial<Record<HullKey, { side: number; v: number }>> = { jetski: { side: 1, v: 38.7 }, hoverboard: { side: 1, v: 36.8 }, seaplane: { side: -1, v: 37.8 } };
 const slotOf = (key: HullKey) => {
   const head = AT_HEAD[key];
-  if (head) return { side: head, v: 37.8 };
+  if (head) return head;
   const i = SLOTS.indexOf(key);
   return { side: i % 2 ? 1 : -1, v: 21.6 + Math.floor(i / 2) * 5.4 };
 };

@@ -1,5 +1,6 @@
 import { CAR, CITY_DOCKS, CRESCENT, GLOBES, HUB, MERCU, MOSQUE, OFFICES, PARK_TREES, PLAY, RIVER_STEPS, SHOPS, SHOP_X, SPANS, STALLS, TENTS, UMBRELLAS, URNS, YAYASAN, cityPalms, onCrescent, spanEnds, spanX, spanY, worldCollision } from './city';
 import { STAIR_HALF } from './docks';
+import { BENGKEL, SERVICES, onWorkshopWalk } from './harbour';
 import type { Land, Walker } from './home';
 import { BILLBOARDS, QUAY, boardPosts, upCanal } from './islands';
 import { DECK_Y } from './prefabs';
@@ -51,7 +52,7 @@ export function townGround(x: number, z: number): number | null {
     if (t >= 0 && t <= DRY && Math.abs((x - f.hi[0]) * dz - (z - f.hi[1]) * dx) / long < f.half) return f.hiY * (1 - t);
   }
   if (x > QUAY.x + 14) {
-    return tiles.get(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`)?.some((f) => inFootprint(f, x, z)) ? DECK_Y + archLift(x, z) : null;
+    return tiles.get(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`)?.some((f) => inFootprint(f, x, z)) ? DECK_Y + archLift(x, z) : onWorkshopWalk(x, z, EDGE) ? DECK_Y : null;
   }
   let railed = false; // at the edge of one deck, unless the next one carries on from it
   for (const b of SPANS) {
@@ -137,6 +138,7 @@ export function atLanding({ hi, lo }: Landing, w: Walker): boolean {
 /** Houses without their verandahs, which a view passes through. */
 const HOUSES = [
   ...VILLAGE_MANIFEST.buildings.map((b) => footprint(b.name, b.x, b.z, b.yaw, -1.1)),
+  ...SERVICES.filter((s) => s.house).map(({ x, z }): Footprint => ({ x, z, cos: 1, sin: 0, hx: BENGKEL.x, hz: BENGKEL.z })),
   ...BOXES.filter((b) => b.h > 5).map((b): Footprint => ({ x: b.x, z: b.z, cos: 1, sin: 0, hx: b.w / 2, hz: b.d / 2 })),
 ].filter((f) => f.hx > 0 && f.hz > 0);
 /** How far back from (x, z), up to `far`, a view along `yaw` can stand before it is inside a house. */

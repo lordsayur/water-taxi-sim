@@ -498,7 +498,7 @@ function ply(t: Traffic, x: Taxi, g: GameState, docks: Dock[], layouts: DockLayo
   if (x.state === 'limping') { // burnt: to the workshop, on what is left of her engine
     if (!v.path.length) {
       const s = nearestService('workshop', ...v.at);
-      follow(v, way(t.grid, v.at, [alongside(s)[0] + 3, s.z]) ?? [], { near: 8 });
+      follow(v, way(t.grid, v.at, alongside(s, 3)) ?? [], { near: 8 });
     }
     if (arrived(v) || v.stuck > 40) {
       x.state = 'mending';

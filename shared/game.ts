@@ -29,6 +29,8 @@ export const SPAWN_MAX = 14;
 export const MAX_WAITING = 3;
 /** After dark: fewer people about, one at a stair at most, and they pay more to get home. */
 export const NIGHT = { from: 19, to: 5.5, wait: 2.5, queue: 1, pay: 1.8 };
+/** Arcade, the player's choice: this share of the time between customers and so many times their patience. Nobody minds rain, cash or the dark, and whoever fits gets in by themselves. */
+export const ARCADE = { wait: 0.45, patience: 3 };
 /** Whether an hour of the real clock, 0 to 24, is night. */
 export const isNight = (hour: number): boolean => hour >= NIGHT.from || hour < NIGHT.to;
 
@@ -147,6 +149,8 @@ export interface GameState {
   croc: boolean;
   /** It is night by the real clock, whatever hour the river is showing. */
   night: boolean;
+  /** Easier to get customers: see ARCADE. */
+  arcade: boolean;
   /** The boat is in the air. */
   aloft: boolean;
   /** Passengers this boat can take. */
@@ -173,6 +177,9 @@ export type GameEvent =
 const round10 = (n: number) => Math.round(n / 10) * 10;
 /** Still has sights to see, so not to be put ashore yet. */
 export const touring = (c: Customer): boolean => c.tour !== undefined && (c.stop ?? 0) < TOURS[c.tour].stops.length;
+/** Who is seen to next of those aboard: the one the player `chose`, else a tour, else whoever has the least way to go. */
+export const nextOff = (aboard: Customer[], chose: number | null, away: (c: Customer) => number): Customer | undefined =>
+  aboard.find((c) => c.id === chose) ?? aboard.find(touring) ?? [...aboard].sort((a, b) => away(a) - away(b))[0];
 const tripMetres = (c: Customer, docks: Dock[]): number => {
   const way = [docks[c.from].pos, ...(c.tour === undefined ? [] : TOURS[c.tour].stops.map((s) => [s.x, 0, s.z])), docks[c.to].pos];
   return way.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - way[i][0], p[2] - way[i][2]), 0);
@@ -305,7 +312,7 @@ export function firstFare(g: GameState, from: number, to: number, docks: Dock[],
 
 /** Schedule the next arrival at each dock, staggered so they do not sync up. */
 function scheduleSpawn(g: GameState, dock: number, now: number): void {
-  g.spawnAt[dock] = now + (SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN)) * (g.night ? NIGHT.wait : 1);
+  g.spawnAt[dock] = now + (SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN)) * (g.arcade ? ARCADE.wait : g.night ? NIGHT.wait : 1);
 }
 
 export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameState {
@@ -322,6 +329,7 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
     cashless: false,
     croc: false,
     night: false,
+    arcade: false,
     aloft: false,
     seats: MAX_ABOARD,
     nextId: 1,
@@ -345,10 +353,13 @@ export function choices(g: GameState): Customer[] {
 }
 
 /** Nobody steps into an open boat in the rain. */
-export const refusing = (g: GameState): boolean => g.rain && !g.roof;
+export const refusing = (g: GameState): boolean => g.rain && !g.roof && !g.arcade;
 
 /** Someone with no cash passes by a boat that does not take berangan. */
-export const cannotPay = (g: GameState, c: Customer): boolean => !!c.cashless && !g.cashless;
+export const cannotPay = (g: GameState, c: Customer): boolean => !!c.cashless && !g.cashless && !g.arcade;
+
+/** Seconds anyone waits before going home. */
+export const patience = (g: GameState): number => WAIT_TIMEOUT * (g.arcade ? ARCADE.patience : 1);
 
 /** Not to be taken after all; stepGame walks them back up. */
 function letGo(c: Customer): void {
@@ -463,7 +474,7 @@ export function stepGame(
       events.push({ type: 'pickup', customer: c });
     } else if (c.phase === 'unloading') {
       const fare = fareFor(c, docks, now);
-      const fee = c.cashless ? feeOn(fare) : 0;
+      const fee = c.cashless && g.cashless ? feeOn(fare) : 0;
       g.score += fare - fee;
       g.delivered++;
       events.push({ type: 'delivery', customer: c, fare, fee });
@@ -481,7 +492,7 @@ export function stepGame(
   for (let i = g.waiting.length - 1; i >= 0; i--) {
     const c = g.waiting[i];
     if (c.from === docked || c.picked) c.waitSince += dt;
-    if (c.first || now - c.waitSince < WAIT_TIMEOUT) continue;
+    if (c.first || now - c.waitSince < patience(g)) continue;
     g.waiting.splice(i, 1);
     events.push({ type: 'gaveup', customer: c });
     startDeparting(c, c.from, c.building, layouts, now);
@@ -493,7 +504,7 @@ export function stepGame(
     if (now < g.spawnAt[i]) continue;
     // Count those still walking in too, or they arrive to a full queue and vanish.
     const queued = g.waiting.filter((c) => c.from === i).length + g.moving.filter((c) => c.phase === 'arriving' && c.from === i).length;
-    if (queued >= (g.night ? NIGHT.queue : MAX_WAITING)) {
+    if (queued >= (g.night && !g.arcade ? NIGHT.queue : MAX_WAITING)) {
       scheduleSpawn(g, i, now); // full; check again later
       continue;
     }
@@ -507,6 +518,12 @@ export function stepGame(
       g.aboard.splice(g.aboard.indexOf(c), 1);
       transfer(g, c, 'unloading', docked, now);
     }
+  }
+  // In arcade nobody has to be asked, but a tour takes a while: that stays the player's choice.
+  if (g.arcade && docked !== null) for (const c of g.waiting) {
+    if (c.from !== docked || c.picked || c.tour !== undefined || roomAt(g, docked) <= 0) continue;
+    c.picked = true;
+    c.called = now;
   }
   // Whoever is called comes down in single file, once nobody has to get past them, and steps aboard when she is there.
   const called = g.waiting.filter((c) => c.called !== undefined).sort((a, b) => a.called! - b.called!);

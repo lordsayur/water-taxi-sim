@@ -126,6 +126,16 @@ export function backwash(boat: Body, docks: Dock[], dt: number, sea = 1): void {
   boat.vel = [boat.vel[0] + Math.sin(d.yaw) * push, boat.vel[1], boat.vel[2] + Math.cos(d.yaw) * push];
 }
 
+/** Arcade only: with the throttle shut within `reach` metres of a stair she is drawn in, and lies there still. */
+export function ropeIn(boat: Body, docks: Dock[], dt: number, reach = 2.5): void {
+  if (horizontalSpeed(boat) > 3) return;
+  const d = docks.find((k) => near(boat, k) && touchOf(boat, k).gap < reach);
+  if (!d) return;
+  const [keep, pull] = [Math.exp(-3 * dt), 3 * dt * Math.min(0.7, Math.max(0, touchOf(boat, d).gap - 0.05) * 1.5)];
+  boat.vel = [boat.vel[0] * keep - Math.sin(d.yaw) * pull, boat.vel[1], boat.vel[2] * keep - Math.cos(d.yaw) * pull];
+  boat.omega = [boat.omega[0], boat.omega[1] * keep, boat.omega[2]];
+}
+
 /** Where along a stair the bow is, metres from its middle; always 0 on a Tambing's. */
 function alongStair(boat: Body, dock: Dock): number {
   const room = (dock.half ?? STAIR_HALF) - STAIR_HALF;

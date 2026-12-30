@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { FLIGHT, SHOW_FOR, dots, figures, newYear, pictureAt, type ShowKind } from '../shared/shows';
+import { FLIGHT, PICTURE, SHOW_FOR, dots, figures, newYear, pictureAt, type ShowKind } from '../shared/shows';
 
 // The shows of New Year's Eve (shared/shows.ts): fireworks from one pool of sparks and a swarm of
 // drones, both flown on the GPU. One draw call each while they are on, none the rest of the year.
 
 const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DRONES = 640;
+const DRONES = 1700;
 const SPARKS = 9000;
 const G = 9.8;
+const ease = (since: number) => THREE.MathUtils.smoothstep(since, 0, FLIGHT);
 const any = (m: number) => (Math.random() * 2 - 1) * m;
 
 const lights = (vertexShader: string, uniforms: Record<string, THREE.IUniform>) => new THREE.ShaderMaterial({
@@ -55,10 +56,12 @@ export function makeShows(scene: THREE.Scene, boom: (wait: number, loud: number,
       if (a < 0.0 || k >= 1.0) return;
       float d = life.w; float slow = (1.0 - exp(-d * a)) / d;
       vec3 p = position + speed * slow; p.y -= ${G.toFixed(1)} / d * (a - slow);
-      vLit = min(1.0, (1.0 - k) * 1.8);
       vec4 v = viewMatrix * vec4(p, 1.0);
+      // A ball, not a disc: the half that comes this way is brighter and bigger than the half that goes.
+      float near = clamp((v.z - (viewMatrix * vec4(position, 1.0)).z) / 30.0, -1.0, 1.0);
+      vLit = min(1.0, (1.0 - k) * 1.8) * (1.0 + 0.6 * near);
       gl_Position = projectionMatrix * v;
-      gl_PointSize = clamp(life.z * projectionMatrix[1][1] * 0.5 * uTall / max(-v.z, 0.5), 2.0, 40.0);
+      gl_PointSize = clamp(life.z * (1.0 + 0.4 * near) * projectionMatrix[1][1] * 0.5 * uTall / max(-v.z, 0.5), 2.0, 40.0);
     }`, { uTime, uTall }));
   let [next, clock, due] = [0, 0, 0];
   const color = new THREE.Color();
@@ -115,13 +118,17 @@ export function makeShows(scene: THREE.Scene, boom: (wait: number, loud: number,
       vec3 p = mix(position, there, k);
       p.z += sin(k * 3.14159) * (seed - 0.5) * 34.0; // out of each other's way
       p += 0.12 * vec3(sin(uSince * 1.3 + seed * 40.0), cos(uSince * 1.1 + seed * 70.0), 0.0);
-      vColor = mix(was, tint, k); vLit = uLit * (1.0 - 0.55 * sin(k * 3.14159));
       vec4 v = modelViewMatrix * vec4(p, 1.0);
+      // Those further off are dimmer and smaller, more than distance alone would have it.
+      float near = clamp((v.z - (modelViewMatrix * vec4(0.0, 30.0, 0.0, 1.0)).z) / (22.0 * uScale), -1.0, 1.0);
+      vColor = mix(was, tint, k); vLit = uLit * (1.0 - 0.55 * sin(k * 3.14159)) * (0.72 + 0.38 * near);
       gl_Position = projectionMatrix * v;
-      gl_PointSize = clamp(2.1 * uScale * projectionMatrix[1][1] * 0.5 * uTall / max(-v.z, 0.5), 2.5, 40.0);
+      gl_PointSize = clamp((1.75 + 0.45 * near) * uScale * projectionMatrix[1][1] * 0.5 * uTall / max(-v.z, 0.5), 2.0, 40.0);
     }`, uniforms));
   let pictures: { name: string; at: ReturnType<typeof dots> }[] = [];
   let shown = -2;
+  /** Which way the picture faces and how big it is, before this flight and after it. */
+  const stand = { yaw: 0, k: 1, yawWas: 0, kWas: 1 };
   /** Parked in rows on the ground, unlit. */
   const parked = Array.from({ length: DRONES }, (_, i) => ({ x: (i / DRONES - 0.5) * 60, y: -38, z: ((i % 16) - 8) * 1.5, color: '#000000' }));
   function setOff(i: number): void {
@@ -157,7 +164,8 @@ export function makeShows(scene: THREE.Scene, boom: (wait: number, loud: number,
           const side = Math.atan2(camera.position.x - x, camera.position.z - z);
           for (let i = CALM ? 1 : thick ? 2 : Math.random() < 0.2 ? 3 : 1; i > 0; i--) {
             const off = any(75);
-            shell(x + Math.cos(side) * off + any(12), z - Math.sin(side) * off + any(12), camera.position);
+            const deep = any(65); // some well in front of others
+            shell(x + Math.cos(side) * off + Math.sin(side) * deep, z - Math.sin(side) * off + Math.cos(side) * deep, camera.position);
           }
           due = clock + (CALM ? 3 : thick ? 0.55 : 0.7 + Math.random() * 1.4);
         }
@@ -169,15 +177,22 @@ export function makeShows(scene: THREE.Scene, boom: (wait: number, loud: number,
       if (shown === -2) pictures = figures(newYear(new Date())).map((f) => ({ name: f.name, at: dots(f, DRONES) }));
       const { i, since } = pictureAt(at, pictures.length);
       if (i !== shown) {
+        // Each picture is set up to face the player where they are now, no wider than an upright phone can show.
+        const [dx, dz] = [camera.position.x - x, camera.position.z - z];
+        const fresh = shown === -2;
+        const yaw = Math.atan2(dx, dz);
+        const k = Math.min(1.9, Math.max(0.5, (Math.hypot(dx, dz) * 0.53 * Math.min(1.3, camera.aspect)) / 51));
+        const by = Math.atan2(Math.sin(yaw - stand.yaw), Math.cos(yaw - stand.yaw));
+        Object.assign(stand, fresh ? { yaw, k, yawWas: yaw, kWas: k } : { yawWas: stand.yaw, kWas: stand.k, yaw: stand.yaw + by, k });
         setOff(i);
         // On the ground at the start: nothing to come down from.
         if (at < 6) here.array.set(there.array), was.array.fill(0);
       }
-      // It turns to face the player, and is no wider than an upright phone can show.
-      const [dx, dz] = [camera.position.x - x, camera.position.z - z];
-      const k = Math.min(1.9, Math.max(0.5, (Math.hypot(dx, dz) * 0.53 * Math.min(1.3, camera.aspect)) / 51));
+      const [yaw, k] = [stand.yawWas + (stand.yaw - stand.yawWas) * ease(since), stand.kWas + (stand.k - stand.kWas) * ease(since)];
+      // Once up it stands in the sky like a thing, slowly turned one way and the other to be seen from the side.
+      const turned = since < FLIGHT || i < 0 ? 0 : Math.sin(((since - FLIGHT) * 2 * Math.PI) / (PICTURE - FLIGHT)) * (CALM ? 0.2 : 0.52);
       drones.position.set(x, 40, z);
-      drones.rotation.y = Math.atan2(dx, dz);
+      drones.rotation.y = yaw + turned;
       drones.scale.setScalar(k);
       drones.updateMatrixWorld();
       this.middle.set(x, 40 + 30 * k, z);

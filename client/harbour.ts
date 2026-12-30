@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PONTOON, SERVICES, type Service } from '../shared/harbour';
 import { WORLD_CENTER } from '../shared/islands';
+import { bengkel } from './bengkel';
 import { DECK_Y } from '../shared/prefabs';
 import { LIVERIES, boatGeometry, buildBoat } from './boatModel';
 import { TRIM, casement, cooler, hang, hip, newKit, raise, sign, type Kit, type Wall } from './city';
@@ -202,6 +203,6 @@ function pontoon(k: Kit, v: Service): void {
 
 export function addServices(scene: THREE.Scene): void {
   const k = newKit();
-  for (const v of SERVICES) pontoon(k, v);
+  SERVICES.forEach((v, i) => (v.house ? bengkel(k, v, v.house, i % 2) : pontoon(k, v)));
   raise(k, scene, DECK_Y - D);
 }

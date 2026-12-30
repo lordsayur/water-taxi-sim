@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BILLBOARDS, BOARD, boardPosts } from '../shared/islands';
 import { DECK_Y } from '../shared/prefabs';
+import type { HullKey } from '../shared/rig';
 import { PORTAL } from './portal';
 import { PAINT, Solid } from './solid';
 import { lightAtNight } from './weather';
@@ -14,8 +15,9 @@ export interface Ad {
   image: string;
   /** Shown by client/pane.ts, which says what may be in it. */
   html: string;
+  /** A present, and the line to tap for it. Kept out of `html`, which is never trusted to do anything. */
+  gift?: { line: string; boat: HullKey };
 }
-// ponytail: one made-up advert on every board; upgrade path is a table of them, a board each, in Supabase.
 const NASI_KATOK: Ad = {
   title: 'Advertisement',
   image: './ad-nasi-katok.svg',
@@ -32,25 +34,45 @@ const NASI_KATOK: Ad = {
     <small>A sample advert. Warung Tok Tok Tok is made up.</small>`,
 };
 
-const ad: Ad = PORTAL ? { ...NASI_KATOK, html: NASI_KATOK.html.replace(/<a .*<\/a>/, '') } : NASI_KATOK;
+/** What the maker of the game has to say to the players: change the words here. */
+const MESSAGE: Ad = {
+  title: 'Message from lordsayur',
+  image: './ad-lordsayur.webp',
+  html: `
+    <img src="./ad-lordsayur.webp" alt="lordsayur, in a red cap and an orange shirt with a flower on it">
+    <h2>Terima kasih semua</h2>`,
+  gift: { line: 'nah hadiah dari aku 🎁', boat: 'hoverboard' },
+};
+// ponytail: every board shows the same one at a time; upgrade path is a table of them in Supabase.
+const ADS: Ad[] = [PORTAL ? { ...NASI_KATOK, html: NASI_KATOK.html.replace(/<a .*<\/a>/, '') } : NASI_KATOK, MESSAGE];
+/** Seconds each is up. */
+const TURN = 10;
 
-/** Put them up. Returns the advert under a ray, if any is near enough to have been meant. */
+/** Put them up, the adverts taking turns. Returns the one under a ray, if any is near enough to have been meant. */
 export function addBillboards(scene: THREE.Scene): { hit: (ray: THREE.Raycaster) => Ad | null } {
   const { width: w, height: h, foot } = BOARD;
-  const map = new THREE.Texture();
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  const picture = lightAtNight(new THREE.MeshStandardMaterial({ map, emissiveMap: map, roughness: 0.7 }), 0xffffff, 0.75);
-  // Drawn on a canvas first: a phone's GPU will not always take an SVG as it is.
-  const img = new Image();
-  img.onload = () => {
-    const c = document.createElement('canvas');
-    [c.width, c.height] = [1024, 512];
-    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-    map.image = c;
-    map.needsUpdate = true;
-  };
-  img.src = NASI_KATOK.image;
+  const maps = ADS.map(({ image }) => {
+    const map = new THREE.Texture();
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    // Drawn on a canvas first: a phone's GPU will not always take an SVG as it is.
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [1024, 512];
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+      map.image = c;
+      map.needsUpdate = true;
+    };
+    img.src = image;
+    return map;
+  });
+  const picture = lightAtNight(new THREE.MeshStandardMaterial({ map: maps[0], emissiveMap: maps[0], roughness: 0.7 }), 0xffffff, 0.75);
+  let up = 0;
+  setInterval(() => {
+    up = (up + 1) % ADS.length;
+    picture.map = picture.emissiveMap = maps[up];
+  }, TURN * 1000);
   const s = new Solid();
   const lamp = new Solid();
   const faces: THREE.Mesh[] = [];
@@ -81,5 +103,5 @@ export function addBillboards(scene: THREE.Scene): { hit: (ray: THREE.Raycaster)
   }
   scene.add(s.mesh(PAINT), lamp.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }), 0xffe2ad, 2.2)));
   // ponytail: a house standing in the way does not stop the tap; upgrade path is casting against the village too.
-  return { hit: (ray) => (ray.intersectObjects(faces, false)[0]?.distance < 260 ? ad : null) };
+  return { hit: (ray) => (ray.intersectObjects(faces, false)[0]?.distance < 260 ? ADS[up] : null) };
 }

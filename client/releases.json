@@ -1,5 +1,21 @@
 [
   {
+    "version": "1.15.0",
+    "date": "2026-12-30",
+    "title": "Arcade mode, river gossip and a clear view",
+    "notes": [
+      "Nothing covers the river by itself any more. Races, fuel, workshops, your home, your boats and waiting customers show a small button first: tap it to open, Hide to put it away, ✕ to say no.",
+      "The TV at home is bigger and shows what is on it: Coin Clash, Ayam Rush and Panjat Kelapa, free games for one big screen with your phones as controllers. Go in by the front door and tap it.",
+      "Arcade mode in Settings: more customers, who wait longer and get in by themselves, and a boat that stays at the stairs when you let go of the throttle.",
+      "People gossip. News about the other boatmen, about you and about New Year's Eve travels from jetty to jetty with the passengers.",
+      "The lights in the sky on New Year's Eve now have real depth: the drones build solid shapes that turn, and fireworks burst near and far.",
+      "Two village workshops, at Kg Setia 'A' and Kg Sungai Kebun: timber houses on stilts, joined to the walkways by a bridge, each with a garage you can sail into.",
+      "Passengers for more than one place? Tap the line at the top to choose who goes first. Every customer now shows how far away they are going.",
+      "The billboards take turns: there is a message from lordsayur on them too. Tap it: there is a present inside.",
+      "Tougher boats: crashes do half the damage, and only a really hard one can start a fire, far less often."
+    ]
+  },
+  {
     "version": "1.14.0",
     "date": "2026-12-30",
     "title": "Hold her steady: weather, fog and real boarding",

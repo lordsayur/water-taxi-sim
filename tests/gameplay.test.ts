@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBoat } from '../shared/boat';
 import { createWake, flatWater, waterAt } from '../shared/waves';
-import { DOCKS, approach, backwash, berthPoint, dockedAt, touchOf, type Dock } from '../shared/docks';
+import { DOCKS, approach, backwash, berthPoint, dockedAt, ropeIn, touchOf, type Dock } from '../shared/docks';
 import { inBoat, stepBoarding } from '../shared/boarding';
 import { setSea } from '../shared/waves';
 import { villageCollision, villageDocks } from '../shared/villageManifest';
@@ -499,4 +499,36 @@ test('picking: seats count those getting off here, a second tap lets go, and lea
   pick(g, b.id);
   pick(g, b.id);
   assert.equal(b.picked, undefined);
+});
+
+test('arcade: whoever fits gets in by themselves, whatever the rain or how they pay, but tours are asked first', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  Object.assign(g, { arcade: true, rain: true, seats: 2 });
+  const [a, tour, b, c] = [freshWaiting(g, 0), freshWaiting(g, 0), freshWaiting(g, 0), freshWaiting(g, 0)];
+  a.cashless = true;
+  tour.tour = 0;
+  g.waiting = [a, tour, b, c];
+  tick(g, 0, 0, TRANSFER_TIME * 2 + 1);
+  assert.deepEqual(g.aboard.map((p) => p.id).sort(), [a.id, b.id]);
+  assert.ok(g.waiting.includes(tour) && g.waiting.includes(c));
+  g.arcade = false;
+  g.seats = 4;
+  tick(g, 0, 20, 8);
+  assert.equal(g.aboard.length, 2, 'in the simulation nobody comes uninvited');
+});
+
+test('arcade: with the throttle shut she is drawn to the stair whichever way she lies, and stays', () => {
+  const d = DOCKS[0];
+  for (const turn of [0, Math.PI / 2, 2.5]) {
+    const b = createBoat([d.pos[0], 0, d.pos[2]], d.yaw + Math.PI + turn);
+    for (let k = 14; k > 0 && (k === 14 || touchOf(b, d).gap > 1.8); k -= 0.05) b.pos = [d.pos[0] + Math.sin(d.yaw) * k, 0, d.pos[2] + Math.cos(d.yaw) * k];
+    let held: number | null = null;
+    for (let i = 0; i < 60 * 40; i++) {
+      stepBoat(b, 1 / 60, i / 60, { throttle: 0, steer: 0 }, (x, z, t) => waterAt(x, z, t, createWake(), 0));
+      collideWalls(b, villageCollision().walls);
+      ropeIn(b, DOCKS, 1 / 60);
+      held = dockedAt(b, DOCKS, held);
+      if (i > 60 * 12) assert.equal(held, 0, `turned ${turn}, at ${(i / 60).toFixed(1)} s: ${touchOf(b, d).gap.toFixed(2)} m off`);
+    }
+  }
 });

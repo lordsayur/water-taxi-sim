@@ -38,20 +38,16 @@ view:
 | Surface | Port | Public URL |
 | --- | --- | --- |
 | Dev server (live source) | 3000 | https://water-taxi-dev.try.routeup.dev |
-| Storybook (live source) | 6006 | https://water-taxi-storybook.try.routeup.dev |
+| Storybook (production build) | 3000 | `/storybook/` on the dev server |
 
 The published game is on GitHub Pages (see below); there is no self-hosted production server.
 `scripts/git-hooks/pre-push` (enabled via `git config core.hooksPath scripts/git-hooks`) only
 uploads the git-lfs files.
-The `-dev` route serves the Vite dev server from source, so it picks up edits
-immediately.
+The `-dev` route serves the Vite dev server from source, without hot reload:
+edits show after `npm run restart` and a page reload, so nobody's testing is interrupted.
 
-Storybook also runs from source, with live reload — no separate build step:
-
-```bash
-devcontainer exec --workspace-folder . npm run storybook
-devcontainer exec --workspace-folder . ~/.local/bin/routeup serve water-taxi-storybook --port 6006 --expose
-```
+`npm run restart` also rebuilds Storybook, which the dev server serves at `/storybook/`. Its **Features** stories open the real
+game in the situation a feature is about, with a memory of their own, so no saved game is touched.
 
 Token-less public URLs are under `try.routeup.dev` and are session-only.
 
@@ -94,7 +90,8 @@ charging; a relayed friend uses about 0.05 GB an hour. Without it, rooms work ov
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Server + Vite HMR |
+| `npm run dev` | Dev server, no hot reload |
+| `npm run restart` | Rebuild Storybook and restart the server in the background to show edits (log: `/tmp/water-taxi-dev.log`) |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run build` / `npm start` | Production build / serve `dist/` |
 

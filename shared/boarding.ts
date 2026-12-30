@@ -26,6 +26,7 @@ export function inBoat(c: Customer, now: number): number {
 /** One step for everyone on their way over the rail at `dock`. `hold` as in stepGrip. */
 export function stepBoarding(g: GameState, boat: Body, dock: Dock | null, now: number, dt: number, hold = 1): GameEvent[] {
   const events: GameEvent[] = [];
+  if (g.arcade) return events; // sure-footed, all of them
   let touch: Touch | null = null;
   for (const c of g.moving.filter((m) => m.phase === 'boarding' || m.phase === 'unloading')) {
     const p = transferProgress(c, now);

@@ -21,9 +21,24 @@ const offline = (): Plugin => ({
   },
 });
 
+/** Dev server only: a game opened with `?story` (client/features.stories.ts) remembers what the address says and nothing else,
+ * and forgets it with the page. */
+const storyMemory = (): Plugin => ({
+  name: 'story-memory',
+  apply: 'serve',
+  transformIndexHtml: () => [{
+    tag: 'script',
+    injectTo: 'head-prepend',
+    children: `if (new URLSearchParams(location.search).has('story')) for (const name of ['localStorage', 'sessionStorage']) {
+      const kept = new Map(new URLSearchParams(location.search));
+      Object.defineProperty(window, name, { value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, String(v)), removeItem: (k) => void kept.delete(k) } });
+    }`,
+  }],
+});
+
 export default defineConfig({
   root,
-  plugins: [offline()],
+  plugins: [offline(), storyMemory()],
   // Relative URLs, so the build also works under a sub-path (GitHub Pages).
   base: './',
   server: {

@@ -86,10 +86,10 @@ export interface Label {
 }
 
 /** Keeps a pool of labels; call with the ones wanted now. They hold their size on screen from
- * afar, so they can be read across the river. */
-export function makeLabels(scene: THREE.Scene): (list: Label[], eye: THREE.Vector3) => void {
+ * afar, so they can be read across the river, and none is wider than most of it: `across` is the width of the view a metre away. */
+export function makeLabels(scene: THREE.Scene): (list: Label[], eye: THREE.Vector3, across: number) => void {
   const pool: THREE.Sprite[] = [];
-  return (list, eye) => {
+  return (list, eye, across) => {
     while (pool.length < list.length) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
       s.center.set(0.5, 0);
@@ -107,7 +107,8 @@ export function makeLabels(scene: THREE.Scene): (list: Label[], eye: THREE.Vecto
         s.material.needsUpdate = true;
       }
       s.position.set(l.x, l.y, l.z);
-      const h = Math.max(l.near ? 0.16 : 1, s.position.distanceTo(eye) * (l.near ? 0.115 : l.look === 'bubble' ? 0.062 : 0.07)) * (l.size ?? 1);
+      const d = s.position.distanceTo(eye);
+      const h = Math.min(Math.max(l.near ? 0.16 : 1, d * (l.near ? 0.115 : l.look === 'bubble' ? 0.062 : 0.07)), (0.72 * d * across) / ratio) * (l.size ?? 1);
       s.scale.set(h * ratio, h, 1);
     });
   };

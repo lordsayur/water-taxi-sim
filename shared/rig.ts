@@ -1,6 +1,6 @@
 import { readCoop, type Breed } from './chickens';
 import { newWallet, readWallet, type Wallet } from './berangan';
-import { PLANK, shapeHull, type HullShape } from './boat';
+import { PLANK, shapeHull, type HullShape, v3 } from './boat';
 import { readDrawing } from './drawing';
 import { BASKET, COOLER, newHoard, readHoard, type Hoard } from './fishing';
 import type { Customer } from './game';
@@ -45,6 +45,10 @@ export interface HullKind {
   paddled?: number;
   /** A water jet built into her, at this share of the standard engine's push, with this thirst: no engine or roof to choose. */
   jet?: { power: number; thirst: number };
+  /** Hovers clear of the water, and her rider stands. */
+  hovers?: boolean;
+  /** Never for sale: only those who were given one see her among the boats. */
+  gift?: boolean;
   /** She flies (shared/plane.ts): an engine over the wing, at this share of the standard engine's push on the water, with this
    * thirst. No engine or roof to choose, and nowhere to stand things. */
   wings?: { power: number; thirst: number };
@@ -53,7 +57,9 @@ export interface HullKind {
 }
 /** The floats under her wing tips: she stands wider in the water, and the wing is slow to roll. */
 const onFloats = (h: HullShape): HullShape => ({ ...h, spec: { ...h.spec, points: h.spec.points.map(([x, y, z]) => [x * 1.8, y, z]), inertia: [h.spec.inertia[0], h.spec.inertia[1], h.spec.inertia[2] * 3] } });
-export type HullKey = 'plank' | 'temuai' | 'speed' | 'racer' | 'tourist' | 'regatta' | 'jetski' | 'seaplane';
+/** Half a metre up: what carries her reaches down to the water. Slow to tip, or her own wake or a storm throws her over. */
+const hovering = (h: HullShape): HullShape => ({ ...h, ridden: true, spec: { ...h.spec, offset: 0.5, inertia: v3.scale(h.spec.inertia, 2.5) } });
+export type HullKey = 'plank' | 'temuai' | 'speed' | 'racer' | 'tourist' | 'regatta' | 'jetski' | 'seaplane' | 'hoverboard';
 /** Keys are hull parts of client/boatModel.ts.
  * ponytail: no published measurements of a Brunei racing perahu were found, only crews of 10 to 30;
  * 14 m by 1.3 m for a crew of 14 is judged by eye. */
@@ -66,7 +72,10 @@ export const HULLS: Record<HullKey, HullKind> = {
   regatta: { name: 'Regatta perahu', about: 'crew of 14 with paddles, 14 m: no passengers, no fuel', price: 120000, seats: 0, paddled: 0.5, shape: shapeHull(1.75, 0.9, 1500, 90), paint: { strake: '#f0c22e', band: '#1a1a1a', stripe: '#f4f1e6', wood: '#8a4f28', inside: '#8a5a34', seat: '#b98350' } },
   seaplane: { name: 'Seaplane', about: '4 seats under a wing, 8 m: takes off and lands on the river. Tourists pay 3 times as much to fly', price: 500000, seats: 4, roofed: true, wings: { power: 1.3, thirst: 2 }, shape: onFloats(shapeHull(1, 1, 950, 62)), paint: { strake: '#f4f1e6', band: '#d8432b', stripe: '#1f3a5f', wood: '#e6e4dc', inside: '#dfe3e2', seat: '#b5653a', canopy: '#f2b824', cowl: '#d8432b' } },
   jetski: { name: 'Jet ski', about: 'rider only, 3.2 m, the fastest thing on the river: she leaps over waves', price: 90000, seats: 0, jet: { power: 0.66, thirst: 1.1 }, shape: { ...shapeHull(0.4, 0.8, 380, 15, 330), ridden: true }, paint: { strake: '#f4f5f6', band: '#0f8fb8', stripe: '#ff5a1f', wood: '#1b1e23', bottom: '#1b1e23', inside: '#2a2f36', seat: '#16181c' } },
+  hoverboard: { name: 'Water hoverboard', about: 'a present from lordsayur: rider only, floats over the river on jets of water', price: 0, seats: 0, gift: true, hovers: true, jet: { power: 0.42, thirst: 0.4 }, shape: hovering(shapeHull(0.28, 0.55, 240, 16, 60)), paint: { strake: '#f07d1a', band: '#c8302a', stripe: '#ffd24a', wood: '#23272d', bottom: '#1b2a4a', inside: '#2a2f36', seat: '#1b2a4a' } },
 };
+/** The boats there are to see for whoever owns these: a present shows only once it is hers. */
+export const boatsFor = ({ owned }: Pick<Rig, 'owned'>): HullKey[] => (Object.keys(HULLS) as HullKey[]).filter((k) => !HULLS[k].gift || owned.includes(k));
 /** Nothing about her can be swapped: no engine, no roof, nowhere to stand things. */
 export const fixed = (k: HullKey): boolean => !!HULLS[k].paddled || !!HULLS[k].jet || !!HULLS[k].wings;
 
@@ -323,7 +332,7 @@ export function burn(rig: Rig, throttle: number, dt: number): void {
 const SOFT = 1.6;
 /** Knock the hull at `impact` m/s. Returns the per cent lost. */
 export function knock(rig: Rig, impact: number): number {
-  const loss = Math.min(rig.hull, Math.max(0, impact - SOFT) * 4);
+  const loss = Math.min(rig.hull, Math.max(0, impact - SOFT) * 2);
   rig.hull -= loss;
   return loss;
 }

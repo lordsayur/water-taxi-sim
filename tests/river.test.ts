@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBoat, type Body } from '../shared/boat';
 import { worldCollision, worldDocks, worldLayouts } from '../shared/city';
 import { board, createGame, fareFor, quoteFor, spill, stepGame, stepOverboard, stepTours, touring, SWIM_TIME, type Customer } from '../shared/game';
-import { SERVICES, alongside, serviceAt } from '../shared/harbour';
+import { BENGKEL, SERVICES, alongside, faceOf, garage, serviceAt, walksOf } from '../shared/harbour';
 import { COURSES, findPath, navGrid } from '../shared/race';
 import { ENGINES, HOLED, HULLS, MAX_VESTS, STICKERS, TANK, burn, fillUp, fixed, handOutVests, inspect, knock, mend, newRig, powerOf, readLook, readRig, soundness, stickerNeeds, type HullKey, type StickerKey } from '../shared/rig';
 import { TOURS } from '../shared/tours';
+import { townGround } from '../shared/town';
 import { SHIP, callTow, isCapsized, createTraffic, smallBoats, stepTow, stepTraffic, type Point } from '../shared/traffic';
 import { createWake, waterAt } from '../shared/waves';
 
@@ -54,6 +55,38 @@ test('every service and sight can be sailed to', () => {
     assert.equal(serviceAt(x, z, 4), null, 'not at speed');
   }
   for (const t of TOURS) for (const s of t.stops) assert.ok(findPath(grid, home, [s.x, s.z]), s.name);
+});
+
+test('a village workshop has a garage: a boat sails in, is served there, and the back wall stops her', () => {
+  for (const s of SERVICES.filter((v) => v.house)) for (const hull of ['plank', 'tourist'] as HullKey[]) {
+    const [x, z] = garage(s);
+    const me = createBoat([x + faceOf(s) * 22, 0, z], (-faceOf(s) * Math.PI) / 2, HULLS[hull].shape);
+    let served = false;
+    for (let now = 0; now < 40; now += 1 / 60) {
+      const [fx, , fz] = rotate(me.q, [0, 0, 1]);
+      const off = Math.atan2(-8 * faceOf(s), z - me.pos[2]) - Math.atan2(fx, fz); // to a point ahead on the middle line
+      stepBoat(me, 1 / 60, now, { throttle: 0.3, steer: Math.max(-1, Math.min(1, -3 * Math.atan2(Math.sin(off), Math.cos(off)))) }, water);
+      collideWalls(me, world.walls);
+      served ||= Math.abs(me.pos[0] - x) < 3 && serviceAt(me.pos[0], me.pos[2], 0) === s;
+    }
+    assert.ok(served && Math.abs(me.pos[2] - z) < 2 && Math.abs(me.pos[0] - s.x) < BENGKEL.x, `${hull} at ${s.name}: ${me.pos.map((v) => v.toFixed(1))}`);
+  }
+});
+
+test('a village workshop is walked to from the village, and closes no way through', () => {
+  for (const s of SERVICES) {
+    const w = walksOf(s);
+    if (!w) continue;
+    const [f, end] = [faceOf(s), s.house!.end];
+    const at = (u: number, v: number) => townGround(s.x + f * u, s.z + f * v);
+    for (let u = w.bridge[0] - 3; u < -BENGKEL.x - 0.5; u += 0.1) assert.ok(at(u, (end[1] - s.z) * f) !== null, `${s.name}: a gap at ${u.toFixed(1)}`);
+    for (const v of [BENGKEL.door, (end[1] - s.z) * f]) assert.ok(at(-BENGKEL.x - 0.9, v) !== null, s.name);
+    assert.equal(at(-BENGKEL.x - 0.9, BENGKEL.z + 1), null, 'water past the gallery');
+    // Open water before it, and it keeps off the stairs.
+    const [x, z] = alongside(s, 12);
+    assert.ok(clear(x, z) > 8, `${s.name}: ${clear(x, z).toFixed(1)} m of water before it`);
+    for (const d of docks) assert.ok(Math.hypot(d.pos[0] - s.x, d.pos[2] - s.z) > 45, `${s.name} by ${d.name}`);
+  }
 });
 
 test('taxis pick up, deliver and earn, sailing like boats', () => {
@@ -236,7 +269,10 @@ test('fuel, repairs and storage never strand or cheat the boatman', () => {
   assert.ok(Math.abs(rig.fuel - 100) < 1e-6 && readRig(rig).fuel === rig.fuel);
   assert.equal(readRig({ ...rig, owned: [] }).fuel, TANK);
   assert.equal(knock(rig, 1.4), 0, 'landing is not a crash');
-  assert.ok(knock(rig, 7) > 15);
+  assert.ok(knock(rig, 7) > 8);
+  let crashes = 1;
+  for (; rig.hull >= HOLED; crashes++) knock(rig, 7);
+  assert.ok(crashes >= 5, `holed after ${crashes} hard crashes`);
   assert.ok(mend(rig, 100).cost <= 100);
   rig.hull = 0;
   assert.ok(mend(rig, 0, true).points > 99 && mend(rig, 0).points === 0);
