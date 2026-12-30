@@ -52,6 +52,8 @@ export interface SceneBuild {
   setGraphics: (g: Graphics) => void;
   /** Whether this device is on the lightest picture: leave out what it can do without. */
   isLight: () => boolean;
+  /** The picture now, 0 the lightest to 3. */
+  picture: () => number;
   /** Set the time of day, in hours (0 to 24): sun, moon, sky, haze and every light. */
   setHour: (hour: number) => void;
   /** The weather, each 0 to 1: rain on the water, cloud that greys and dims, fog lying on the river. */
@@ -915,7 +917,7 @@ export function buildOceanScene(
     water.geometry.dispose();
     water.geometry = sheet(on ? [2, 2, 4] : [1, 2, 4]);
   }
-  return { setSwell, setLightWater, renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setLookout, isLight: () => quality === 0, setHour, setAir, setFlash, setHull };
+  return { setSwell, setLightWater, renderer, scene, camera, waterUniforms, update, wake, resize, render, invalidateShadows, compile, setGraphics, setLookout, isLight: () => quality === 0, picture: () => quality, setHour, setAir, setFlash, setHull };
 }
 
 const LOWEST = 0.05;

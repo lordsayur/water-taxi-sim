@@ -25,6 +25,7 @@ import {
   type Customer,
   type DockLayout,
   type GameEvent,
+  MEET, call, pick, release,
 } from '../shared/game';
 
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
@@ -451,4 +452,51 @@ test("a new player's first fare waits at the stairs for as long as it takes", ()
   assert.ok(g.waiting.includes(c));
   stepGame(g, 0, DOCKS, LAYOUTS, WAIT_TIMEOUT * 10, 1 / 60);
   assert.ok(board(g, c.id, WAIT_TIMEOUT * 10));
+});
+
+test('picked from the water: nobody moves until called, then part of the way down, and aboard once she touches', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  const [a, b, c] = [freshWaiting(g, 0), freshWaiting(g, 0), freshWaiting(g, 0)];
+  g.waiting = [a, b, c];
+  assert.ok(pick(g, a.id) && pick(g, b.id));
+  tick(g, null, 0, 3);
+  assert.deepEqual([a.down ?? 0, b.down ?? 0], [0, 0], 'picked, not yet called');
+  tick(g, 0, 3, 1);
+  assert.ok(g.waiting.includes(a), 'nor does landing move them');
+  call(g, 0, 4);
+  tick(g, null, 4, 200);
+  assert.equal(a.down, MEET, 'waits part of the way down, with no end to their patience');
+  assert.ok(b.down! < MEET && g.waiting.includes(b), 'the next one behind');
+  assert.ok(!g.waiting.includes(c), 'the one not picked went home');
+  stepGame(g, 0, DOCKS, LAYOUTS, 204, 1 / 120);
+  assert.equal(a.phase, 'boarding');
+  near(transferProgress(a, 204), MEET / TRANSFER_TIME, 0.01); // on from where they stood
+  tick(g, 0, 204, TRANSFER_TIME + 1);
+  assert.deepEqual(g.aboard.map((p) => p.id).sort(), [a.id, b.id]);
+});
+
+test('picking: seats count those getting off here, a second tap lets go, and leaving lets go of all', () => {
+  const g = createGame(DOCKS, LAYOUTS, 0);
+  g.aboard = [0, 1, 2, 3].map((seat) => ({ ...freshWaiting(g, 1), to: seat ? 2 : 0, phase: 'aboard' as const, seat }));
+  const [a, b] = [freshWaiting(g, 0), freshWaiting(g, 0)];
+  g.waiting = [a, b];
+  assert.ok(pick(g, a.id), 'for the seat that comes free');
+  assert.equal(pick(g, b.id), false);
+  call(g, 0, 0);
+  tick(g, null, 0, 3);
+  assert.equal(a.down ?? 0, 0, 'lets the passenger off first');
+  tick(g, 0, 3, TRANSFER_TIME * 2 + 1);
+  assert.equal(g.delivered, 1);
+  assert.ok(g.aboard.includes(a));
+  g.aboard = [];
+  pick(g, b.id);
+  call(g, 0, 20);
+  tick(g, null, 20, 3);
+  assert.equal(b.down, MEET);
+  release(g, null);
+  tick(g, null, 23, 3);
+  assert.deepEqual([b.picked, b.called, b.down], [undefined, undefined, 0], 'back up the steps');
+  pick(g, b.id);
+  pick(g, b.id);
+  assert.equal(b.picked, undefined);
 });

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { DECK_Y } from '../shared/prefabs';
 import { VILLAGE_MANIFEST } from '../shared/villageManifest';
 import { LIVERIES, boatGeometry } from './boatModel';
+import { flagMesh, printed } from './flag';
 import { NO_REFLECT } from './ocean';
 import { PAINT_MANY, farIndex, reindexed } from './solid';
 import { batched, coatName, weathered } from './weather';
@@ -64,6 +66,8 @@ function drawSquares(root: THREE.Object3D, squares: Map<string, Piece[]>, size: 
     // Three numbers a colour, four apart: with the fourth in use the home island's surfaces, which have none, would need other shaders.
     const { color } = all.attributes;
     if (color.itemSize === 4) all.setAttribute('color', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(color.array as Uint16Array, 4), 3, 0, true));
+    // What would be the fourth is how far it gives to the wind.
+    if (color.itemSize === 4) all.setAttribute('flex', new THREE.InterleavedBufferAttribute((all.attributes.color as THREE.InterleavedBufferAttribute).data as THREE.InterleavedBuffer, 1, 3, true));
     const kinds = new Map<string, Piece & { index: number[][] }>();
     const plain: number[][] = [[], []];
     let base = 0;
@@ -142,6 +146,21 @@ export function drawTown(root: THREE.Object3D, meshes: Piece[], size: number, fl
   drawSquares(root, squares, size, flat);
 }
 
+/** How far a power pole gives to the wind at its top, as a share of what the middle of a wire does. */
+const POLE_GIVES = 0.2;
+/** How far each vertex of `o` gives to the wind (`flex`, client/weather.ts); `g` is the same where it stands. A wire goes with the
+ * pole at either end of it, or with the roof at its far one. */
+function flexOf(o: THREE.Mesh, g: THREE.BufferGeometry): (k: number) => number {
+  const name = `${o.name} ${o.parent?.name ?? ''}`;
+  const [own, at] = [o.geometry.attributes.position, g.attributes.position];
+  if (/Drop.?Wire|Power.?Line/.test(name)) return (k) => {
+    const u = Math.min(1, Math.abs(own.getZ(k))); // the kit's wires are 1 long
+    return POLE_GIVES * (/Drop/.test(name) ? 1 - u : 1) + (1 - POLE_GIVES) * 4 * u * (1 - u);
+  };
+  if (/\bPole/.test(name)) return (k) => POLE_GIVES * Math.min(1, Math.max(0, (at.getY(k) - DECK_Y) / 6)) ** 2;
+  return () => 0;
+}
+
 /** Bake every static mesh under `root` into squares (see drawSquares). Collision comes from the manifest, so nothing
  * needs the individual nodes. */
 export function mergeStatic(root: THREE.Object3D): number {
@@ -160,7 +179,8 @@ export function mergeStatic(root: THREE.Object3D): number {
     if (!g.index) g.setIndex(Array.from({ length: n }, (_, k) => k));
     const c = own.color.toArray().map((v) => Math.round(v * 65535));
     const color = new Uint16Array(n * 4);
-    for (let k = 0; k < n; k++) color.set([...c, 65535], k * 4);
+    const flex = flexOf(o, g);
+    for (let k = 0; k < n; k++) color.set([...c, Math.round(flex(k) * 65535)], k * 4);
     g.setAttribute('color', new THREE.BufferAttribute(color, 4, true));
     if (!fars.has(o.geometry)) fars.set(o.geometry, [farIndex(o.geometry, SMALL), farIndex(o.geometry, COARSE)]);
     const [far, farther] = fars.get(o.geometry)!;
@@ -173,10 +193,53 @@ export function mergeStatic(root: THREE.Object3D): number {
   return drawSquares(root, squares, BATCH, batched(weathered('Plain', new THREE.Color())));
 }
 
+/** Take Brunei's flags (`flag` in tools/build_kampong.py: a flat yellow sheet twice as wide as high, a white band and a
+ * black one just off it) from the poles of the school and the fire station, and return them as cloth (client/flag.ts). */
+function unfurl(root: THREE.Object3D): THREE.Mesh[] {
+  const look = printed(380, 190, (x) => {
+    x.fillStyle = '#f2c41d';
+    x.fillRect(0, 0, 380, 190);
+    for (const [color, a, b] of [['#f4f4ee', 0, 0.32], ['#1b1b1d', 0.32, 0.56]] as const) {
+      x.fillStyle = color;
+      x.beginPath();
+      for (const [u, v] of [[0, a], [1, a + 0.44], [1, b + 0.44], [0, b]]) x.lineTo(u * 380, v * 190);
+      x.fill();
+    }
+  }, 0.12);
+  if (!look) return [];
+  root.updateMatrixWorld(true);
+  const out: THREE.Mesh[] = [];
+  const back = root.matrixWorld.clone().invert();
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh) || !/^(School|Bomba)/.test(`${o.parent?.name}`) || coatName((o.material as THREE.Material).name) !== 'Yellow') return;
+    const box = new THREE.Box3().setFromBufferAttribute(o.geometry.attributes.position);
+    const { min, max } = box;
+    const [wide, high] = [max.x - min.x, max.y - min.y];
+    if (Math.abs(wide / high - 2) > 0.05 || max.z - min.z > 0.02) return; // not a flag after all
+    box.expandByScalar(0.04);
+    const v = new THREE.Vector3();
+    for (const part of o.parent!.children) if (part instanceof THREE.Mesh) {
+      const g = part.geometry as THREE.BufferGeometry;
+      const inside = (k: number) => box.containsPoint(v.fromBufferAttribute(g.attributes.position as THREE.BufferAttribute, k));
+      const index = g.index ? Array.from(g.index.array) : Array.from({ length: g.attributes.position.count }, (_, k) => k);
+      const kept = index.filter((_, k) => !index.slice(k - (k % 3), k - (k % 3) + 3).every(inside));
+      if (kept.length < index.length) part.geometry = g.clone().setIndex(kept);
+    }
+    const z = (min.z + max.z) / 2;
+    const cloth = flagMesh(14, 7, (i, j) => [min.x + (i / 14) * wide, max.y - (j / 7) * high - 0.1 * (i / 14) ** 2, z + 0.09 * Math.sin(i * 0.5) * Math.min(1, i / 5)], look);
+    back.clone().multiply(o.matrixWorld).decompose(cloth.position, cloth.quaternion, cloth.scale);
+    out.push(cloth);
+  });
+  return out;
+}
+
 /** The village as the game draws it: dressed, then batched. Returns the draw calls. */
 export function prepareVillage(root: THREE.Object3D): number {
+  const flags = unfurl(root);
   dressVillage(root);
-  return mergeStatic(root);
+  const calls = mergeStatic(root);
+  for (const f of flags) root.add(f);
+  return calls + flags.length;
 }
 
 /** The residents' boats: one instanced mesh per livery, riding the waves where they are

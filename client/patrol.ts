@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { HULLS, newStyle, type Look } from '../shared/rig';
 import { beam, beamsOn, decal, lettering, lines, ART_H, ART_W } from './boatModel';
+import { flagMesh } from './flag';
 import { Solid, type V } from './solid';
 
 // The boats on duty: the river police and the fire brigade (theirs, and the boat the player is lent as one
@@ -81,6 +82,9 @@ function hardTop(trim: string, glass: [string, string]): Solid {
   for (const side of [-1, 1]) s.rod([side * 0.62, ROOF, -2.3], [side * 0.66, ROOF + 1.5, -2.75], 0.012, 0.004, '#23272c', 5);
   return s;
 }
+/** A small flag from `at` aft, narrowing. */
+const pennant = ([x, y, z]: V, deep: number, long: number, color: string): THREE.Mesh =>
+  flagMesh(7, 4, (i, j) => [x + 0.01 * Math.sin(i), y - (j / 4) * deep * (1 - 0.55 * (i / 7)), z - (i / 7) * long], () => color);
 /** The police boat's own: fenders, her pennant, a life ring. */
 function policeGear(): THREE.Mesh {
   const s = hardTop(NAVY, ['#5a1418', '#16285e']);
@@ -92,10 +96,9 @@ function policeGear(): THREE.Mesh {
       s.rod([side * l.b, l.top + 0.02, l.z], [side * (l.b + 0.07), l.top, l.z], 0.01, 0.01, WHITE, 4);
     }
   }
-  s.quad([0.655, ROOF + 1.3, -2.7], [0.66, ROOF + 1.3, -3.2], [0.66, ROOF + 1.17, -3.2], [0.65, ROOF + 1.02, -2.62], NAVY, true);
   // Life ring on the port legs.
   for (let i = 0; i < 8; i++) s.add(new THREE.TorusGeometry(0.2, 0.05, 7, 4, Math.PI / 4).rotateZ((i * Math.PI) / 4), i % 2 ? WHITE : '#e0542a', new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(-0.86, 1.28, -2.35), true);
-  return s.mesh();
+  return s.mesh().add(pennant([0.655, ROOF + 1.3, -2.7], 0.28, 0.5, NAVY));
 }
 
 /** The launch's: a fat orange collar all round, a towing hoop aft, a water gun and rescue gear. */
@@ -204,9 +207,8 @@ function fireGear(): THREE.Mesh {
   }
   const f = lines(0.985);
   s.rod([0, f.top, f.z], [0, f.top + 0.75, f.z - 0.02], 0.016, 0.01, STEEL, 6);
-  s.quad([0, f.top + 0.74, f.z - 0.03], [0.01, f.top + 0.74, f.z - 0.42], [0.01, f.top + 0.6, f.z - 0.42], [0, f.top + 0.5, f.z - 0.03], FIRE, true);
   s.box([0, lines(0.84).top + 0.02, lines(0.84).z], [0.5, 0.05, 0.5], '#5a6066'); // the bow gun's bed
-  return s.mesh();
+  return s.mesh().add(pennant([0, f.top + 0.74, f.z - 0.03], 0.24, 0.39, FIRE));
 }
 
 /** Her sides: white for the word, and yellow and red slanting away from it to either end. */

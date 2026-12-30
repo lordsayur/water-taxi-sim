@@ -82,7 +82,8 @@ test('every prop, sticker and light can be put on her and taken off again', () =
     for (const m of trim()) for (const v of m.geometry.attributes.position.array) assert.ok(Number.isFinite(v), k);
   }
   boat.dress({ props: Object.keys(PROPS) as PropKey[], neon: '#22e6ff' });
-  assert.ok(trim().length <= 3, `${trim().length} draw calls for the lot`);
+  // What is painted, what is lit, neon, and the streamer: cloth moves by itself, so it cannot be one mesh with the rest.
+  assert.ok(trim().length <= 4, `${trim().length} draw calls for the lot`);
   boat.dress({ props: [], neon: '' });
   assert.equal(trim().length, 0);
 });

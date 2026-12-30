@@ -9,11 +9,11 @@ import { DECK_Y } from '../shared/prefabs';
 import { TOURS } from '../shared/tours';
 import { addMonkeys, type Perch } from './monkeys';
 import { Solid, type V } from './solid';
-import { GRASS, GREENS, lawn, leafy, town } from './weather';
+import { GRASS, GREENS, lawn, leafy, sways, town } from './weather';
 
 // Everything around the villages: the river's banks and their forested hills, the mangrove
 // islets, the Omar Ali Saifuddien mosque on the city shore, and the RIPAS bridge. Built
-// once, in code, deterministic; none of it moves but the monkeys (client/monkeys.ts). What the boat can hit (islets, bridge
+// once, in code, deterministic; none of it moves but the monkeys (client/monkeys.ts) and what the wind bends (`sways`). What the boat can hit (islets, bridge
 // piers) is sized from shared/islands.ts, so the drawing and the collision agree.
 
 const rand = (seed: number) => () => {
@@ -114,7 +114,7 @@ function palmGeometry(far = false): THREE.BufferGeometry {
 
 interface Trees { mangrove: Tree[]; palm: Tree[]; canopy: Tree[] }
 interface Tree { x: number; y: number; z: number; s: number; r: number }
-const [LEAFY, RAGGED] = [leafy(false), leafy(true)];
+const [LEAFY, RAGGED] = [leafy(false, 'tree'), leafy(true, 'tree')];
 
 /** From this far off a batch of trees is drawn with coarser crowns. */
 const FAR_TREES = 90;
@@ -273,7 +273,7 @@ function tufts(): THREE.LOD {
   }
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
   // Both sides of a blade as bright as the lawn: its normal is the ground's.
-  material.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'); };
+  material.onBeforeCompile = (s) => { sways(s, 'grass'); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'); };
   const mesh = new THREE.InstancedMesh(g, material, at.length);
   const [m, q, size] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Vector3()];
   const [x0, z0] = toWorld(0, YARD.v);
@@ -320,7 +320,7 @@ function islets(scene: THREE.Scene, trees: Trees): void {
       else trees.mangrove.push(t);
     }
   }
-  const m = s.mesh(LEAFY);
+  const m = s.mesh(leafy(false));
   scene.add(m);
 }
 

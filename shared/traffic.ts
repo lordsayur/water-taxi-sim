@@ -556,7 +556,7 @@ function ply(t: Traffic, x: Taxi, g: GameState, docks: Dock[], layouts: DockLayo
     }
     if (now < x.until || x.crew.some((c) => c.phase !== 'aboard')) return;
     const off1 = x.crew.find((c) => c.to === x.goal);
-    const on = x.crew.length < TAXI_SEATS && g.docked !== x.goal ? g.waiting.find((c) => c.from === x.goal && c.tour === undefined && !c.first) : undefined;
+    const on = x.crew.length < TAXI_SEATS && g.docked !== x.goal ? g.waiting.find((c) => c.from === x.goal && c.tour === undefined && !c.first && !c.picked) : undefined;
     const c = off1 ?? on;
     if (!c) {
       follow(v, [off(here, OFF)], { back: true });
@@ -587,7 +587,7 @@ function choose(t: Traffic, x: Taxi, g: GameState, docks: Dock[], player: Body):
   const free = docks.map((_, i) => i).filter((i) => !taken.has(i) && i !== g.docked && i !== x.goal);
   const drops = free.filter((i) => x.crew.some((c) => c.to === i));
   if (drops.length) return drops.reduce((a, b) => (away(b) < away(a) ? b : a));
-  const queue = (i: number) => g.waiting.filter((c) => c.from === i && c.tour === undefined && !c.first).length;
+  const queue = (i: number) => g.waiting.filter((c) => c.from === i && c.tour === undefined && !c.first && !c.picked).length;
   const eyed = (i: number) => 1 / (1 + dist([player.pos[0] + player.vel[0] * 10, player.pos[2] + player.vel[2] * 10], off(docks[i], OFF)) / 80);
   const worth = (i: number) => (queue(i) / (away(i) + 120)) * (1 + 3 * x.greed * eyed(i));
   const calls = free.filter((i) => queue(i) > 0);

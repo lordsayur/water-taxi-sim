@@ -7,6 +7,7 @@ import { buildPerson } from './people';
 import { SADDLE, jetskiHull } from './jetski';
 import { rudder, wings } from './seaplane';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { flagMesh, printed } from './flag';
 import { PAINT_MANY, Solid, baked, place, type V } from './solid';
 
 // The water taxi, built from parts. A real Kampong Ayer boat is a long narrow plank hull
@@ -1081,34 +1082,22 @@ export const SPOT: V = [0, 1.22, 3.3];
 /** The big flag: the top of its pole, by the port quarter, and its cloth in metres. */
 const BANNER: V = [0.58, 2.95, -3.55];
 const CLOTH = 0.98;
-/** Its cloth, waving aft and a little out so that it can be read from behind, the right way round
+/** The foot of the streamer's pole, x and z, and its cloth in her two colours, streaming aft. */
+const STREAMER = [0.52, -3.9] as const;
+const streamer = ({ paint: p }: Pick<BoatOptions, 'paint'>): THREE.Mesh => flagMesh(12, 4, (i, j) => {
+  const k = i / 2;
+  return [STREAMER[0] + 0.07 * Math.sin(k * 1.15), 1.72 - (0.4 * (1 - i / 12) + 0.04) * (j / 4) - k * 0.018, STREAMER[1] - 0.12 - k * 0.12];
+}, (_, j) => (j < 2 ? p.stripe : p.strake));
+/** The big flag's cloth, waving aft and a little out so that it can be read from behind, the right way round
  * from both sides. Hung from the origin. */
 function bannerCloth({ drawing, cloth, ink }: Pick<Trim, 'drawing' | 'cloth' | 'ink'>): THREE.Object3D {
-  if (typeof document === 'undefined') return new THREE.Group(); // tests
-  const c = document.createElement('canvas');
-  [c.width, c.height] = [768, 512];
-  paintFlag(c.getContext('2d')!, { drawing, cloth, ink });
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  const [pos, uv, index]: [number[], number[], number[]] = [[], [], []];
-  const n = 18;
-  for (const side of [1, -1]) for (let i = 0; i <= n; i++) {
-    const k = i / n;
-    const [along, wave] = [k * CLOTH * SHEET, 0.1 * Math.sin(k * 7.5) * Math.min(1, k * 2.5) + side * 0.003];
-    for (const down of [0, 1]) {
-      pos.push(along * 0.42 + wave * 0.9, -down * CLOTH - 0.05 * k, -along * 0.9 + wave * 0.42);
-      uv.push(side > 0 ? 1 - k : k, 1 - down);
-    }
-    const o = pos.length / 3 - 4;
-    if (i) index.push(...(side > 0 ? [o, o + 2, o + 1, o + 1, o + 2, o + 3] : [o, o + 1, o + 2, o + 2, o + 1, o + 3]));
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(index);
-  g.computeVertexNormals();
-  return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.22 })); // thin cloth lets light through
+  const look = printed(768, 512, (x) => paintFlag(x, { drawing, cloth, ink }), 0.22);
+  if (!look) return new THREE.Group();
+  return flagMesh(16, 9, (i, j) => {
+    const k = i / 16;
+    const [along, wave] = [k * CLOTH * SHEET, 0.1 * Math.sin(k * 7.5) * Math.min(1, k * 2.5)];
+    return [along * 0.42 + wave * 0.9, -(j / 9) * CLOTH - 0.05 * k, -along * 0.9 + wave * 0.42];
+  }, look, true);
 }
 /** The flag as it is painted, filling its canvas: the player's drawing, or a simpur until there is one. */
 export function paintFlag(x: CanvasRenderingContext2D, { drawing, cloth, ink }: Pick<Trim, 'drawing' | 'cloth' | 'ink'>): void {
@@ -1268,16 +1257,10 @@ const PROPS: Record<PropKey, Prop> = {
       for (let i = 0; i < 4; i++) s.rod([side * (0.055 - i * 0.007), y + 0.63, z + 0.28 + i * 0.045], [side * (0.053 - i * 0.007), y + 0.585, z + 0.285 + i * 0.045], 0.01, 0.001, '#fffdf2', 4);
     }
   },
-  flag: (s, _, { paint: p }) => {
-    const [x, z] = [0.52, -3.9];
+  // Only the pole, again: see streamer.
+  flag: (s) => {
+    const [x, z] = STREAMER;
     s.rod([x, 0.3, z], [x, 1.75, z - 0.12], 0.016, 0.012, '#e8e6e0', 6);
-    // Streaming aft in the wind she makes.
-    const n = 6;
-    const at = (i: number, y: number): V => [x + 0.07 * Math.sin(i * 1.15), 1.72 - (0.4 * (1 - i / n) + 0.04) * y - i * 0.018, z - 0.12 - i * 0.12];
-    for (let i = 0; i < n; i++) {
-      s.quad(at(i, 0), at(i + 1, 0), at(i + 1, 0.5), at(i, 0.5), p.stripe, true);
-      s.quad(at(i, 0.5), at(i + 1, 0.5), at(i + 1, 1), at(i, 1), p.strake, true);
-    }
   },
   umbrella: (s, _, { paint: p }) => {
     const [x, z] = [0.12, -3.12];
@@ -1352,6 +1335,11 @@ function trimmings(o: BoatOptions): THREE.Group {
   if (!s.empty) g.add(s.mesh());
   if (!lit.empty) g.add(lit.mesh(LIT));
   if (jet) return g; // no flat sides to letter
+  if (o.props.includes('flag') && !wings) {
+    const cloth = streamer(o);
+    cloth.position.set(STREAMER[0] * (wide - 1), 0, (STREAMER[1] - 0.06) * (length - 1));
+    g.add(cloth);
+  }
   if (o.props.includes('banner') && !wings) {
     const cloth = bannerCloth(o);
     cloth.position.set(BANNER[0] * wide, BANNER[1], BANNER[2] * length);

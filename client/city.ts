@@ -23,7 +23,7 @@ const lamps = (): THREE.MeshStandardMaterial => lightAtNight(new THREE.MeshStand
  * underfoot and in the river wall; tin; shingles; timber; leaves; lawns. */
 const LAYERS = {
   solid: () => town('Plain'), wall: (lift: number) => town('Render', 0.07, lift), board: (lift: number) => town('WallPaint', 0.07, lift), stone: () => town('Stone'), roof: () => town('Roof'),
-  tile: () => town('Shingle'), wood: () => town('Deck'), pile: () => town('Pile'), leaf: () => leafy(false), grass: () => lawn([]), glass: panes, lamp: lamps,
+  tile: () => town('Shingle'), wood: () => town('Deck'), pile: () => town('Pile'), leaf: () => leafy(false, 'crown'), grass: () => lawn([]), glass: panes, lamp: lamps,
   gold: () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.35, emissive: 0x8a5c0c, emissiveIntensity: 0.35 }),
 };
 type Layer = keyof typeof LAYERS;

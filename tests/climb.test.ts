@@ -143,3 +143,19 @@ test('nuts are picked one by one and grow back', () => {
   assert.ok(!pickNut(p, 10) && nutsOn(p, 10) === 0);
   assert.equal(nutsOn(p, 10 + REGROWS), NUTS);
 });
+
+test('a storm holds the palms over downwind and swings them further than a breath of air', () => {
+  const ride = (blow: number) => {
+    const p = newPalm();
+    let [far, sum, n] = [0, 0, 0];
+    for (let t = 0; t < 60; t += DT) {
+      stepPalm(p, 0, t, [0, 0], 0, DT, blow);
+      far = Math.max(far, Math.hypot(...p.bend));
+      if (t > 10) [sum, n] = [sum + p.bend[1], n + 1]; // the home's v runs along +x, where the wind goes
+    }
+    return { far, lean: sum / n };
+  };
+  const [calm, storm] = [ride(0.25), ride(1)];
+  assert.ok(storm.far > calm.far * 2, `${storm.far} against ${calm.far}`);
+  assert.ok(storm.lean > 0.3 && Math.abs(calm.lean) < 0.05, `${storm.lean}, ${calm.lean}`);
+});

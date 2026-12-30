@@ -9,6 +9,8 @@ export const MAX_ABOARD = 4;
 export const TRANSFER_TIME = 4.5;
 /** Seconds between one passenger setting off and the next: they go in single file. */
 export const TRANSFER_GAP = 1;
+/** How far of that walk whoever is called comes down to meet the boat, seconds: short of the edge, where they would stop to look (LOOK in boarding.ts). */
+export const MEET = 1.55;
 /** Share of the way off at which a passenger's feet are on the stair (boarding runs it in
  * reverse). The client paces the walk to it, so what is seen and what counts agree. */
 export const ON_STAIR = 0.6;
@@ -95,6 +97,11 @@ export interface Customer {
   extra?: number;
   /** The bomoh buaya, whom the crocodile listens to. */
   bomoh?: boolean;
+  /** The player means to take them; when they were called down for it; and how far down the steps they
+   * have come, in seconds of the walk aboard. */
+  picked?: boolean;
+  called?: number;
+  down?: number;
   /** On their feet between seat and stair (shared/boarding.ts). */
   balance?: Balance;
   /** Waiting at the edge for the boat to come closer or lie quieter. */
@@ -343,14 +350,44 @@ export const refusing = (g: GameState): boolean => g.rain && !g.roof;
 /** Someone with no cash passes by a boat that does not take berangan. */
 export const cannotPay = (g: GameState, c: Customer): boolean => !!c.cashless && !g.cashless;
 
+/** Not to be taken after all; stepGame walks them back up. */
+function letGo(c: Customer): void {
+  delete c.picked;
+  delete c.called;
+}
+/** Passengers still to get off at a dock. */
+const leaving = (g: GameState, dock: number): number => g.aboard.filter((c) => c.to === dock && !touring(c)).length + g.moving.filter((c) => c.phase === 'unloading' && c.legDock === dock).length;
+/** Seats nobody has yet, counting those who get off at `dock` and those picked there. */
+export const roomAt = (g: GameState, dock: number): number => seatsFree(g) + leaving(g, dock) - g.waiting.filter((c) => c.picked && c.from === dock).length;
+
+/** Pick a waiting customer, from the boat still on her way in, or leave them after all. They stay where they are until call(). */
+export function pick(g: GameState, id: number): boolean {
+  const c = g.waiting.find((w) => w.id === id);
+  if (!c) return false;
+  if (c.picked) letGo(c);
+  else if (roomAt(g, c.from) <= 0 || refusing(g) || cannotPay(g, c)) return false;
+  else c.picked = true;
+  return true;
+}
+/** Those picked at `dock` come part of the way down, and step aboard once the boat is there. */
+export function call(g: GameState, dock: number, now: number): void {
+  for (const c of g.waiting) if (c.picked && c.from === dock) c.called ??= now;
+}
+/** Let go of everyone picked anywhere but at `dock`. */
+export function release(g: GameState, dock: number | null): void {
+  for (const c of g.waiting) if (c.picked && c.from !== dock) letGo(c);
+}
+
 /** Set a customer walking over the stair, behind anyone already on it. */
 function transfer(g: GameState, c: Customer, phase: 'boarding' | 'unloading', dock: number, now: number): void {
   const ahead = g.moving.filter((m) => m.phase === phase).map((m) => m.moveAt + TRANSFER_GAP);
   c.phase = phase;
   c.legDock = dock;
-  c.moveAt = Math.max(now, ...ahead);
+  c.moveAt = Math.max(now - (c.down ?? 0), ...ahead); // on from where they stand
   c.moveDur = TRANSFER_TIME;
   delete c.balance;
+  letGo(c);
+  delete c.down;
   g.moving.push(c);
 }
 
@@ -369,6 +406,8 @@ export function board(g: GameState, id: number, now: number): boolean {
 /** Begin a departing walk from the Tambing back into a village building. */
 export function startDeparting(c: Customer, legDock: number, legBuilding: number, layouts: DockLayout[], now: number): void {
   const layout = layouts[legDock];
+  letGo(c);
+  delete c.down;
   c.phase = 'departing';
   c.legDock = legDock;
   c.legBuilding = legBuilding;
@@ -396,7 +435,8 @@ export function stepGame(
     if (transferProgress(c, now) >= (c.phase === 'unloading' ? ON_STAIR : IN_BOAT)) continue;
     g.moving.splice(i, 1);
     if (c.phase === 'boarding') {
-      c.phase = 'waiting';
+      // Up the steps again, to come as soon as she is back.
+      Object.assign(c, { phase: 'waiting', picked: true, called: now, down: Math.max(0, Math.min(MEET, now - c.moveAt)) });
       g.waiting.push(c);
     } else {
       c.phase = 'aboard';
@@ -437,10 +477,10 @@ export function stepGame(
   }
 
   // A waiting customer who has stood too long gives up and heads home. Their patience
-  // holds while a boat is at the stair.
+  // holds while a boat is at the stair, or coming for them.
   for (let i = g.waiting.length - 1; i >= 0; i--) {
     const c = g.waiting[i];
-    if (c.from === docked) c.waitSince += dt;
+    if (c.from === docked || c.picked) c.waitSince += dt;
     if (c.first || now - c.waitSince < WAIT_TIMEOUT) continue;
     g.waiting.splice(i, 1);
     events.push({ type: 'gaveup', customer: c });
@@ -461,12 +501,21 @@ export function stepGame(
     scheduleSpawn(g, i, now);
   }
 
-  // At their stop, passengers get off by themselves. Getting on is the player's call: board().
+  // At their stop, passengers get off by themselves. Getting on is the player's call: pick() and call().
   if (docked !== null) {
     for (const c of g.aboard.filter((a) => a.to === docked && !touring(a))) {
       g.aboard.splice(g.aboard.indexOf(c), 1);
       transfer(g, c, 'unloading', docked, now);
     }
+  }
+  // Whoever is called comes down in single file, once nobody has to get past them, and steps aboard when she is there.
+  const called = g.waiting.filter((c) => c.called !== undefined).sort((a, b) => a.called! - b.called!);
+  for (const c of called) board(g, c.id, now);
+  for (const c of g.waiting) {
+    const place = called.filter((o) => o.from === c.from && g.waiting.includes(o)).indexOf(c);
+    const to = place < 0 || leaving(g, c.from) ? 0 : Math.max(0, MEET - place * TRANSFER_GAP);
+    const down = c.down ?? 0;
+    if (down !== to) c.down = down < to ? Math.min(to, down + dt) : Math.max(to, down - dt);
   }
 
   return events;

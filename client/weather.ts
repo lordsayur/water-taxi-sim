@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { DECK_Y } from '../shared/prefabs';
+import { WIND } from '../shared/waves';
 
 // How the village ages. The Blender kit ships flat colours (tools/kampong_kit.py MATS);
 // this adds what the river and the sun do to them, procedurally and in world space, so no
@@ -227,7 +229,7 @@ export function batched(m: THREE.MeshStandardMaterial): THREE.MeshStandardMateri
   if (!b) {
     b = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: m.roughness, metalness: m.metalness, emissive: m.emissive });
     if (m.userData.glow) lightAtNight(b, 0xffc271, m.userData.glow === 'Lamp' ? 2.2 : 0.75);
-    coat(b, coatKey);
+    coat(b, coatKey, false, false, 0, 'flex');
     cache.set(key, b);
   }
   return b;
@@ -269,10 +271,10 @@ export function lawn(bare: { a: [number, number]; b: [number, number]; r: number
   return m;
 }
 
-/** Leaves and grass, vertex-coloured. `ragged` frays the outline of a crown, for those close by. */
-export function leafy(ragged: boolean): THREE.MeshStandardMaterial {
+/** Leaves and grass, vertex-coloured. `ragged` frays the outline of a crown, for those close by. `sway` for what stands up in the wind. */
+export function leafy(ragged: boolean, sway?: Sway): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-  coat(m, ragged ? 'Ragged' : 'Leaf');
+  coat(m, ragged ? 'Ragged' : 'Leaf', false, false, 0, sway);
   return m;
 }
 
@@ -303,8 +305,62 @@ const RELIEF = /* glsl */ `
   }
 #endif`;
 
+/** The wind on everything that gives: how hard it pushes, x and z, and the time. */
+const blowing = { value: new THREE.Vector3() };
+/** `wind` as in Air: a breath at 0.25, a storm at 1. */
+export function setBreeze(t: number, wind: number): void {
+  const push = wind * (0.4 + 0.6 * wind);
+  blowing.value.set(WIND.x * push, WIND.z * push, t);
+}
+/** What gives to it. `tree`: instanced, its foot at 0, bends the more the higher and its leaves stir. `crown`: leaves standing over
+ * a city street. `grass`: blades. `flex`: by the vertex's `flex`, 1 for WIRE_SWING metres; poles and the wires between them go together, as all of them
+ * ask the same gusts by where they stand. */
+export type Sway = 'tree' | 'crown' | 'grass' | 'flex';
+export const WIRE_SWING = 0.7;
+const GIVES: Record<Sway, string> = {
+  tree: `vec2 foot = whole[3].xz;
+    float own = dot(foot, vec2(1.7, 2.3));
+    float high = max(position.y, 0.0) * 0.11;
+    float out2 = length(position.xz);
+    vec2 w = windAt(foot, own);
+    float tips = min(out2, 3.2);
+    push.xz = w * (high * high * 1.4 + 0.07 * tips * tips); // over it goes, and the ends of the leaves stream
+    push += vec3(w.x, 0.7 * length(w), w.y) * 0.07 * tips * sin(uBlowing.z * 4.6 + own + dot(position, vec3(1.9, 0.8, 1.6)));`,
+  crown: `vec2 at = (whole * vec4(position, 1.0)).xz;
+    float leaf = smoothstep(${(DECK_Y + 2).toFixed(1)}, ${(DECK_Y + 4).toFixed(1)}, position.y);
+    push.xz = windAt(at, 0.0) * leaf * (0.2 + 0.05 * sin(uBlowing.z * 4.6 + dot(position, vec3(1.9, 0.8, 1.6))));`,
+  grass: `vec2 at = whole[3].xz;
+    push.xz = windAt(at, dot(at, vec2(3.1, 4.7))) * position.y * position.y * 1.6;`,
+  flex: `if (flex > 0.0) push.xz = windAt((whole * vec4(position, 1.0)).xz, 0.0) * flex * ${WIRE_SWING};`,
+};
+/** Have a vertex shader give to the wind. The gusts travel over the river, so one tree bends after the next. Shadows stay where they are:
+ * ponytail: they are drawn once in a while (invalidateShadows); upgrade path is a depth material that sways and a map drawn every frame. */
+export function sways(s: { vertexShader: string; uniforms: Record<string, THREE.IUniform> }, how: Sway): void {
+  s.uniforms.uBlowing = blowing;
+  s.vertexShader = s.vertexShader
+    .replace('#include <common>', `#include <common>
+uniform vec3 uBlowing;
+${how === 'flex' ? 'attribute float flex;' : ''}
+vec2 windAt(vec2 at, float own) {
+  float along = dot(at, vec2(${WIND.x}, ${WIND.z})) * 0.045;
+  float gust = 0.5 + 0.3 * sin(uBlowing.z * 0.53 - along) + 0.2 * sin(uBlowing.z * 1.31 + 1.0 - along * 2.3);
+  return uBlowing.xy * (0.25 + 0.75 * gust + 0.2 * sin(uBlowing.z * 2.2 + own + along * 3.0));
+}`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+  {
+    mat4 whole = modelMatrix;
+    #ifdef USE_INSTANCING
+      whole = modelMatrix * instanceMatrix;
+    #endif
+    vec3 push = vec3(0.0);
+    ${GIVES[how]}
+    // Out of the world's axes into its own.
+    transformed += vec3(dot(whole[0].xyz, push) / dot(whole[0].xyz, whole[0].xyz), dot(whole[1].xyz, push) / dot(whole[1].xyz, whole[1].xyz), dot(whole[2].xyz, push) / dot(whole[2].xyz, whole[2].xyz));
+  }`);
+}
+
 /** `lit`: what glows after dark is light falling on it, so it takes the surface's own colour. `lift`: how far below the walkways the foot of a wall is. */
-export function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false, lit = false, lift = 0): void {
+export function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = false, lit = false, lift = 0, sway?: Sway): void {
   coated.push(m);
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
@@ -314,8 +370,9 @@ export function coat(m: THREE.MeshStandardMaterial, coatKey: string, moves = fal
         #if defined(USE_INSTANCING) && ${moves ? 0 : 1}
           whole = modelMatrix * instanceMatrix;
         #endif
-        vWPos = (whole * vec4(transformed, 1.0)).xyz;
+        vWPos = (whole * vec4(${sway ? 'position' : 'transformed'}, 1.0)).xyz; // at rest: the pattern goes with it
         vWNor = mat3(whole) * objectNormal;`);
+    if (sway) sways(s, sway);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${rich ? '#define RICH' : ''}\n#define LIFT ${lift.toFixed(2)}\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 nudge = vec3(0.0);
@@ -337,5 +394,5 @@ diffuseColor.rgb = c; }`)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + mat3(viewMatrix) * nudge);' + RELIEF);
     if (lit) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= diffuseColor.rgb * 1.8;');
   };
-  m.customProgramCacheKey = () => `coat:${coatKey}:${moves}:${lit}:${lift}:${rich}`;
+  m.customProgramCacheKey = () => `coat:${coatKey}:${moves}:${lit}:${lift}:${rich}:${sway}`;
 }

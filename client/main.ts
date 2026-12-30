@@ -29,7 +29,7 @@ import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCK_MAX_SPEED, STAIR_HALF, backwash, berthPoint, dockedAt, touchOf } from '../shared/docks';
 import { inBoat, stepBoarding } from '../shared/boarding';
 import { WEATHERS, WEATHER_KEYS, airOf, blow, nextWeather, stepAir, type Air, type WeatherKey } from '../shared/sky';
-import { IN_BOAT, ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, board, cannotPay, choices, createGame, firstFare, isNight, refusing, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
+import { IN_BOAT, ON_STAIR, SWIM_TIME, WAIT_TIMEOUT, MEET, TRANSFER_TIME, call, cannotPay, createGame, firstFare, isNight, pick, refusing, release, roomAt, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, SKYWARD, orbitCamera, type Graphics } from './ocean';
 import { DECK_Y, type Collider, type Wall, type WorldStair } from './prefabs';
 import { BASE_BOAT, FOREDECK, LAMP, LIVERIES, SCHEMES, SPOT, STICKER_ART, STRUNG, aboard, buildBoat, engineAlone, facing, helmOf, lines, optionsOf, paintFlag, propAlone, seatsOf, setBeam, type Boat } from './boatModel';
@@ -57,6 +57,7 @@ import { makeSplash } from './splash';
 import { LEG, newGrip, newSway, jolt, load, poseOf, stepDoll, stepGrip, stepSway, throwDoll, type Doll, type Grip, type Pose as Limp, type Sway } from '../shared/ragdoll';
 import { HIP, buildPerson, vestMesh, type Look, type Person } from './people';
 import { setWind } from './cloth';
+import { flyFlags } from './flag';
 import { addJong } from './jong';
 import { PAINT, Solid } from './solid';
 import { BOMBA, POLICE, bomba, onDuty, playHoses } from './patrol';
@@ -113,6 +114,7 @@ const {
   setGraphics,
   setLookout,
   isLight,
+  picture,
   setHour,
   setAir,
   setFlash,
@@ -240,6 +242,8 @@ interface Rider {
   sit: Person;
   vest: THREE.Mesh;
   sway: Sway;
+  /** Customer.down as last drawn. */
+  down?: number;
   /** Thrown, and not yet swimming. */
   fall?: Fall;
 }
@@ -367,9 +371,15 @@ function placeCustomer(rider: Rider, customer: Customer, now: number, host: THRE
     const stand = path[0];
     const spread = ((customer.id % 5) - 2) * 1.1;
     const yaw = docks[customer.from].yaw;
-    obj.position.set(stand.x + Math.cos(yaw) * spread, stand.y, stand.z - Math.sin(yaw) * spread);
-    obj.rotation.set(0, yaw, 0);
-    rider.stand.stride(null);
+    // Called, they come part of the way down the steps, on the same line as they board by.
+    const down = customer.down ?? 0;
+    const beside = spread * Math.max(0, 1 - down * 4);
+    if (down) stand.lerp(onStair(customer.from, stem.top, gangway(customer.from).side), down / (TRANSFER_TIME * (1 - ON_STAIR)));
+    obj.position.set(stand.x + Math.cos(yaw) * beside, stand.y, stand.z - Math.sin(yaw) * beside);
+    const walked = down - (rider.down ?? 0);
+    rider.down = down;
+    obj.rotation.set(0, walked < 0 ? yaw + Math.PI : yaw, 0);
+    rider.stand.stride(walked ? down * 3 : null);
     return;
   }
 
@@ -1153,6 +1163,7 @@ function landingHint(near: number): string {
     if (crossing.some((c) => c.balance && Math.hypot(...c.balance.off) > 0.12)) return '😰 They are losing their balance: hold her still';
   }
   if (game.docked !== null) {
+    if (!crossing.length && game.waiting.some((c) => c.picked && c.called === undefined)) return `${isTouch ? 'Tap' : 'Press'} 👋 Call, and those you picked come aboard`;
     if (crossing.length) return `${crossing[0].phase === 'boarding' ? 'Getting in' : 'Getting off'}: hold her against the stairs with the throttle`;
     return `At the stairs of ${docks[game.docked].name}. ${touchOf(boat, docks[game.docked]).gap > 0.3 ? 'Drifting off: a touch of throttle' : 'Keep her there with a touch of throttle'}`;
   }
@@ -1167,7 +1178,8 @@ interface Panel {
   note?: string;
   /** The note is something to read, not a few words. */
   story?: boolean;
-  buttons: { label: string; price?: string; off?: boolean; act: () => void }[];
+  /** `on`: chosen, a tap lets go of it. `fold`: puts the list away; stays put beside it. */
+  buttons: { label: string; price?: string; off?: boolean; on?: boolean; fold?: boolean; act: () => void }[];
   shot?: Shot;
   /** The picture another site gives out for links to it, straight from there: never keep a copy. */
   preview?: string;
@@ -1203,8 +1215,64 @@ const NUDGE_AGAIN = 7 * 24 * 3600e3;
 const nudging = () => installable() && game.delivered >= 1 && Date.now() - (Number(localStorage.getItem(NUDGE_KEY)) || 0) > NUDGE_AGAIN;
 const nudged = () => localStorage.setItem(NUDGE_KEY, String(Date.now()));
 
-/** The player opened the list again while someone was crossing. */
-let unfolded = false;
+/** The jetty whose customers the player can pick from, in or on the way in, and whether the list is open. */
+let jetty: number | null = null;
+let listOpen = true;
+/** Metres of water between hull and stairs at which the list comes up, at no more than so many m/s, and at which those picked are let go. */
+const HAIL = { from: 35, speed: 6, to: 50 };
+function hail(): void {
+  const gap = (i: number) => touchOf(boat, docks[i]).gap;
+  const was = jetty;
+  if (race || serving() || bird || flight || ashore) jetty = null;
+  else if (game.docked !== null) jetty = game.docked;
+  else {
+    if (jetty !== null && gap(jetty) > HAIL.to) jetty = null;
+    // The nearest, but no other while someone at this one is picked.
+    if (!game.waiting.some((c) => c.picked && c.from === jetty)) {
+      const near = docks.map((_, i) => i).filter((i) => game.waiting.some((c) => c.from === i) && gap(i) < HAIL.from).sort((a, b) => gap(a) - gap(b))[0];
+      if (near !== undefined && near !== jetty && horizontalSpeed(boat) < HAIL.speed) jetty = near;
+    }
+  }
+  if (jetty === was) return;
+  listOpen = true;
+  release(game, jetty);
+}
+/** Who to take at `jetty`: picked first, and nobody moves until the list is folded away. */
+function takePanel(off: Panel['buttons']): Panel | null {
+  const at = game.docked;
+  const market = atTamu() && rig.hoard.basket.length ? [{ label: '🧺 Sell your catch', price: `${rig.hoard.basket.length}`, act: () => showCatch('basket') }] : [];
+  const list = jetty === null ? [] : game.waiting.filter((c) => c.from === jetty).sort((a, b) => a.id - b.id);
+  const free = jetty === null ? 0 : roomAt(game, jetty);
+  const picked = list.filter((c) => c.picked);
+  const wet = refusing(game);
+  if (!list.length || (!free && !picked.length) || (wet && at === null)) return market.length ? { title: TAMU_DOCK, note: 'They buy fish, junk and old things', tray: true, buttons: [...market, ...off] } : null;
+  const rest = [...(at === null ? [] : vestButton()), ...market, ...off];
+  if (!listOpen) {
+    const label = wet ? '☔ They want a roof' : picked.length ? `👥 ${picked.length} coming · change` : `👥 ${list.length} waiting`;
+    return { title: '', tray: true, buttons: [{ label, act: () => { listOpen = true; } }, ...rest] };
+  }
+  const calling = picked.filter((c) => c.called === undefined).length;
+  return {
+    title: wet ? 'They will not board an open boat in the rain' : at === null ? docks[jetty!].name : 'Who to take?',
+    note: wet ? 'Fit a roof at a workshop' : free ? `${free} seat${free > 1 ? 's' : ''} free` : 'no seats left',
+    tray: true,
+    buttons: [
+      ...list.map((c) => ({
+        label: `${c.picked ? '✓ ' : ''}${c.tour === undefined ? `${c.bomoh ? '🧿 Bomoh buaya, to ' : ''}${c.tourist ? '🧳 ' : ''}${docks[c.to].name}` : `📷 ${TOURS[c.tour].name}`}`,
+        price: cannotPay(game, c) ? 'berangan only' : `${c.cashless ? '🍌 ' : ''}${c.night ? '🌙 ' : ''}${bnd(quoted(c))}`,
+        off: !c.picked && (!free || wet || cannotPay(game, c)),
+        on: !!c.picked,
+        act: () => void pick(game, c.id),
+      })),
+      { label: calling ? `👋 Call ${calling}` : '▾ Hide', fold: true, act: () => {
+        listOpen = false;
+        call(game, jetty!, t);
+      } },
+      ...(!wet && list.some((c) => cannotPay(game, c)) ? [{ label: 'No cash? Join berangan', act: () => openPhone('berangan') }] : []),
+      ...rest,
+    ],
+  };
+}
 /** Someone is between the boat and the stairs. */
 const crossing = () => game.moving.some((c) => c.phase === 'boarding' || c.phase === 'unloading');
 
@@ -1292,33 +1360,8 @@ function currentPanel(): Panel | null {
     const why = mooringBlocked();
     return { title: '🏠 Home', note: why || 'Moor to walk round your house and island', buttons: [{ label: '🚶 Moor and step ashore', off: !!why, act: moor }, { label: '🛶 My boats', act: () => openPhone('garage') }] };
   }
-  const list = choices(game);
-  if (!crossing()) unfolded = false;
-  else if (isTouch && !net && list.length && !unfolded) return { title: '', tray: true, buttons: [{ label: `👥 ${list.length} more waiting`, act: () => { unfolded = true; } }] };
-  const market = atTamu() && rig.hoard.basket.length ? [{ label: '🧺 Sell your catch', price: `${rig.hoard.basket.length}`, act: () => showCatch('basket') }] : [];
-  if (!list.length && market.length) return { title: TAMU_DOCK, note: 'They buy fish, junk and old things', tray: true, buttons: [...market, ...off] };
-  if (list.length) {
-    const free = seatsFree(game);
-    const wet = refusing(game);
-    const unpaid = list.some((c) => cannotPay(game, c));
-    return {
-      title: wet ? 'They will not board an open boat in the rain' : 'Who to take?',
-      note: wet ? 'Fit a roof at a workshop' : `${free ? `${free} seat${free > 1 ? 's' : ''} free` : 'boat full'}`,
-      tray: true,
-      buttons: [
-        ...(unpaid && !wet ? [{ label: 'No cash? Join berangan', act: () => openPhone('berangan') }] : []),
-        ...list.map((c) => ({
-          label: c.tour === undefined ? `${c.bomoh ? '🧿 Bomoh buaya, to ' : ''}${c.tourist ? '🧳 ' : ''}${docks[c.to].name}` : `📷 ${TOURS[c.tour].name}`,
-          price: cannotPay(game, c) ? 'berangan only' : `${c.cashless ? '🍌 ' : ''}${c.night ? '🌙 ' : ''}${bnd(quoted(c))}`,
-          off: !free || wet || cannotPay(game, c),
-          act: () => void board(game, c.id, t),
-        })),
-        ...vestButton(),
-        ...market,
-        ...off,
-      ],
-    };
-  }
+  const takers = takePanel(off);
+  if (takers && game.docked !== null) return takers;
   const speed = horizontalSpeed(boat);
   const course = net ? undefined : COURSES.find((c) => Math.hypot(boat.pos[0] - c.start.x, boat.pos[2] - c.start.z) < 24);
   if (course && speed < 5 && !waved.has('race')) {
@@ -1333,6 +1376,7 @@ function currentPanel(): Panel | null {
   if (!course) waved.delete('race');
   const here = serviceAt(boat.pos[0], boat.pos[2], speed);
   if (here) return servicePanel(here);
+  if (takers) return takers; // still on the way in: whatever is right here comes first
   const vests = vestButton();
   if (!vests.length) waved.delete('vests');
   if (vests.length && game.docked === null && !game.overboard.length && !capsized && !waved.has('vests')) return { title: 'Passengers without a vest', note: 'The river police fine for it', buttons: [...vests, { label: 'Not now', act: () => void waved.add('vests') }] };
@@ -1342,7 +1386,7 @@ function currentPanel(): Panel | null {
   if (speed < 3 && !game.aboard.length && nudging()) {
     return { title: '📲 Keep your boats and money safe', note: 'They are kept only in this browser. Install the game so they are not cleared', buttons: [{ label: 'Show me how', act: () => { nudged(); openPhone('install'); } }, { label: 'Not now', act: nudged }] };
   }
-  if (off.length) return { title: docks[atStair()!].name, note: 'Nobody is waiting here just now', low: true, tray: true, buttons: off };
+  if (off.length) return { title: docks[atStair()!].name, note: game.waiting.some((c) => c.from === game.docked) ? 'Boat full' : 'Nobody is waiting here just now', low: true, tray: true, buttons: off };
   return null;
 }
 
@@ -1385,6 +1429,7 @@ function servicePanel({ kind, name }: Service): Panel {
 }
 
 function updatePanel() {
+  hail();
   panel = showWas && orbit.pitch < -0.1 ? null : currentPanel(); // nothing in front of the show while he looks up at it
   // Rebuilt only when it changes, so a tap never lands on a button being replaced.
   const key = panel ? JSON.stringify(panel) : '';
@@ -1410,10 +1455,12 @@ function updatePanel() {
     img.src = panel.preview;
     picker.insertBefore(img, pickerList);
   }
-  pickerList.replaceChildren(...panel.buttons.map((p, i) => {
+  const buttons = panel.buttons.map((p, i) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.disabled = !!p.off;
+    if (p.on !== undefined) b.setAttribute('aria-pressed', String(p.on));
+    b.classList.toggle('fold', !!p.fold);
     const [what, price] = [document.createElement('span'), document.createElement('b')];
     what.textContent = `${isTouch ? '' : `${i + 1}. `}${p.label}`;
     price.textContent = p.price ?? '';
@@ -1423,7 +1470,10 @@ function updatePanel() {
       canvas.focus();
     });
     return b;
-  }));
+  });
+  pickerList.replaceChildren(...buttons.filter((b) => !b.classList.contains('fold')));
+  picker.querySelector(':scope > .fold')?.remove();
+  picker.append(...buttons.filter((b) => b.classList.contains('fold')));
 }
 addEventListener('keydown', (e) => {
   if (promptOpen || e.repeat || document.activeElement?.tagName === 'INPUT') return;
@@ -2325,6 +2375,8 @@ const waitingRacers = COURSES.flatMap((course, k) => RIVALS.map((r, i) => {
   return { course, craft, tag, v: { body: createBoat([s.x, 0, s.z], s.yaw, course.craft && HULLS[course.craft].shape), yaw: s.yaw } };
 }));
 /** Boats further off than this are lost in the haze. */
+/** Flags that fly as cloth, by how good the picture is: on the lightest they keep their shape. */
+const FLAGS = [0, 2, 6, 8];
 const sight = () => (isLight() ? 200 : 380);
 
 const bump: Hit = { x: 0, z: 0, impact: 0 };
@@ -2372,7 +2424,7 @@ function meetPolice() {
 
 function drawTraffic(dt: number) {
   const show = !net;
-  setWind(sea);
+  setWind(sea, air.wind);
   lay(jong, JONG.x, JONG.z, JONG.yaw, JONG, sea);
   const at = (v: Pick<Vessel, 'body'>) => waterAt(v.body.pos[0], v.body.pos[2], sea, wake, 0);
   const seen = (v: Pick<Vessel, 'body'>, reach = sight()) => show && Math.hypot(v.body.pos[0] - camera.position.x, v.body.pos[2] - camera.position.z) < reach;
@@ -5260,7 +5312,7 @@ function drawPalms(dt: number): void {
   const near = Math.hypot(camera.position.x - HOME.x, camera.position.z - HOME.z) < 200;
   if (near) palms.forEach((p, i) => {
     const { load, aloft } = climb?.tree === i ? weight(climb) : { load: [0, 0] as [number, number], aloft: 0 };
-    stepPalm(p, i, t, load, aloft, dt);
+    stepPalm(p, i, t, load, aloft, dt, air.wind);
   });
   setLookout(!!climb && climb.sat > 0.4 && COCONUTS[climb.tree].h > 10);
   if (!climb) return;
@@ -5659,6 +5711,8 @@ function frame() {
   }
   drawRain(dt, camera.position, air.rain, day, air.wind);
   splash.draw(t, day, renderer.domElement.height);
+
+  flyFlags(scene, camera.position, sea, dt, air.wind, FLAGS[picture()]);
 
   studio.step(dt);
   render();

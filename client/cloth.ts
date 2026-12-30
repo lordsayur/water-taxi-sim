@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { gust } from '../shared/waves';
+import { setBreeze } from './weather';
 import { CELL, gridGeometry, type V } from './solid';
 
 // Cloth in the wind: sails that fill and slacken with the gusts, flags that stream. All of a ship's is one mesh; each
 // corner carries how far and which way it is blown (`sway`, w: how far along the ripple), and the GPU does the rest.
 
 const air = { time: { value: 0 }, gust: { value: 0 } };
-/** Blow on everything made of cloth. */
-export function setWind(t: number): void {
+/** Blow on everything that gives, `wind` as in Air. */
+export function setWind(t: number, wind: number): void {
+  setBreeze(t, wind);
   air.time.value = t;
-  air.gust.value = gust(t);
+  air.gust.value = gust(t) * Math.min(1.3, 0.45 + 0.9 * wind);
 }
 
 export interface Blown { at: V; sway: V; phase: number }
@@ -48,7 +50,7 @@ export class Cloth {
         .replace('#include <common>', '#include <common>\nattribute vec4 sway;\nuniform vec3 uBlow;\nuniform vec3 uAlong;\nuniform float uTime;\nuniform float uGust;\nvarying vec3 vCloth;')
         .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
           float ripple = sway.w - uTime * uBlow.z;
-          float strong = uBlow.y * (0.55 + 0.6 * uGust);
+          float strong = uBlow.y * (0.3 + uGust);
           objectNormal = normalize(objectNormal - uAlong * dot(objectNormal, sway.xyz) * strong * (cos(ripple) + 0.8 * cos(ripple * 1.9 + 1.0)));`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vCloth = position;

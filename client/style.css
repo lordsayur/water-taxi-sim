@@ -3074,7 +3074,7 @@ body.touch #picker.tray .picker-head {
   margin: 0 0.2rem 0.3rem;
   font-size: 12px;
 }
-body.touch #picker.tray .picker-head:has(b:empty) {
+#picker .picker-head:has(b:empty) {
   display: none;
 }
 body.touch #picker.tray #picker-list {
@@ -3099,13 +3099,47 @@ body.touch #picker.tray b:empty {
 }
 /* Folded away while someone crosses: a pill, no wider than its words. */
 body.touch #picker.tray:has(#picker-title:empty) {
-  width: max-content;
   padding: 0;
   background: none;
   box-shadow: none;
+  pointer-events: none;
+}
+body.touch #picker.tray:has(#picker-title:empty) #picker-list {
+  justify-content: safe center;
+}
+body.touch #picker.tray:has(#picker-title:empty) button {
+  flex-grow: 0;
+  pointer-events: auto;
 }
 @media (orientation: portrait) {
   body.touch.picking:has(#picker.tray) :is(#minimap, #hud-speed) {
     visibility: visible;
   }
+}
+/* Picked, and the button that calls them and folds the list away: under the list, or beside the row. */
+#picker #picker-list button[aria-pressed='true'] {
+  background: #2e9e63;
+  color: #fff;
+  box-shadow: 0 4px 0 #1d6b42;
+}
+#picker > button.fold.fold.fold { /* over the yellow of every other button */
+  justify-content: center;
+  width: 100%;
+  margin-top: 0.4rem;
+  background: #eef4f8;
+  color: #12303f;
+  box-shadow: 0 4px 0 #9fb4c0;
+}
+body.touch #picker.tray:has(> .fold) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.45rem;
+  align-items: start;
+}
+body.touch #picker.tray:has(> .fold) .picker-head {
+  grid-column: 1 / -1;
+}
+body.touch #picker.tray > button.fold {
+  width: auto;
+  margin: 0;
 }

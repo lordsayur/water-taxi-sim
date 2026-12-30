@@ -1,6 +1,7 @@
 import { v3, type V3 } from './boat';
-import { COCONUTS, groundAt, type Coconut } from './home';
+import { COCONUTS, HOME, groundAt, toHome, type Coconut } from './home';
 import type { Pose } from './ragdoll';
+import { WIND } from './waves';
 
 // Climbing the coconut palms at home, hand over hand: the player moves one hand or foot at a time,
 // and the body goes along with the four of them. Whoever lets go with two at once starts to slip.
@@ -20,17 +21,20 @@ export function trunkAt(t: Coconut, h: number, [bu, bv]: Palm['bend']): V3 {
 }
 /** Swings freely once in this many seconds, and takes a few swings to come to rest. */
 const [SWINGS, DAMPING] = [2.3, 0.13];
-/** `load` is where a climber's weight pulls the top, and `aloft` 0 to 1 how high up it hangs. */
+/** The way the wind blows, in the home's axes. */
+const LEE = toHome(HOME.x + WIND.x, HOME.z + WIND.z);
+/** `load` is where a climber's weight pulls the top, `blow` the wind as in Air, and `aloft` 0 to 1 how high up it hangs. */
 const big = (t: Coconut) => Math.sqrt(t.h / 6.4); // a taller one swings slower and further
-export function stepPalm(p: Palm, i: number, time: number, load: [number, number], aloft: number, dt: number): void {
+export function stepPalm(p: Palm, i: number, time: number, load: [number, number], aloft: number, dt: number, blow = 0.25): void {
   const size = big(COCONUTS[i]);
   const w = (Math.PI * 2) / (SWINGS * size);
-  const gust = size * (0.07 + 0.16 * aloft ** 2) * (0.6 + 0.4 * Math.sin(time * 0.23 + i));
+  const gust = size * (0.07 + 0.16 * aloft ** 2) * (0.6 + 0.4 * Math.sin(time * 0.23 + i)) * (0.5 + 2 * blow);
+  const lean = size * 0.6 * Math.max(0, blow - 0.25); // held over by more than a breath of it
   const wind = [Math.sin(time * 1.1 + i * 2.1) + 0.6 * Math.sin(time * 2.3 + i), Math.sin(time * 0.9 + i * 1.3 + 2) + 0.6 * Math.sin(time * 2.7 + i * 2)];
   for (let left = Math.min(dt, 0.1); left > 1e-6; left -= 1 / 60) {
     const h = Math.min(left, 1 / 60);
     for (const e of [0, 1]) {
-      p.vel[e] += (w * w * (load[e] + wind[e] * gust - p.bend[e]) - 2 * DAMPING * w * p.vel[e]) * h;
+      p.vel[e] += (w * w * (load[e] + LEE[e] * lean + wind[e] * gust - p.bend[e]) - 2 * DAMPING * w * p.vel[e]) * h;
       p.bend[e] = Math.max(-1.6 * size, Math.min(1.6 * size, p.bend[e] + p.vel[e] * h));
     }
   }

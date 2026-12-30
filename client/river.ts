@@ -8,6 +8,7 @@ import { HULLS } from '../shared/rig';
 import { aboard, helmOf, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, signwriting, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
 import { BOMBA, POLICE, assistance, bomba, onDuty, type Beacon } from './patrol';
 import { Cloth } from './cloth';
+import { flagMesh } from './flag';
 import { buildPerson } from './people';
 import { PAINT, Solid, baked, place, type V } from './solid';
 import { lightAtNight } from './weather';
@@ -359,14 +360,13 @@ export function makeHoops(scene: THREE.Scene): (list: Hoop[]) => void {
 /** Chequered flags on buoys either side of every race's start, shown when `on`; and what stands on
  * the courses all the time: the jumping ramps, and the regatta's lanes with a finishing line. */
 export function makeStarts(scene: THREE.Scene, courses: Course[]): (on: boolean) => void {
-  const [s, fixed] = [new Solid(), new Solid()];
+  const [s, fixed, flags] = [new Solid(), new Solid(), new THREE.Group()];
   const flag = (s: Solid, bx: number, bz: number, yaw: number) => {
     s.rod([bx, -0.5, bz], [bx, 0.6, bz], 0.9, 0.7, '#e0531f', 12);
     s.rod([bx, 0.5, bz], [bx, 6, bz], 0.07, 0.05, '#f1f1ee', 6);
-    for (let i = 0; i < 6; i++) for (let j = 0; j < 4; j++) {
-      const at = (u: number, v: number): V => [bx + Math.cos(yaw) * u * 0.45, 5.9 - v * 0.45, bz - Math.sin(yaw) * u * 0.45 + 0.14 * Math.sin(u * 1.3)];
-      s.quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), (i + j) % 2 ? '#15181c' : '#ffffff', true);
-    }
+    const cloth = flagMesh(12, 8, (u, v) => [Math.cos(yaw) * u * 0.225, -v * 0.225, -Math.sin(yaw) * u * 0.225 + 0.14 * Math.sin(u * 0.65)], (i, j) => ((i >> 1) + (j >> 1)) % 2 ? '#15181c' : '#ffffff');
+    cloth.position.set(bx, 5.9, bz);
+    (s === fixed ? scene : flags).add(cloth);
   };
   for (const { start: { x, z, yaw }, lanes, gates } of courses) {
     const half = lanes ? (GRID / 2) * LANE : 13;
@@ -398,8 +398,8 @@ export function makeStarts(scene: THREE.Scene, courses: Course[]): (on: boolean)
   for (const r of RAMPS) ramp(fixed, r);
   const [m, f] = [s.mesh(), fixed.mesh()];
   m.castShadow = f.castShadow = false;
-  scene.add(m, f);
-  return (on) => { m.visible = on; };
+  scene.add(m, f, flags);
+  return (on) => { m.visible = flags.visible = on; };
 }
 
 /** A jumping ramp: planked deck on a steel frame and floats, chevrons up it, striped sides. */
