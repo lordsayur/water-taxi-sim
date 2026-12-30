@@ -651,7 +651,8 @@ export function closestBetweenSegments(
 
 /** A bow nudged up to a stair slower than this (m/s) stays there, not bounced off. */
 const SOFT_TOUCH = 1.5;
-/** Old tyres on wet wood: a hull pressed to a stair by her engine is held there, and only as hard as she is pressed. */
+/** Old tyres on wet wood: a hull pressed to a stair by her engine is held there, and only as hard as she is pressed.
+ * Not one that clips it in passing: that would spin her round. */
 const FENDER = 0.7;
 
 /**
@@ -673,7 +674,7 @@ export function collideWalls(boat: Body, walls: Wall[]): number {
     hits++;
     // What the wall took off her along the normal is how hard it presses; along the wall it holds up to a share of that.
     const pressed = Math.hypot(boat.vel[0] - vx, boat.vel[2] - vz);
-    if (!pressed) continue;
+    if (!pressed || Math.hypot(vx, vz) > SOFT_TOUCH) continue;
     const [nx, nz] = [(boat.vel[0] - vx) / pressed, (boat.vel[2] - vz) / pressed];
     const r: V3 = [hx - nx * radius - boat.pos[0], 0, hz - nz * radius - boat.pos[2]];
     const side: V3 = [-nz, 0, nx];
