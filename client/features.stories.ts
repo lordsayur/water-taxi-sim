@@ -93,11 +93,15 @@ export const TougherBoat: Story = play('Full throttle into the stairs: half the 
 export const WhoGoesFirst: Story = play('Three passengers aboard for three places: tap the line at the top to choose who goes first', (taxi) => {
   taxi.game.aboard = atStairs(taxi, 40).map((c, seat) => ({ ...c, id: c.id + 10, to: [7, 12, 5][seat], phase: 'aboard', seat }));
 });
-export const BillboardMessage: Story = play('The board changes every 10 seconds. Tap it while the message is up', (taxi) => {
+export const BillboardMessage: Story = play('The board changes every 10 seconds, four adverts in turn. Tap it while the message is up', (taxi) => {
   const b = BILLBOARDS[1];
   taxi.teleport(b.x + Math.sin(b.yaw) * 48, b.z + Math.cos(b.yaw) * 48, b.yaw + Math.PI, { yaw: 0 });
 });
 export const HoverboardGift: Story = play('Tap the board while the message is up, then tap "nah hadiah dari aku" for the hoverboard', (taxi) => {
+  const b = BILLBOARDS[1];
+  taxi.teleport(b.x + Math.sin(b.yaw) * 48, b.z + Math.cos(b.yaw) * 48, b.yaw + Math.PI, { yaw: 0 });
+});
+export const BillboardAdverts: Story = play('The board changes every 10 seconds. Tap it on Local Co-op Games or Waktu Sembahyang to read what each does', (taxi) => {
   const b = BILLBOARDS[1];
   taxi.teleport(b.x + Math.sin(b.yaw) * 48, b.z + Math.cos(b.yaw) * 48, b.yaw + Math.PI, { yaw: 0 });
 });

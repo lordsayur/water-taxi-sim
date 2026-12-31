@@ -34,6 +34,44 @@ const NASI_KATOK: Ad = {
     <small>A sample advert. Warung Tok Tok Tok is made up.</small>`,
 };
 
+/** The maker's other work. Each links out, so neither goes up on a portal. */
+const COOP: Ad = {
+  title: 'Local Co-op Games',
+  image: './ad-coop.webp',
+  html: `
+    <img src="./ad-coop.webp" alt="Local Co-op Games: Coin Clash, Ayam Rush, Panjat Kelapa, Tambang Rush and Kikik">
+    <h2>One screen, everybody plays</h2>
+    <p>Put it on a TV or laptop, scan the QR code, and your phone is the controller.</p>
+    <ul>
+      <li>Free, with no app to install</li>
+      <li>Up to 8 players, free for all or in teams</li>
+      <li><b>Coin Clash</b>: race for coins on stilts</li>
+      <li><b>Ayam Rush</b>: catch the loose chickens</li>
+      <li><b>Panjat Kelapa</b>: climb one palm together</li>
+      <li><b>Tambang Rush</b>: run water taxis in Kampong Ayer</li>
+      <li><b>Kikik</b>: fight with kites</li>
+    </ul>
+    <a href="https://lordsayur.github.io/local-coop-games/">Play with friends</a>`,
+};
+const WSB: Ad = {
+  title: 'Waktu Sembahyang',
+  image: './ad-wsb.webp',
+  html: `
+    <img src="./ad-wsb.webp" alt="Waktu Sembahyang: Brunei prayer times on a phone">
+    <h2>Never miss a prayer</h2>
+    <ul>
+      <li>Today and the whole week at a glance</li>
+      <li>Works offline</li>
+      <li>Prayer reminders</li>
+      <li>Share the day's times as a picture</li>
+      <li>Mosques near you</li>
+      <li>Important dates and fasting</li>
+      <li>Tasbih and a Quran verse challenge</li>
+    </ul>
+    <a href="https://wsb.netlify.app">Open prayer times</a>
+    <small>Free, at wsb.netlify.app</small>`,
+};
+
 /** What the maker of the game has to say to the players: change the words here. */
 const MESSAGE: Ad = {
   title: 'Message from lordsayur',
@@ -44,7 +82,9 @@ const MESSAGE: Ad = {
   gift: { line: 'nah hadiah dari aku 🎁', boat: 'hoverboard' },
 };
 // ponytail: every board shows the same one at a time; upgrade path is a table of them in Supabase.
-const ADS: Ad[] = [PORTAL ? { ...NASI_KATOK, html: NASI_KATOK.html.replace(/<a .*<\/a>/, '') } : NASI_KATOK, MESSAGE];
+const ADS: Ad[] = PORTAL
+  ? [{ ...NASI_KATOK, html: NASI_KATOK.html.replace(/<a .*<\/a>/, '') }, MESSAGE]
+  : [NASI_KATOK, COOP, WSB, MESSAGE];
 /** Seconds each is up. */
 const TURN = 10;
 
