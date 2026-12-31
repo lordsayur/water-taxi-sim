@@ -1,6 +1,6 @@
 import type { Bird } from './bird';
 import { wet } from './home';
-import { ISLANDS, SWAMP, WORLD_CENTER, WORLD_RADIUS, cityReach, upCanal } from './islands';
+import { ISLANDS, SWAMP, onRiver } from './islands';
 
 // Si Buaya, the river's one crocodile: lazy, nosy, and after your slippers, never after you. Lying still he
 // is a log. He swims to whoever falls in and steals from them, takes a fish off a hook, and knocks a boat that
@@ -10,13 +10,12 @@ export type Spot = [x: number, z: number];
 /** Where he may be found; the first is his home. An islet in the middle of one is swum round. */
 export const HAUNTS = [
   { name: 'Paya Bakau', ...SWAMP, r: 22 },
-  { name: 'the islet by Kampong Ayer', x: -60, z: 120, r: 32 },
-  { name: 'the islet by the RIPAS bridge', x: 200, z: 100, r: 30 },
+  { name: 'the islet off Burong Pingai', x: ISLANDS[2].x, z: ISLANDS[2].z, r: 32 },
+  { name: 'the islet by the RIPAS bridge', x: ISLANDS[3].x, z: ISLANDS[3].z, r: 30 },
 ];
 
 /** Water he can be in. Between the house posts there is room for him. */
-export const swims = (x: number, z: number): boolean =>
-  wet(x, z) && (Math.hypot(x - WORLD_CENTER[0], z - WORLD_CENTER[1]) < WORLD_RADIUS || upCanal(x, z, 1) || cityReach(x, z, 1));
+export const swims = (x: number, z: number): boolean => wet(x, z) && onRiver(x, z, 1);
 
 /** log: afloat with his eyes shut. look: eyes open on the boat. under: gone, to come up elsewhere. hunt: after someone
  * in the water. stalk: after a boat that lies still. thief: after a fish on a line. hooked: he has it. flee: away. */

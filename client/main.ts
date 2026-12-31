@@ -3,7 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import villageUrl from './assets/world/village.glb?url';
 import { createWake, emitWake, setSea, waterAt, type Wake } from '../shared/waves';
-import { CANALS, ISLANDS, JONG, JONG_BATU, JONG_BATU_VIEW, QUAY, RIPAS, SWAMP, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
+import { CANALS, ISLANDS, JONG, JONG_BATU, JONG_BATU_VIEW, QUAY, RIPAS, SWAMP, WORLD_CENTER, containBoat, landHeight } from '../shared/islands';
+import { BANK, ISLES } from '../shared/shore';
 import {
   BOAT,
   createBoat,
@@ -61,7 +62,7 @@ import { HIP, buildPerson, vestMesh, type Look, type Person } from './people';
 import { setWind } from './cloth';
 import { flyFlags } from './flag';
 import { addJong } from './jong';
-import { PAINT, Solid } from './solid';
+import { PAINT, PAINT_MANY, Solid, still } from './solid';
 import { BOMBA, POLICE, bomba, onDuty, playHoses } from './patrol';
 import { BUCKET, CHARS, HOSE, catches, douse } from '../shared/fire';
 import { addServices } from './harbour';
@@ -81,7 +82,7 @@ import { ALOFT, JONG_BATU_LEGEND, JONG_STORY, PICTURES, PORTRAIT, SHOTS, TOURS }
 import { BENGKEL, SERVICES, alongside, nearestService, serviceAt, type Service } from '../shared/harbour';
 import { ENGINES, FITTINGS, FUEL_PRICE, HOLED, HULLS, LOST_FINE, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, basketOf, boatsFor, tankOf, burn, fillUp, handOutVests, hasRoof, holdOf, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type FittingKey, type TankKey, type HullKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
 import { SHIP, callTow, createTraffic, fireOn, ignite, isCapsized, ropeEnds, shipWall, smallBoats, stepTow, stepTraffic, type Help, type Taxi, type Vessel } from '../shared/traffic';
-import { addLandmarks, landHeight } from './landmarks';
+import { addLandmarks } from './landmarks';
 import { skyAt } from './daylight';
 import { VILLAGE_MANIFEST, archLift } from '../shared/villageManifest';
 import { CAR, STALLS, worldCollision, worldDocks, worldLayouts } from '../shared/city';
@@ -149,10 +150,7 @@ async function loadVillage(): Promise<void> {
     if (e.total) loadBar.style.scale = `${0.85 * Math.min(1, e.loaded / e.total)} 1`;
   });
   prepareVillage(village.scene);
-  scene.add(village.scene);
-  // It never moves: work out where its thousand pieces are once, not every frame.
-  village.scene.updateMatrixWorld(true);
-  village.scene.updateMatrixWorld = () => {};
+  scene.add(still(village.scene));
   invalidateShadows();
 }
 const stirMonkeys = addLandmarks(scene);
@@ -211,27 +209,26 @@ interface Debris {
   type: DebrisType;
   spec: FloaterSpec;
   body: Body;
-  mesh: THREE.Mesh;
   /** When it last hit the hull. */
   hitAt: number;
 }
+/** Flotsam, one instanced mesh for each kind: debris[i] is of kind i % DEBRIS_TYPES.length. */
+const flotsam = DEBRIS_TYPES.map(({ shape, dims: [w, h, l], color }) => {
+  const s = new Solid();
+  s.add(shape === 'cylinder' ? new THREE.CylinderGeometry(w / 2, w / 2, l, 10).rotateX(Math.PI / 2) : shape === 'sphere' ? new THREE.SphereGeometry(w / 2, 10, 8) : new THREE.BoxGeometry(w, h, l), new THREE.Color(color), undefined, shape !== 'box');
+  const mesh = new THREE.InstancedMesh(s.geometry(), PAINT_MANY, Math.ceil(DEBRIS_COUNT / DEBRIS_TYPES.length));
+  mesh.frustumCulled = false; // all round the boat
+  scene.add(mesh);
+  return mesh;
+});
+const [pieceAt, pieceTurn] = [new THREE.Matrix4(), new THREE.Quaternion()];
 const debris: Debris[] = [];
 for (let i = 0; i < DEBRIS_COUNT; i++) {
   const type = DEBRIS_TYPES[i % DEBRIS_TYPES.length];
-  const geo =
-    type.shape === 'cylinder'
-      ? new THREE.CylinderGeometry(type.dims[0] / 2, type.dims[0] / 2, type.dims[2], 10).rotateX(Math.PI / 2)
-      : type.shape === 'sphere'
-        ? new THREE.SphereGeometry(type.dims[0] / 2, 10, 8)
-        : new THREE.BoxGeometry(type.dims[0], type.dims[1], type.dims[2]);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: type.color, roughness: 0.9 }));
-  mesh.renderOrder = 0;
-  scene.add(mesh);
   debris.push({
     type,
     spec: floaterSpec(type.dims, type.density),
     body: createBoat([(Math.random() - 0.5) * 50, 0, 6 + Math.random() * 70], Math.random() * Math.PI * 2),
-    mesh,
     hitAt: -9,
   });
 }
@@ -240,8 +237,10 @@ for (let i = 0; i < DEBRIS_COUNT; i++) {
 // has both figures; aboard, they are parented to the boat so they heave with the hull.
 interface Rider {
   root: THREE.Group;
-  stand: Person;
-  sit: Person;
+  readonly stand: Person;
+  readonly sit: Person;
+  /** Show the one or the other. */
+  pose(seated: boolean): void;
   vest: THREE.Mesh;
   sway: Sway;
   /** Customer.down as last drawn. */
@@ -251,8 +250,7 @@ interface Rider {
 }
 const passengers = new Map<number, Rider>();
 function sitDown(r: Rider, seated: boolean): void {
-  r.stand.root.visible = !seated;
-  r.sit.root.visible = seated;
+  r.pose(seated);
 }
 
 // Beacons: tall light columns on the stair foot, where the bow has to go, yellow at each destination aboard, green where
@@ -433,20 +431,38 @@ const tilt = new THREE.Quaternion();
 function makeCustomer(customer: Customer): Rider {
   const look: Look = customer.tourist ? 'tourist' : customer.id % 2 && !customer.bomoh ? 'woman' : 'man';
   const shirt = customer.bomoh ? new THREE.Color('#1d1c22') : new THREE.Color().setHSL(customer.shirt, 0.5, 0.42);
-  const [stand, sit] = [buildPerson(look, shirt, { seed: customer.id }), buildPerson(look, shirt, { seed: customer.id, sit: true })];
   const root = new THREE.Group();
-  const vest = vestMesh();
-  vest.position.y = -sit.trunk.position.y;
-  sit.trunk.add(vest);
-  if (customer.bomoh) for (const who of [stand, sit]) { // all in black, with a yellow sash, a white beard and a crocodile's tooth
-    const s = new Solid();
+  const figure = (sit: boolean): Person => {
+    const who = buildPerson(look, shirt, { seed: customer.id, sit });
+    root.add(who.root);
+    if (!customer.bomoh) return who;
+    const s = new Solid(); // all in black, with a yellow sash, a white beard and a crocodile's tooth
     s.tube([[-0.14, 0.43, 0.08], [0, 0.27, 0.135], [0.15, 0.06, 0.12]], [[0.04, 0.01], [0.045, 0.01], [0.04, 0.01]], '#e8b32c', 8);
     s.tube([[0, 0.63, 0.075], [0, 0.58, 0.1], [0, 0.5, 0.115]], [[0.055, 0.035], [0.045, 0.03], [0.012, 0.01]], '#efece4', 10);
     s.rod([0, 0.4, 0.13], [0, 0.34, 0.15], 0.014, 0.003, '#f3edda', 7);
     who.trunk.add(s.mesh());
-  }
-  root.add(stand.root, sit.root);
-  return { root, stand, sit, vest, sway: newSway() };
+    return who;
+  };
+  // Either figure is made when first asked for: a body takes longer than a frame has to spare.
+  let [up, down]: (Person | undefined)[] = [];
+  const vest = vestMesh();
+  return {
+    root, vest, sway: newSway(),
+    get stand() { return (up ??= figure(false)); },
+    get sit() {
+      if (!down) {
+        down = figure(true);
+        vest.position.y = -down.trunk.position.y;
+        down.trunk.add(vest);
+      }
+      return down;
+    },
+    pose(seated) {
+      (seated ? this.sit : this.stand).root.visible = true;
+      const other = seated ? up : down;
+      if (other) other.root.visible = false;
+    },
+  };
 }
 
 function recycleFar() {
@@ -728,12 +744,14 @@ function seatDown(rider: Rider, c: Customer, host: THREE.Object3D = boatGroup, b
   shaken(rider.sit, rider.sway, by, facing(seat), 0.8 + (c.id % 5) * 0.1);
 }
 
+/** How near a jetty its people are made, metres: they are drawn from 220, and walk off through the village. */
+const MET = 400;
 function syncPassengers() {
   const live = new Set<number>([...game.waiting, ...game.moving, ...game.aboard, ...game.overboard, ...traffic.taxis.flatMap((x) => x.crew)].map((c) => c.id));
   for (const [id, rider] of passengers) {
     if (!live.has(id)) {
       rider.root.removeFromParent();
-      rider.root.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+      rider.root.traverse((o) => { if (o instanceof THREE.Mesh && o !== rider.vest) o.geometry.dispose(); });
       passengers.delete(id);
     }
   }
@@ -747,7 +765,18 @@ function syncPassengers() {
   // Everyone not settled on the boat is somewhere in the world: standing at the
   // Tambing or walking a village/stair path. Parented to the scene so paths stay
   // straight.
-  for (const c of [...game.waiting, ...game.moving]) placeCustomer(ensure(c), c, game.elapsed);
+  // One new body a frame, and none for who is far off: they are not drawn there.
+  let made = false;
+  const ready = (c: Customer, ...near: [x: number, z: number][]): Rider | undefined => {
+    if (passengers.has(c.id)) return passengers.get(c.id);
+    if (made || near.every(([x, z]) => Math.hypot(x - camera.position.x, z - camera.position.z) > MET)) return;
+    made = true;
+    return ensure(c);
+  };
+  for (const c of [...game.waiting, ...game.moving]) {
+    const rider = ready(c, ...[c.from, c.to].map((d): [number, number] => [docks[d].pos[0], docks[d].pos[2]]));
+    if (rider) placeCustomer(rider, c, game.elapsed);
+  }
   for (const c of game.aboard) seatDown(ensure(c), c);
 
   for (const c of game.overboard) {
@@ -765,8 +794,10 @@ function syncPassengers() {
     if (frameTime > 0) stepGrip(g.grip, jolt(q, g.vel, vel, frameTime), frameTime);
     g.vel = [...vel];
     for (const c of x.crew) {
-      if (c.phase === 'aboard') seatDown(ensure(c), c, host, g.grip);
-      else placeCustomer(ensure(c), c, game.elapsed, host);
+      const rider = ready(c, [x.v.body.pos[0], x.v.body.pos[2]]);
+      if (!rider) continue;
+      if (c.phase === 'aboard') seatDown(rider, c, host, g.grip);
+      else placeCustomer(rider, c, game.elapsed, host);
     }
   });
 
@@ -1002,7 +1033,7 @@ function goals(): { deliver: Set<number>; pickup: Set<number> } {
   return { deliver: new Set(game.aboard.filter((c) => !touring(c)).map((c) => c.to)), pickup: new Set(game.waiting.map((c) => c.from)) };
 }
 
-// Maps: x right and z down like the scene seen from above. The minimap can rotate
+// Maps: north up, so the city (-x) is at the top and down river (-z) to the right. The minimap can rotate
 // so the boat's bow points up (centred on the boat, zoomed in); the big map is the
 // whole world, north up, with names.
 const mini = document.getElementById('minimap') as HTMLCanvasElement | null;
@@ -1010,8 +1041,9 @@ const bigCanvas = document.getElementById('bigmap-canvas') as HTMLCanvasElement 
 const ROT_KEY = 'water-taxi:maprot';
 let mapRotates = localStorage.getItem(ROT_KEY) === '1';
 const MINI_ZOOM = 2.6;
-/** What the maps show, metres from the middle: the river and the city's edge. */
-const MAP_REACH = WORLD_RADIUS * 1.12;
+/** What the phone's map shows, metres from the middle: the river from end to end and the city's edge; and the minimap, from the boat. */
+const [MAP_REACH, MINI_REACH] = [845, 480];
+const MAP_MIDDLE = [300, WORLD_CENTER[1]];
 let mapZoomed = false; // the phone's map: close in on the boat
 /** Where a spot on the phone's map is in the world, as last drawn. */
 /** Where the player is: in the air, on foot, or in the boat. */
@@ -1022,20 +1054,20 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
   if (!cv || !c) return;
   const half = cv.width / 2;
   const rotate = !big && mapRotates;
-  const near = big ? mapZoomed : rotate;
-  const zoom = near ? MINI_ZOOM : 1;
-  const k = (half / MAP_REACH) * zoom;
+  const near = big ? mapZoomed : true;
+  const zoom = big ? (mapZoomed ? MINI_ZOOM * 1.5 : 1) : rotate ? MINI_ZOOM : 1;
+  const k = (half / (big ? MAP_REACH : MINI_REACH)) * zoom;
   const [bx0, bz0] = self();
-  const [cx, cz] = near ? [bx0, bz0] : WORLD_CENTER;
+  const [cx, cz] = near ? [bx0, bz0] : MAP_MIDDLE;
   const yaw = bird?.yaw ?? (ashore ? ashore.yaw + axes(ashore) : null) ?? Math.atan2(2 * (boat.q[3] * boat.q[1] + boat.q[0] * boat.q[2]), 1 - 2 * (boat.q[1] * boat.q[1] + boat.q[0] * boat.q[0]));
   // Rotating the map by yaw + PI turns the bow to screen-up (see arrow below).
-  const phi = rotate ? yaw + Math.PI : 0;
+  const phi = rotate ? yaw + Math.PI : Math.PI / 2;
   const [cp, sp] = [Math.cos(phi), Math.sin(phi)];
   const at = (x: number, z: number): [number, number] => {
     const [dx, dz] = [(x - cx) * k, (z - cz) * k];
     return [half + dx * cp - dz * sp, half + dx * sp + dz * cp];
   };
-  if (big) mapPoint = (px, py) => [(px - half) / k + cx, (py - half) / k + cz]; // never rotated
+  if (big) mapPoint = (px, py) => [(py - half) / k + cx, (half - px) / k + cz]; // always north up
   const dot = (x: number, z: number, r: number, color: string) => {
     const [px, py] = at(x, z);
     c.fillStyle = color;
@@ -1063,6 +1095,18 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) c.lineTo(...at(x, z));
     c.fill();
   };
+  // Land all over, and the river laid on it, its island on that.
+  const LAND = '#5f7d58';
+  c.fillStyle = LAND;
+  c.fillRect(0, 0, cv.width, cv.height);
+  const shape = (ring: [number, number][], color: string) => {
+    c.fillStyle = color;
+    c.beginPath();
+    for (const [x, z] of ring) c.lineTo(...at(x, z));
+    c.fill();
+  };
+  shape(BANK, big ? '#1b3347' : '#24435a');
+  for (const ring of ISLES) shape(ring, LAND);
   area(QUAY.back - 200, QUAY.z0, QUAY.x, QUAY.z1, 'rgba(139, 152, 110, 0.9)');
   for (const w of CANALS) area(w.x1, w.z0, QUAY.x + 1, w.z1, big ? '#1b3347' : '#24435a');
   // The RIPAS bridge, the river's biggest landmark.
@@ -1092,11 +1136,12 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
   });
   /** Write a name on the big map from x, on the nearest free line, trying above and below in turn; with no room
    * near its place it is left out until one zooms in, unless it is `needed`. */
-  const write = (text: string, x: number, py: number, needed = true) => {
+  const write = (text: string, from: number, py: number, needed = true) => {
     const w = c.measureText(text).width;
+    const x = Math.max(6, Math.min(cv.width - w - 6, from));
     let y = py + 8;
     for (let k = 1; labels.some(([lx, ly, lw]) => Math.abs(ly - y) < 23 && x < lx + lw + 6 && lx < x + w + 6); k++) {
-      if (!needed && k > 26) return;
+      if (!needed && k > 9) return;
       y = py + 8 + (k % 2 ? -4 : 4) * Math.ceil(k / 2);
     }
     labels.push([x, y, w]);
@@ -1127,7 +1172,7 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
       c.font = '600 23px system-ui';
       // Names go on the water side of their jetty, nudged past any already written.
       const text = `${d.name.replace(/^Kg /, '')}${n ? ` (${n})` : ''}`;
-      write(text, Math.sin(d.yaw) < -0.5 ? px - 13 - c.measureText(text).width : px + 13, py, want || mapZoomed);
+      write(text, Math.cos(d.yaw) > 0.5 ? px - 13 - c.measureText(text).width : px + 13, py, want || mapZoomed);
     }
     if (big && want) {
       c.strokeStyle = 'rgba(255,210,63,0.6)';
@@ -1196,7 +1241,7 @@ function drawMap(cv: HTMLCanvasElement | null, big: boolean) {
     });
   }
   for (const r of [...remoteBoats.values(), ...rivals]) dot(r.pose.pos[0], r.pose.pos[2], big ? 4 : 2.5, '#ff8a5c');
-  const a = rotate ? Math.PI : yaw;
+  const a = yaw - phi;
   c.fillStyle = '#fff';
   c.beginPath();
   const s = big ? 1.6 : 1;
@@ -3049,7 +3094,7 @@ const netHandlers: NetHandlers = {
 // --- Saved position --------------------------------------------------------
 // The boat's last pose is remembered in localStorage and restored on join, so a
 // page reload drops you back where you left off.
-const POSE_KEY = 'water-taxi:pose';
+const POSE_KEY = 'water-taxi:pose2'; // 2: the river as it is in life; a place kept from before it may be on land
 function savedPose(): SpawnPose | null {
   try {
     const raw = localStorage.getItem(POSE_KEY);
@@ -3490,8 +3535,8 @@ function markMap(e: MouseEvent): void {
   const box = bigCanvas.getBoundingClientRect();
   const scale = bigCanvas.width / box.width;
   const [x, z] = mapPoint((e.clientX - box.left) * scale, (e.clientY - box.top) * scale);
-  const [x1] = mapPoint((e.clientX - box.left + 16) * scale, 0);
-  const reach = x1 - x; // a fingertip, in metres
+  const [, z1] = mapPoint((e.clientX - box.left + 16) * scale, 0);
+  const reach = Math.abs(z1 - z); // a fingertip, in metres
   const near = <T extends { x: number; z: number }>(list: T[]): T | undefined =>
     list.map((q) => ({ q, d: Math.hypot(q.x - x, q.z - z) })).filter((o) => o.d < reach).sort((a, b) => a.d - b.d)[0]?.q;
   const old = near(waypoints);
@@ -5893,10 +5938,10 @@ function frame() {
   engineAngle += ((ashore || bird || fishing.on ? 0 : steer) * BOAT.maxSteer - engineAngle) * (1 - Math.exp(-dt * 12));
   taxi.engine.rotation.y = engineAngle;
   floatMoored((x, z) => waterAt(x, z, sea, wake, 0).height, bird?.x ?? boat.pos[0], bird?.z ?? boat.pos[2], camera, isLight() ? 130 : 420);
-  for (const d of debris) {
-    d.mesh.position.set(d.body.pos[0], d.body.pos[1], d.body.pos[2]);
-    d.mesh.quaternion.set(d.body.q[0], d.body.q[1], d.body.q[2], d.body.q[3]);
-  }
+  debris.forEach(({ body: { pos, q } }, i) => {
+    flotsam[i % flotsam.length].setMatrixAt(Math.floor(i / flotsam.length), pieceAt.makeRotationFromQuaternion(pieceTurn.set(q[0], q[1], q[2], q[3])).setPosition(pos[0], pos[1], pos[2]));
+  });
+  for (const mesh of flotsam) mesh.instanceMatrix.needsUpdate = true;
   recycleFar();
   frameTime = dt;
   listen(dt);

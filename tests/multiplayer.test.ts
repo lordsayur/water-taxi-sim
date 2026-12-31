@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BOAT_CONTACT, World, boatState, type WorldSnapshot } from '../shared/world';
 import { DOCKS } from '../shared/docks';
 import { SNAPSHOT_HZ } from '../shared/net';
-import { WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
+import { onRiver } from '../shared/islands';
 
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -156,10 +156,10 @@ test('setPose never drops a boat onto another boat', () => {
   const world = new World();
   const a = world.addPlayer();
   const b = world.addPlayer();
-  world.setPose(a.id, { x: 50, z: 60, yaw: 0 });
+  world.setPose(a.id, { x: -230, z: 60, yaw: 0 });
   const before = [...a.boat.pos];
-  assert.equal(world.setPose(b.id, { x: 50, z: 60, yaw: 0 }), true);
-  assert.ok(Math.hypot(b.boat.pos[0] - 50, b.boat.pos[2] - 60) >= BOAT_CONTACT, 'nudged clear of the other boat');
+  assert.equal(world.setPose(b.id, { x: -230, z: 60, yaw: 0 }), true);
+  assert.ok(Math.hypot(b.boat.pos[0] + 230, b.boat.pos[2] - 60) >= BOAT_CONTACT, 'nudged clear of the other boat');
   assert.deepEqual(a.boat.pos, before, 'the other boat is untouched');
 });
 
@@ -167,15 +167,15 @@ test('setPose keeps a boat inside the world', () => {
   const world = new World();
   const p = world.addPlayer();
   world.setPose(p.id, { x: 1e6, z: 0, yaw: 0 });
-  assert.ok(Math.hypot(p.boat.pos[0] - WORLD_CENTER[0], p.boat.pos[2] - WORLD_CENTER[1]) <= WORLD_RADIUS);
+  assert.ok(onRiver(p.boat.pos[0], p.boat.pos[2]), `${p.boat.pos}`);
 });
 
 test('a restored pose survives into the next snapshot', () => {
   const world = new World();
   const p = world.addPlayer();
-  world.setPose(p.id, { x: 30, z: 40, yaw: 0 });
+  world.setPose(p.id, { x: -230, z: 40, yaw: 0 });
   const snap = world.snapshot();
   const me = snap.players.find((q) => q.id === p.id)!;
-  assert.equal(me.boat.x, 30);
+  assert.equal(me.boat.x, -230);
   assert.equal(me.boat.z, 40);
 });

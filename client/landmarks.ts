@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { NO_REFLECT } from './ocean';
 import { addCity } from './city';
 import { MOSQUE, cityPalms } from '../shared/city';
-import { ISLANDS, QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS } from '../shared/islands';
+import { BANK, ENDS, ISLES, SIBUNGOR, outward, shoreAt } from '../shared/shore';
+import { ISLANDS, QUAY, RIPAS, RIPAS_PIERS, inCity, landHeight } from '../shared/islands';
 import { buildJongBatu } from './jongBatu';
 import { COCONUTS, COOP, FIRE, HOME_TREES, ISLET, blocked, ISLET_PROFILE, isletY, YARD, toWorld } from '../shared/home';
-import { DECK_Y } from '../shared/prefabs';
 import { TOURS } from '../shared/tours';
 import { addMonkeys, type Perch } from './monkeys';
-import { Solid, type V } from './solid';
+import { Solid, still, type V } from './solid';
 import { GRASS, GREENS, lawn, leafy, sways, town } from './weather';
 
 // Everything around the villages: the river's banks and their forested hills, the mangrove
@@ -59,11 +59,11 @@ function mangroveGeometry(far = false): THREE.BufferGeometry {
 }
 
 /** A clump of rainforest canopy for the far hills: crowns only, few triangles. */
-function canopyGeometry(far = false): THREE.BufferGeometry {
+function canopyGeometry(far = false, detail?: number): THREE.BufferGeometry {
   const s = new Solid();
   for (let k = 0; k < 4; k++) {
     const r = 1.5 + (k % 3) * 0.35;
-    const g = lump(r, far ? k % 2 : 2);
+    const g = lump(r, detail ?? (far ? k % 2 : 2));
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const n = 0.8 + 0.34 * Math.abs(Math.sin(p.getX(i) * 6.1 + p.getY(i) * 4.3 + p.getZ(i) * 5.7 + k));
@@ -123,111 +123,142 @@ const UP = new THREE.Vector3(0, 1, 0);
 const poseOf = (t: Tree, m: THREE.Matrix4): THREE.Matrix4 =>
   m.compose(new THREE.Vector3(t.x, t.y, t.z), new THREE.Quaternion().setFromAxisAngle(UP, t.r), new THREE.Vector3(t.s, t.s * (0.85 + 0.3 * ((t.r * 7) % 1)), t.s));
 
-/** Instanced trees, in square batches so the ones behind the camera are culled. */
-function plant(scene: THREE.Scene, make: (far?: boolean) => THREE.BufferGeometry, trees: Tree[], cast: boolean, near: THREE.Material = RAGGED): void {
-  const [geo, farGeo] = [make(), make(true)];
-  const batches = new Map<string, Tree[]>();
-  for (const t of trees) {
-    const k = `${Math.floor(t.x / 170)}|${Math.floor(t.z / 170)}`;
-    batches.set(k, [...(batches.get(k) ?? []), t]);
+/** Trees as one instanced mesh. */
+function grove(geo: THREE.BufferGeometry, material: THREE.Material, list: Tree[], cast = false): THREE.InstancedMesh {
+  const [m, tint, im] = [new THREE.Matrix4(), new THREE.Color(), new THREE.InstancedMesh(geo, material, list.length)];
+  list.forEach((t, i) => {
+    im.setMatrixAt(i, poseOf(t, m));
+    const v = 0.8 + 0.45 * ((t.r * 13) % 1);
+    im.setColorAt(i, tint.setRGB(v, v, v * 0.92));
+  });
+  im.castShadow = im.receiveShadow = cast;
+  im.computeBoundingSphere();
+  return im;
+}
+/** One of `levels`, each from so far off, measured from `mid`; the meshes themselves are in the world's axes. */
+function levelled(mid: THREE.Vector3, levels: [THREE.Object3D, number][]): THREE.LOD {
+  const lod = new THREE.LOD();
+  lod.position.copy(mid);
+  for (const [o, from] of levels) {
+    o.position.copy(mid).negate();
+    lod.addLevel(o, from, 0.05);
   }
-  const [m, tint] = [new THREE.Matrix4(), new THREE.Color()];
-  for (const list of batches.values()) {
-    const im = new THREE.InstancedMesh(geo, near, list.length);
-    list.forEach((t, i) => {
-      im.setMatrixAt(i, poseOf(t, m));
-      const v = 0.8 + 0.45 * ((t.r * 13) % 1);
-      im.setColorAt(i, tint.setRGB(v, v, v * 0.92));
-    });
-    const far = new THREE.InstancedMesh(farGeo, LEAFY, list.length);
-    far.instanceMatrix = im.instanceMatrix;
-    far.instanceColor = im.instanceColor;
-    // The LOD measures from its own position, so it stands at the batch's middle and its
-    // meshes shift back.
-    im.computeBoundingSphere();
-    const lod = new THREE.LOD();
-    lod.position.copy(im.boundingSphere!.center);
-    for (const [mesh, from] of [[im, 0], [far, FAR_TREES + im.boundingSphere!.radius]] as const) {
-      mesh.castShadow = mesh.receiveShadow = cast;
-      mesh.computeBoundingSphere();
-      mesh.position.copy(lod.position).negate();
-      lod.addLevel(mesh, from, 0.05);
+  return lod;
+}
+function squares(trees: Tree[], size: number): Tree[][] {
+  const out = new Map<string, Tree[]>();
+  for (const t of trees) {
+    const k = `${Math.floor(t.x / size)}|${Math.floor(t.z / size)}`;
+    if (!out.has(k)) out.set(k, []);
+    out.get(k)!.push(t);
+  }
+  return [...out.values()];
+}
+
+/** Side of the squares trees are drawn in, so the ones behind the camera are culled: near by, and from afar, metres. */
+const [GROVE, FOREST] = [170, 340];
+/** Every tree there is. A forest far off is two draws, plain crowns and palms, however many kinds and groves are in it. */
+function plant(scene: THREE.Scene, { mangrove, canopy, palm }: Trees): void {
+  const kinds = [
+    { of: new Set(mangrove), make: mangroveGeometry, cast: true, near: RAGGED },
+    { of: new Set(canopy), make: canopyGeometry, cast: false, near: RAGGED },
+    { of: new Set(palm), make: palmGeometry, cast: true, near: LEAFY },
+  ].map((k) => ({ ...k, geo: k.make(), far: k.make(true) }));
+  const [crown, palms] = [canopyGeometry(true, 0), kinds[2].far];
+  for (const all of squares([...mangrove, ...canopy, ...palm], FOREST)) {
+    const [near, far] = [new THREE.Group(), new THREE.Group()];
+    for (const { of, geo, far: plain, cast, near: look } of kinds) for (const list of squares(all.filter((t) => of.has(t)), GROVE)) {
+      const im = grove(geo, look, list, cast);
+      const coarse = new THREE.InstancedMesh(plain, LEAFY, list.length);
+      Object.assign(coarse, { instanceMatrix: im.instanceMatrix, instanceColor: im.instanceColor, castShadow: cast, receiveShadow: cast });
+      coarse.computeBoundingSphere();
+      const { center, radius } = im.boundingSphere!;
+      near.add(levelled(center, [[im, 0], [coarse, FAR_TREES + radius]]));
     }
-    scene.add(lod);
+    // A mangrove's crown stands on its roots, the canopy's on the ground.
+    const crowns = all.filter((t) => !kinds[2].of.has(t)).map((t) => (kinds[0].of.has(t) ? { ...t, y: t.y + 2.9 * t.s, s: t.s * 0.9 } : t));
+    const tall = all.filter((t) => kinds[2].of.has(t));
+    if (crowns.length) far.add(grove(crown, LEAFY, crowns));
+    if (tall.length) far.add(grove(palms, LEAFY, tall));
+    const { center, radius } = new THREE.Box3().setFromPoints(all.map((t) => new THREE.Vector3(t.x, t.y, t.z))).getBoundingSphere(new THREE.Sphere());
+    scene.add(levelled(center, [[near, 0], [far, FAR_TREES + 50 + radius]]));
   }
 }
 
 // --- land --------------------------------------------------------------------
 
-const BANK = WORLD_RADIUS + 14; // where the shore starts, from the world's centre
-/** The city side: the mosque's direction from the world's centre, where hills give way. */
-const cityAngle = Math.atan2(MOSQUE.z - WORLD_CENTER[1], MOSQUE.x - WORLD_CENTER[0]);
-const cityness = (a: number) => Math.exp(-((Math.atan2(Math.sin(a - cityAngle), Math.cos(a - cityAngle)) / 0.26) ** 2));
+/** Side of a piece of ground, and of the squares they are drawn in; and how far in from the water there is any, metres. */
+const [TILE, PLOT, INLAND] = [12, 480, 190];
+/** Where there is land worth drawing: behind the banks, and round the city. */
+const seen = (x: number, z: number, d: number): boolean => d < INLAND || (x > QUAY.back - 170 && x < QUAY.x && z > QUAY.z0 - 170 && z < QUAY.z1 + 170);
 
-function hillHeight(a: number, d: number): number {
-  // d = metres inland. Low bank, then ridges that never repeat around the ring.
-  const ridge = 34 + 17 * Math.sin(a * 3 + 1) + 13 * Math.sin(a * 7 + 2.2) + 8 * Math.sin(a * 17) + 4 * Math.sin(a * 41 + d * 0.05);
-  const k = Math.min(1, Math.max(0, (d - 14) / 130));
-  const h = ridge * k * k * (3 - 2 * k) + 5 * Math.sin(a * 60 + d * 0.11) * k;
-  return 0.9 + h * (1 - 0.82 * cityness(a));
-}
-
-/** Whether the city's flat ground (client/city.ts) covers a point, `inset` metres in from its sides. */
-const inCity = (x: number, z: number, inset = 0) => x < QUAY.x + 50 && x > QUAY.back + inset * 2 && z > QUAY.z0 + inset && z < QUAY.z1 - inset;
-
-/** How high the land stands, 0 over the river: for whoever flies there. */
-export function landHeight(x: number, z: number): number {
-  if (inCity(x, z)) return x < QUAY.x ? DECK_Y : 0;
-  const [dx, dz] = [x - WORLD_CENTER[0], z - WORLD_CENTER[1]];
-  const d = Math.hypot(dx, dz) - BANK;
-  return d < 0 ? 0 : hillHeight(Math.atan2(dz, dx), d) * (d > 200 ? 0.5 : 1);
-}
-
+/** The banks and the hills behind them, over the field of shared/shore.ts, and what grows there. */
 function land(scene: THREE.Scene, trees: Trees): void {
-  const [N, rows] = [260, [-10, 0, 8, 26, 50, 80, 115, 150, 200, 300]];
-  const [pos, col, idx]: [number[], number[], number[]] = [[], [], []];
   const r = rand(21);
-  const c = new THREE.Color();
-  for (let i = 0; i <= N; i++) {
-    const a = (i / N) * Math.PI * 2;
-    rows.forEach((d, j) => {
-      let y = j === 0 ? -2.5 : j === 1 ? 0.35 : hillHeight(a, d) * (d > 200 ? 0.5 : 1);
-      const rad = BANK + d + (j === 1 ? 5 * Math.sin(a * 23) + 3 * Math.sin(a * 51) : 0);
-      const [x, z] = [WORLD_CENTER[0] + Math.cos(a) * rad, WORLD_CENTER[1] + Math.sin(a) * rad];
-      if (inCity(x, z, 14)) y = -5; // under the city's own ground, and out of its canal
-      else if (inCity(x, z)) y = Math.min(y, 1.6);
-      pos.push(x, y, z);
-      c.set(j < 2 ? '#5d5038' : GREENS[Math.floor(r() * 5)]).multiplyScalar(0.75 + 0.35 * r());
-      col.push(c.r, c.g, c.b);
-      if (i < N && j < rows.length - 1) {
-        const p = i * rows.length + j;
-        const q = p + rows.length;
-        idx.push(p, p + 1, q, q, p + 1, q + 1);
-      }
-    });
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
+  const [x0, x1, z0, z1] = [QUAY.back - 180, 1300, ENDS.z0 - 420, ENDS.z1 + 400];
+  const height = (x: number, z: number): number => (inCity(x, z, 14) ? -5 : inCity(x, z) ? Math.min(landHeight(x, z), 1.6) : landHeight(x, z)); // under the city's own ground, and out of its canals
   const ground = leafy(false);
   ground.side = THREE.DoubleSide;
-  scene.add(new THREE.Mesh(g, ground));
+  const [c, n] = [new THREE.Color(), new THREE.Vector3()];
+  for (let px = x0; px < x1; px += PLOT) for (let pz = z0; pz < z1; pz += PLOT) {
+    const [pos, normal, col, idx]: number[][] = [[], [], [], []];
+    const at = new Map<number, number>();
+    const side = PLOT / TILE;
+    const vert = (i: number, j: number): number => {
+      const key = i * 100 + j;
+      const had = at.get(key);
+      if (had !== undefined) return had;
+      const [x, z] = [px + i * TILE, pz + j * TILE];
+      const y = height(x, z);
+      pos.push(x, y, z);
+      normal.push(...n.set(height(x - 3, z) - height(x + 3, z), 6, height(x, z - 3) - height(x, z + 3)).normalize().toArray());
+      // The same speckle whichever square asks for the corner they share.
+      const speck = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
+      c.set(y < 0.7 ? '#5d5038' : GREENS[Math.floor(speck * 5)]).multiplyScalar(0.75 + 0.35 * ((speck * 97) % 1));
+      col.push(c.r, c.g, c.b);
+      at.set(key, pos.length / 3 - 1);
+      return pos.length / 3 - 1;
+    };
+    for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
+      const [x, z] = [px + (i + 0.5) * TILE, pz + (j + 0.5) * TILE];
+      const d = -shoreAt(x, z);
+      if (d < -TILE || !seen(x, z, d)) continue;
+      const [a, b, e, f] = [vert(i, j), vert(i, j + 1), vert(i + 1, j), vert(i + 1, j + 1)];
+      idx.push(a, b, e, e, b, f);
+    }
+    if (!idx.length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    scene.add(new THREE.Mesh(g, ground));
+  }
 
-  // Rainforest: a mangrove hem at the waterline, bigger crowns up the slopes, palms between.
-  const HEM = 620;
-  for (let i = 0; i < 3200; i++) {
-    const a = r() * Math.PI * 2;
-    if (r() < cityness(a) * 0.93) continue;
-    const hem = i < HEM;
-    const d = hem ? 1 + r() * 8 : 8 + r() ** 1.2 * 150;
-    const rad = BANK + d;
-    const t = { x: WORLD_CENTER[0] + Math.cos(a) * rad, y: 0.2, z: WORLD_CENTER[1] + Math.sin(a) * rad, s: 1.1 + r() * 0.9, r: r() * 6.28 };
-    if (Math.abs(t.x - RIPAS.x) < 16 || inCity(t.x, t.z, -7)) continue; // the road comes ashore here
-    if (!hem) Object.assign(t, { y: hillHeight(a, d) + 0.6, s: 2 + r() * 1.9 });
-    if (r() < 0.09) trees.palm.push({ ...t, y: t.y + 0.5, s: hem ? 1.1 : 1.7 });
-    else (hem ? trees.mangrove : trees.canopy).push(t);
+  const clear = (x: number, z: number) => inCity(x, z, -7) || (x < QUAY.x + 40 && z > QUAY.z0 && z < QUAY.z1) || (Math.abs(x - RIPAS.x) < 16 && Math.abs(z - RIPAS.pylonZ) < RIPAS.half + 60); // the road comes ashore here
+  // A mangrove hem at the waterline, with a palm here and there.
+  for (const ring of [BANK, ...ISLES]) ring.forEach(([ax, az], i) => {
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    const long = Math.hypot(bx - ax, bz - az);
+    for (let k = r(); k < long / 5.5; k++) {
+      const [u, d] = [(k * 5.5) / long, 1 + r() * 8];
+      const [ex, ez] = [ax + (bx - ax) * u, az + (bz - az) * u];
+      const [ox, oz] = outward(ex, ez);
+      const t = { x: ex - ox * d, y: 0.2, z: ez - oz * d, s: 1.1 + r() * 0.9, r: r() * 6.28 };
+      if (t.z < z0 + 30 || t.z > z1 - 30 || clear(t.x, t.z) || shoreAt(t.x, t.z) > -0.5) continue;
+      if (r() < 0.09) trees.palm.push({ ...t, y: t.y + 0.5 });
+      else trees.mangrove.push(t);
+    }
+  });
+  // Rainforest up the slopes, thinner the further from the water it is seen; Sibungor is mangrove right across.
+  const STEP = 13;
+  for (let x = x0; x < x1; x += STEP) for (let z = z0; z < z1; z += STEP) {
+    const [tx, tz] = [x + r() * STEP, z + r() * STEP];
+    const d = -shoreAt(tx, tz);
+    const [keep, spin, size] = [r(), r() * 6.28, r()];
+    if (d < 9 || !seen(tx, tz, d) || clear(tx, tz)) continue;
+    if (Math.hypot(tx - SIBUNGOR.x, tz - SIBUNGOR.z) < 130) trees.mangrove.push({ x: tx, y: 0.5, z: tz, s: 1.6 + size, r: spin });
+    else if (keep < 1 - Math.min(d, INLAND) / 260) (size < 0.09 ? trees.palm : trees.canopy).push({ x: tx, y: height(tx, tz) + 0.6, z: tz, s: size < 0.09 ? 1.7 : 2 + size * 1.9, r: spin });
   }
 }
 
@@ -329,7 +360,7 @@ function perches(trees: Tree[]): Perch[][] {
   const geo = mangroveGeometry();
   const ray = new THREE.Raycaster();
   const stop = TOURS.flatMap((t) => t.stops).find((s) => s.name.includes('monkeys'))!;
-  return [[ISLANDS[0], stop], [ISLANDS[4], { x: 0, z: 0 }], [ISLANDS[5], { x: 200, z: 0 }]].map(([isle, from]) => {
+  return [[ISLANDS[0], stop], [ISLANDS[2], { x: 205, z: 560 }], [ISLANDS[3], { x: 160, z: -260 }]].map(([isle, from]) => {
     const crowns = trees.filter((t) => Math.hypot(t.x - isle.x, t.z - isle.z) < ISLANDS[0].r * 2).map((t) => {
       const crown = new THREE.Mesh(geo);
       poseOf(t, crown.matrixWorld);
@@ -459,16 +490,16 @@ export function buildRipas(): THREE.Group {
 
 /** Add everything beyond the villages. The answer moves the monkeys, called every frame. */
 export function addLandmarks(scene: THREE.Scene): ReturnType<typeof addMonkeys> {
+  const had = scene.children.length;
   const trees: Trees = { mangrove: [], palm: [], canopy: [] };
   land(scene, trees);
   trees.palm.push(...cityPalms());
   islets(scene, trees);
-  plant(scene, mangroveGeometry, trees.mangrove, true);
-  plant(scene, canopyGeometry, trees.canopy, false);
-  plant(scene, palmGeometry, trees.palm, true, LEAFY);
+  plant(scene, trees);
   mosque(scene);
   addCity(scene);
   scene.add(buildRipas(), buildJongBatu());
+  scene.children.slice(had).forEach(still);
   return addMonkeys(scene, perches(trees.mangrove));
 }
 

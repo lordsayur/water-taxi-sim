@@ -17,6 +17,8 @@ export const UNSEEN_BONUS = 1500;
  * and what each is worth, and all of them at the first try, sen. */
 export const PORTRAIT = { asks: 0.5, want: 3, tries: 6, sen: 400, perfect: 800 };
 
+/** The water in the middle of the villages. */
+const HEART = { name: 'the heart of Kampong Ayer', x: -28, z: 8, r: 16 };
 export const TOURS: Tour[] = [
   {
     name: 'City waterfront tour',
@@ -29,23 +31,23 @@ export const TOURS: Tour[] = [
   {
     name: 'Kampong Ayer tour',
     stops: [
-      { name: 'the open river', x: -170, z: -120, r: 18 },
-      { name: "the houses of Kg Setia 'A'", x: -60, z: -60, r: 16 },
-      { name: 'the heart of Kampong Ayer', x: 0, z: 0, r: 16 },
+      { name: 'the houses of Kg Lurong Sikuna', x: -212, z: -80, r: 18 },
+      { name: 'the houses of Kg Saba', x: -90, z: -285, r: 16 },
+      HEART,
     ],
   },
   {
     name: 'Monkeys and bridge tour',
     stops: [
-      { name: 'proboscis monkeys in the mangroves', x: 50, z: -140, r: 16 },
-      { name: 'the RIPAS bridge', x: 255, z: -20, r: 18 },
-      { name: 'the heart of Kampong Ayer', x: 0, z: 0, r: 16 },
+      { name: 'the RIPAS bridge', x: 118, z: -275, r: 18 },
+      { name: 'proboscis monkeys in the mangroves', x: 372, z: -735, r: 16 },
+      HEART,
     ],
   },
   {
     name: 'Legend of Jong Batu tour',
     stops: [
-      { name: 'the heart of Kampong Ayer', x: 0, z: 0, r: 16 },
+      HEART,
       { name: 'Jong Batu', ...JONG_BATU_VIEW, r: 16 },
     ],
   },
@@ -53,7 +55,7 @@ export const TOURS: Tour[] = [
     name: 'Mangrove and crocodile tour',
     stops: [
       { name: 'Si Buaya, the crocodile of Paya Bakau', ...SWAMP, r: 18, wild: true },
-      { name: 'proboscis monkeys in the mangroves', x: 50, z: -140, r: 16 },
+      { name: 'proboscis monkeys in the mangroves', x: 372, z: -735, r: 16 },
     ],
   },
 ];

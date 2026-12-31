@@ -195,8 +195,8 @@ export interface Taxi {
 
 /** Name, pace in m/s, engine (see BoatInput), greed, and the dock each starts the day at. */
 const TAXIS: [name: string, pace: number, power: number, greed: number, dock: number][] = [
-  ['Pak Tuah', 9.5, 1, 0, 1], ['Awang Leman', 10.5, 1.2, 0.4, 5], ['Dayang Nor', 10, 1, 0.2, 12],
-  ['Bang Mail', 12, 1.5, 1, 7], ['Acil Piah', 9.5, 1, 0.1, 9], ['Si Buyung', 12.5, 1.5, 1, 15],
+  ['Pak Tuah', 9.5, 1, 0, 1], ['Awang Leman', 10.5, 1.2, 0.4, 5], ['Dayang Nor', 10, 1, 0.2, 20],
+  ['Bang Mail', 12, 1.5, 1, 9], ['Acil Piah', 9.5, 1, 0.1, 17], ['Si Buyung', 12.5, 1.5, 1, 24],
 ];
 export const TAXI_NAMES = TAXIS.map(([name]) => name);
 const TAXI_SEATS = 3;
@@ -210,13 +210,13 @@ const off = (d: Dock, t: number): Point => [d.pos[0] + Math.sin(d.yaw) * t, d.po
 // --- the rest ------------------------------------------------------------------------------
 
 /** Anchored, and which way they face. */
-const FISHERS: [number, number, number][] = [[-150, -72, 0.6], [36, -134, 2.4], [-90, 124, -1.2], [231, 112, 1.9], [40, -206, 0.2], [-186, 174, -2.6]];
-const BEAT: Point[] = [[-255, -20], [-252, 150], [-150, 230], [40, 328], [250, 322], [252, 110], [165, -45], [0, 5], [-110, -95]];
-const CRUISE: Point[] = [[-215, -185], [-140, -165], [-60, -255], [20, -300], [120, -312], [190, -290], [200, -350], [100, -385], [-20, -365], [-120, -300], [-190, -240]];
+const FISHERS: [number, number, number][] = [[-208, 62, 0.6], [-20, 330, 2.4], [40, -345, -1.2], [246, -276, 1.9], [398, -478, 0.2], [170, 560, -2.6]];
+const BEAT: Point[] = [[-255, -20], [-252, 150], [-170, 262], [-20, 345], [85, 375], [-20, 330], [-60, 140], [-28, 8], [-136, -20], [-136, -170], [-40, -310], [190, -270], [345, -300], [60, -340], [-225, -190]];
+const CRUISE: Point[] = [[420, -443], [500, -441], [560, -455], [610, -485], [655, -530], [650, -590], [600, -636], [520, -640], [440, -620], [404, -560], [394, -490]];
 /** Where the fire boat lies, and which way she faces. */
-const FIRE_STATION: { at: Point; yaw: number } = { at: [-262, -186], yaw: 1.2 };
+const FIRE_STATION: { at: Point; yaw: number } = { at: [-258, -170], yaw: 1.2 };
 /** The regatta crew's run: from where they rest, down the city front past Yayasan, round and back. */
-const PRACTICE: Point[] = [[-185, -165], [-232, -115], [-248, -40], [-250, 40], [-248, 120], [-240, 180], [-215, 232], [-188, 222], [-196, 192], [-238, 150], [-246, 80], [-246, 0], [-240, -80], [-205, -125]];
+const PRACTICE: Point[] = [[-212, -180], [-232, -115], [-248, -40], [-250, 40], [-248, 120], [-240, 180], [-215, 232], [-188, 222], [-196, 192], [-238, 150], [-246, 80], [-246, 0], [-240, -80], [-205, -125]];
 const REST_YAW = -0.95;
 /** Metres a second they paddle at, their push (they train: more than HULLS.regatta.paddled), and seconds they rest between runs. */
 const PADDLE = { speed: 6.5, power: 0.8, first: 45, rest: 180 };

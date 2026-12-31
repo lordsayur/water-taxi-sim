@@ -1,5 +1,19 @@
 [
   {
+    "version": "1.16.0",
+    "date": "2026-12-31",
+    "title": "The real Kampong Ayer",
+    "notes": [
+      "The river is the real one now. Its banks, bends and Pulau Sibungor follow the map of Bandar Seri Begawan, and the villages stand where they do in life.",
+      "More villages to visit: 25 village stairs, up from 11, with new ones such as Kg Tarap Bau, Kg Sungai Pandan and Kg Pekan Lama.",
+      "Mangroves and forest grow along the banks, and the Sungai Kedayan and Sungai Kianggeh still run up into the city.",
+      "The map on your phone has north at the top, with the city above the river, as on any map.",
+      "Your house has moved to a new islet on the river, with everything you own in it. Your boat starts beside it once, because the old places are gone.",
+      "Smoother: far forests and driftwood are cheaper to draw, and new customers no longer make the picture stutter as much.",
+      "New race routes along the new river. River shape from OpenStreetMap, © OpenStreetMap contributors."
+    ]
+  },
+  {
     "version": "1.15.0",
     "date": "2026-12-30",
     "title": "Arcade mode, river gossip and a clear view",

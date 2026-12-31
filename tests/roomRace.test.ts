@@ -51,7 +51,7 @@ test('a race in a friends room: called by the host, joined, started together and
     assert.notEqual(boat(other.id).hull, HULLS.regatta.shape);
     // A late look must not swap the lent boat, nor may a racer jump ahead.
     guest.receive('look', lookOf(newRig()));
-    guest.receive('spawn', { x: 552, z: -140, yaw: Math.PI });
+    guest.receive('spawn', { x: -236, z: -120, yaw: Math.PI });
     guest.receive('enter', true);
     assert.equal(boat(guest.id).hull, HULLS.regatta.shape);
     assert.ok(boat(guest.id).pos[2] > 100);

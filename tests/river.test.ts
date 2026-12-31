@@ -162,7 +162,7 @@ test('the regatta crew rests, practises down the city front and comes back', () 
 });
 
 test('out of fuel: the launch comes and tows to a station, from anywhere', () => {
-  for (const at of [[0, 0], [428, 0], [-335, -110], [172, 400], [190, -290]] as Point[]) {
+  for (const at of [[-28, 8], [851, -580], [-335, -110], [180, 399], [400, -480]] as Point[]) {
     const { me, s, up } = towedFrom(at, 'fuel');
     assert.equal(serviceAt(me.pos[0], me.pos[2], 0)?.kind, 'fuel', `from ${at}: left at ${me.pos.map(Math.round)} after ${s.toFixed(0)} s`);
     assert.ok(s < 120 && up > 0.7, `from ${at}: ${s.toFixed(0)} s, up ${up.toFixed(2)}`);
@@ -171,7 +171,7 @@ test('out of fuel: the launch comes and tows to a station, from anywhere', () =>
 
 test('damaged: any boat is towed to a workshop, upright and quickly', () => {
   assert.equal(soundness(HOLED), 1);
-  for (const [at, hull] of [[[0, 0], 'temuai'], [[-110, -95], 'racer'], [[300, -100], 'plank'], [[-335, -110], 'temuai'], [[172, 400], 'racer']] as [Point, HullKey][]) {
+  for (const [at, hull] of [[[-28, 8], 'temuai'], [[-135, -95], 'racer'], [[60, -330], 'plank'], [[-335, -110], 'temuai'], [[180, 399], 'racer']] as [Point, HullKey][]) {
     const { me, s, up } = towedFrom(at, 'workshop', hull);
     assert.equal(serviceAt(me.pos[0], me.pos[2], 0)?.kind, 'workshop', `from ${at}`);
     assert.ok(s < 120 && up > 0.6, `${hull} from ${at}: ${s.toFixed(0)} s, up ${up.toFixed(2)}`);
@@ -184,7 +184,7 @@ test('capsized: the launch comes and turns her upright where she lies', () => {
     const me = createBoat([-60, 0, 20], 0.7);
     const [x, y, z, w] = me.q;
     me.q = [y, -x, w, -z]; // half a turn about her length
-    assert.ok(isCapsized(me) && callTow(t, [-60, 20], help));
+    assert.ok(isCapsized(me) && callTow(t, [-28, 8], help));
     const dt = 1 / 120;
     let [s, seen] = [0, false];
     for (; t.tow && t.tow.phase !== 'done' && s < 200; s += dt) {

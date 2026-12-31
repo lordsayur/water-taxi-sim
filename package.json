@@ -15,7 +15,7 @@
     "build-storybook": "storybook build --quiet",
     "assets:models": "${BLENDER:-blender} --background --factory-startup --python tools/export_models.py && python3 tools/measure_models.py",
     "assets:world": "${BLENDER:-blender} --background --factory-startup --python tools/export_world.py && node tools/compress_village.mjs",
-    "assets:scenes": "${BLENDER:-blender} --background --factory-startup --python tools/export_scenes.py",
+    "assets:scenes": "${BLENDER:-blender} --background --factory-startup --python tools/export_scenes.py && node tools/compress_village.mjs client/assets/scenes/*.glb",
     "assets:scene": "${BLENDER:-blender} --background --factory-startup --python tools/export_scene.py",
     "assets:relink": "${BLENDER:-blender} --background --factory-startup --python tools/relink_tiers.py",
     "assets": "npm run assets:models && npm run assets:world && npm run assets:scenes && npm run assets:scene"

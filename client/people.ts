@@ -50,10 +50,14 @@ function vest(s: Solid, y: number, color: string): void {
 
 /** A life vest, worn over the torso of a sitting figure. */
 export function vestMesh(): THREE.Mesh {
-  const s = new Solid();
-  vest(s, 0.08, '#ef6a1f');
-  return s.mesh(CLOTH);
+  if (!worn) {
+    const s = new Solid();
+    vest(s, 0.08, '#ef6a1f');
+    worn = s.mesh(CLOTH);
+  }
+  return worn.clone(); // all of one shape
 }
+let worn: THREE.Mesh | undefined;
 
 const SKINS = ['#c48a62', '#b07650', '#d39b74'];
 export const HIP = 0.82;

@@ -59,9 +59,9 @@ test('each place has its own fish, and now and then something old', () => {
   const tamu = river.find((d) => d.name === 'Tamu Kianggeh')!;
   assert.equal(areaAt(tamu.pos[0], tamu.pos[2] + 6), 'city');
   assert.equal(areaAt(JONG_BATU.x + 20, JONG_BATU.z), 'rock');
-  assert.equal(areaAt(RIPAS.x, 60), 'bridge');
+  assert.equal(areaAt(RIPAS.x, RIPAS.pylonZ + 40), 'bridge');
   assert.equal(areaAt(ISLANDS[1].x + 30, ISLANDS[1].z), 'islets');
-  assert.equal(areaAt(420, 180), 'deep');
+  assert.equal(areaAt(480, -385), 'deep');
   const random = dice(9);
   const share = (Object.keys(AREAS) as Area[]).map((a) => {
     const got = Array.from({ length: 4000 }, () => bite(a, random));

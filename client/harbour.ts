@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PONTOON, SERVICES, type Service } from '../shared/harbour';
-import { WORLD_CENTER } from '../shared/islands';
+import { QUAY } from '../shared/islands';
 import { bengkel } from './bengkel';
 import { DECK_Y } from '../shared/prefabs';
 import { LIVERIES, boatGeometry, buildBoat } from './boatModel';
@@ -35,7 +35,7 @@ function pontoon(k: Kit, v: Service): void {
     k.pile.rod(at(x * 3.7, -4, z * 6.7), at(x * 3.7, 3, z * 6.7), 0.22, 0.2, '#b9b0a0', 10);
     s.lathe(at(x * 3.7, 3, z * 6.7), [[0.26, 0], [0.26, 0.1], [0.01, 0.3]], TRIM, 10);
   }
-  if (v.x < WORLD_CENTER[0] - 430) { // the gangway ashore
+  if (v.x < QUAY.x + 10) { // the gangway ashore
     wood.bar([v.x - 3, D, v.z], [v.x - 9, DECK_Y + 0.02, v.z], 2, 0.15, '#9a7f63');
     for (const e of [-0.95, 0.95]) {
       s.bar([v.x - 3.6, D + 1.1, v.z + e], [v.x - 9, DECK_Y + 0.96, v.z + e], 0.08, 0.08, TRIM);

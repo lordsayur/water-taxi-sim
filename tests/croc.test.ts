@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { ISLANDS, SWAMP } from '../shared/islands';
 import assert from 'node:assert/strict';
 import { askMama } from '../client/mama';
 import { takeOff } from '../shared/bird';
@@ -23,7 +24,8 @@ function live(c: Croc, w: Partial<Around> | ((t: number) => Partial<Around>), se
   }
   return did;
 }
-const croc = (x = 200, z = -186) => Object.assign(newCroc(dice(2)), { x, z, yaw: 0 });
+const { x: X, z: Z } = SWAMP;
+const croc = (x = X, z = Z) => Object.assign(newCroc(dice(2)), { x, z, yaw: 0 });
 const [docks, layouts] = [worldDocks(), worldLayouts()];
 const person = (o: Partial<Customer> = {}): Customer => ({ id: 1, from: 0, to: 3, boardedAt: 0, phase: 'aboard', moveAt: 0, moveDur: 0, building: 0, destBuilding: 0, legDock: 0, legBuilding: 0, waitSince: 0, seat: 0, shirt: 0, ...o });
 
@@ -38,31 +40,31 @@ test('every haunt has water to lie in', () => {
 
 test('a log until a boat is close; then it blinks, sinks, and comes up elsewhere', () => {
   const c = croc();
-  assert.deepEqual(live(c, { boat: [200, -163] }, 10), []);
+  assert.deepEqual(live(c, { boat: [X, Z + 23] }, 10), []);
   const was = [c.x, c.z];
   assert.deepEqual(live(c, { boat: [c.x + 9, c.z] }, 6).map((q) => q.e), ['blink', 'sank']);
   assert.equal(isUp(c), false);
-  live(c, { boat: [125, -186] }, 30);
+  live(c, { boat: [X - 75, Z] }, 30);
   assert.ok(isUp(c) && Math.hypot(c.x - was[0], c.z - was[1]) > 5);
 });
 
 test('he comes for whoever falls in, with time to save them; he takes a slipper and goes', () => {
-  for (const [x, z] of [[218, -186], [130, -186], [205, -176]]) {
+  for (const [x, z] of [[X + 18, Z], [X - 70, Z], [X + 5, Z + 10]]) {
     const did = live(croc(), { swimmers: [{ id: 7, x, z }], boat: [x + 5, z] }, 100);
     assert.equal(did[0].e, 'hunting');
     const stole = did.find((q) => q.e === 'stole');
     assert.ok(stole && stole.t > 10 && stole.t < 75, `${x}: after ${stole?.t.toFixed(0)} s`);
   }
   const c = croc();
-  const did = live(c, (t) => ({ swimmers: [{ id: 7, x: 218, z: -186 }], boat: [213, -186], loud: t > 5 && t < 5.5 }), 9);
+  const did = live(c, (t) => ({ swimmers: [{ id: 7, x: X + 18, z: Z }], boat: [X + 13, Z], loud: t > 5 && t < 5.5 }), 9);
   assert.deepEqual(did.map((q) => q.e), ['hunting', 'scared'], 'the horn sends him off');
   // Round the islet, not over it.
-  const isle = Object.assign(croc(-60, 146), { haunt: 1 });
-  assert.ok(live(isle, { swimmers: [{ id: 7, x: -60, z: 92 }], boat: [-60, 85] }, 110).some((q) => q.e === 'stole'));
+  const isle = Object.assign(croc(ISLANDS[2].x, ISLANDS[2].z + 24), { haunt: 1 });
+  assert.ok(live(isle, { swimmers: [{ id: 7, x: ISLANDS[2].x, z: ISLANDS[2].z - 24 }], boat: [ISLANDS[2].x, ISLANDS[2].z - 31] }, 110).some((q) => q.e === 'stole'));
 });
 
 test('a boat that lies too long is followed and knocked, unless it makes a noise', () => {
-  const idle = { boat: [218, -186] as [number, number], idle: true };
+  const idle = { boat: [X + 18, Z] as [number, number], idle: true };
   const did = live(croc(), idle, 70).map((q) => q.e);
   assert.ok(did.indexOf('stalks') >= 0 && did.indexOf('bump') > did.indexOf('stalks'), did.join());
   const c = croc();
@@ -74,7 +76,7 @@ test('a boat that lies too long is followed and knocked, unless it makes a noise
 
 test('visitors find him at home and may come near, but not too near', () => {
   const c = Object.assign(croc(...spotIn(2, undefined, 0, dice(1))), { haunt: 2 });
-  live(c, { boat: [178, -186], home: true, guests: true }, 40);
+  live(c, { boat: [X - 22, Z], home: true, guests: true }, 40);
   assert.equal(c.haunt, 0);
   assert.ok(isUp(c));
   const tour = TOURS.findIndex((t) => t.stops.some((s) => s.wild));
@@ -172,7 +174,7 @@ test('he takes the fish, fights for it, and leaves a tooth', () => {
 test('being him: he swims, dives for as long as his breath lasts, and keeps to the water', () => {
   assert.equal(askMama('ma mau jadi buaya').become, 'croc');
   assert.equal(askMama('ada buaya kah').become, undefined);
-  const [b, s] = [takeOff(200, 0, -186, 0), newSwim()];
+  const [b, s] = [takeOff(X, 0, Z, 0), newSwim()];
   s.down = true;
   for (let i = 0; i < 60 * (BREATH - 1); i++) {
     stepSwim(b, s, 1, i % 300 < 60 ? 1 : 0, 1 / 60);

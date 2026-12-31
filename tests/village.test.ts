@@ -16,7 +16,7 @@ import {
   villageRegions,
 } from '../shared/villageManifest';
 import { MANIFEST } from '../shared/prefabs';
-import { ISLANDS, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS, containBoat } from '../shared/islands';
+import { ISLANDS, RIPAS, RIPAS_PIERS, containBoat, onRiver } from '../shared/islands';
 import { createBoat } from '../shared/boat';
 import { berthPoint } from '../shared/docks';
 import { villageWalk } from '../shared/game';
@@ -152,14 +152,16 @@ test('collision covers every instance and every dock has a stair wall', () => {
   for (const s of stairs) assert.ok(s, 'every dock has a measurable stair');
 });
 
-test('islands clear every building, dock and bridge; the world rim holds every dock', () => {
+test('islands clear every building, dock and bridge; all of it stands in the river, and the bank holds a boat', () => {
   const pts = [...VILLAGE_MANIFEST.instances.map((i) => [i.x, i.z]), ...VILLAGE_MANIFEST.docks.map((d) => [d.x, d.z]), [0, 0]];
   for (const isl of ISLANDS) for (const [x, z] of pts) assert.ok(Math.hypot(x - isl.x, z - isl.z) > isl.r + 12, `island ${isl.x},${isl.z} crowds ${x},${z}`);
-  for (const d of VILLAGE_MANIFEST.docks) assert.ok(Math.hypot(d.x - WORLD_CENTER[0], d.z - WORLD_CENTER[1]) < WORLD_RADIUS - 20, `${d.name} near the rim`);
-  const boat = createBoat([WORLD_CENTER[0] + 600, 0, WORLD_CENTER[1]]);
-  boat.vel = [10, 0, 0];
+  for (const i of VILLAGE_MANIFEST.instances) assert.ok(onRiver(i.x, i.z, 1), `${i.model} at (${i.x}, ${i.z}) is on land`);
+  // Out of the Kampong's strands straight at the bank: she is held on the water.
+  const boat = createBoat([240, 0, -180], 0);
+  boat.vel = [0, 0, 10];
+  boat.pos[2] = -160;
   assert.ok(containBoat(boat));
-  assert.ok(boat.pos[0] < WORLD_CENTER[0] + WORLD_RADIUS && boat.vel[0] <= 0);
+  assert.ok(onRiver(boat.pos[0], boat.pos[2]) && boat.vel[2] < 1, `${boat.pos}`);
 });
 
 test('village.glb draws a Tambing at every manifest dock (no visual/collision drift)', () => {
@@ -191,9 +193,12 @@ const ARCHES = VILLAGE_MANIFEST.instances.filter((i) => RAISED[i.model]);
 const halfOf = (model: string) => RAISED[model][RAISED[model].length - 1][0];
 const LANDS = VILLAGE_MANIFEST.instances.filter((i) => i.model === 'bridge' || i.model === 'tambing').map((i) => footprint(i.model, i.x, i.z, i.yaw));
 
-test('every walkway, arch, house and Tambing is square to the grid: no diagonals', () => {
-  for (const i of VILLAGE_MANIFEST.instances) {
-    assert.ok(Math.abs(((i.yaw % 90) + 90) % 90) < 0.5 || Math.abs(((i.yaw % 90) + 90) % 90 - 90) < 0.5, `${i.model} at (${i.x}, ${i.z}) is turned ${i.yaw} degrees`);
+test('a village lies as its strand of the river does, and everything in it is square to that: no diagonals', () => {
+  // Every piece stands within reach of a Tambing of its own village, which has its turn.
+  const by = [...VILLAGE_MANIFEST.buildings.map((b) => ({ ...b, model: b.name })), ...ARCHES];
+  for (const i of by) {
+    const near = 'village' in i ? VILLAGE_MANIFEST.docks.filter((d) => d.village === i.village) : VILLAGE_MANIFEST.docks;
+    assert.ok(near.some((d) => { const off = ((((i.yaw - d.yaw) % 90) + 90) % 90); return off < 0.5 || off > 89.5; }), `${i.model} at (${i.x}, ${i.z}) is turned ${i.yaw} degrees`);
   }
 });
 
@@ -218,16 +223,17 @@ test('the villages have lanes: arches exist and each spans water between two hou
 });
 
 test('every lane is navigable: a 1.6 m corridor runs under each arch and between the houses', () => {
-  const { colliders } = villageCollision();
+  const { colliders: all } = villageCollision();
   for (const a of ARCHES) {
     const f = footprint(a.model, a.x, a.z, a.yaw);
     // The lane crosses the arch's long axis at right angles; sweep it both ways.
     const across: [number, number] = [f.cos, -f.sin];
+    const colliders = all.filter((c) => Math.hypot(c.x - a.x, c.z - a.z) < 60);
     for (let t = -30; t <= 30; t += 0.5) {
       const x = a.x + across[0] * t;
       const z = a.z + across[1] * t;
-      for (const c of colliders) assert.ok(Math.hypot(c.x - x, c.z - z) > c.r + 0.8, `lane under the arch at (${a.x}, ${a.z}) is blocked at ${t} m by a pillar at (${c.x.toFixed(1)}, ${c.z.toFixed(1)})`);
-      for (const [i, h] of BUILDING_FEET.entries()) assert.ok(!inFootprint(h, x, z, 0.8), `lane under the arch at (${a.x}, ${a.z}) runs into ${VILLAGE_MANIFEST.buildings[i].name}`);
+      for (const c of colliders) if (Math.hypot(c.x - x, c.z - z) <= c.r + 0.8) assert.fail(`lane under the arch at (${a.x}, ${a.z}) is blocked at ${t} m by a pillar at (${c.x.toFixed(1)}, ${c.z.toFixed(1)})`);
+      for (const [i, h] of BUILDING_FEET.entries()) if (inFootprint(h, x, z, 0.8)) assert.fail(`lane under the arch at (${a.x}, ${a.z}) runs into ${VILLAGE_MANIFEST.buildings[i].name}`);
     }
   }
 });
@@ -252,7 +258,7 @@ test('the raised profiles span the models they belong to', () => {
 
 test('moored boats leave the berths, the walkways and the houses alone', () => {
   const { moored } = VILLAGE_MANIFEST;
-  assert.ok(moored.length > 20, `${moored.length} moored boats`);
+  assert.ok(moored.length > 60, `${moored.length} moored boats`);
   for (const b of moored) {
     const yaw = (b.yaw * Math.PI) / 180;
     for (const d of villageDocks()) {
@@ -268,8 +274,8 @@ test('moored boats leave the berths, the walkways and the houses alone', () => {
 });
 
 test('the RIPAS bridge stands clear of the villages and boats pass between its piers', () => {
-  for (const i of VILLAGE_MANIFEST.instances) assert.ok(Math.abs(i.x - RIPAS.x) > 30, `${i.model} at (${i.x}, ${i.z}) is under the bridge`);
-  for (const i of ISLANDS) assert.ok(Math.abs(i.x - RIPAS.x) > i.r + 12, `island at (${i.x}, ${i.z}) is under the bridge`);
+  for (const i of VILLAGE_MANIFEST.instances) assert.ok(Math.abs(i.x - RIPAS.x) > 12 || Math.abs(i.z - RIPAS.pylonZ) > RIPAS.half, `${i.model} at (${i.x}, ${i.z}) is under the bridge`);
+  for (const i of ISLANDS) assert.ok(Math.abs(i.x - RIPAS.x) > i.r + 12 || Math.abs(i.z - RIPAS.pylonZ) > RIPAS.half, `island at (${i.x}, ${i.z}) is under the bridge`);
   const zs = [...new Set(RIPAS_PIERS.map((p) => p.z))].sort((a, b) => a - b);
   for (let i = 1; i < zs.length; i++) assert.ok(zs[i] - zs[i - 1] > 30, 'a wide channel between every pair of piers');
 });

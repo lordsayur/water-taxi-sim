@@ -1,7 +1,7 @@
 import { G } from './waves';
 import type { Body } from './boat';
 import { SKY } from './bird';
-import { QUAY, RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS, cityReach } from './islands';
+import { RIPAS, RIPAS_PIERS, WORLD_CENTER, WORLD_RADIUS, inCity, landHeight, onRiver } from './islands';
 import { worldCollision } from './city';
 import { COCONUTS, toWorld } from './home';
 
@@ -50,18 +50,18 @@ function standing(): Set<number> {
   return set;
 }
 
-const atBridge = (x: number, z: number, m: number) => Math.abs(x - RIPAS.x) < m && Math.abs(z - WORLD_CENTER[1]) < RIPAS.half;
+const atBridge = (x: number, z: number, m: number) => Math.abs(x - RIPAS.x) < m && Math.abs(z - RIPAS.pylonZ) < RIPAS.half;
 /** The one palm taller than the roofs, on the home islet. */
 const PALM = COCONUTS.filter((t) => t.h > ROOFS).map((t) => ({ at: toWorld(t.u, t.v), h: t.h + 6 }));
 /** What of the world itself is below. Boats and tall ships are for the caller to add. */
 export const worldBelow: Below = (x, z, y) => {
-  if (x < QUAY.x + 2) return TOWERS;
-  if (Math.hypot(x - WORLD_CENTER[0], z - WORLD_CENTER[1]) > WORLD_RADIUS - 8 && !cityReach(x, z, 4)) return ROOFS;
   if (atBridge(x, z, 14)) {
     const main = Math.abs(z - RIPAS.pylonZ);
     // Under the main span, clear of the pylon; the side spans stand on piers too close for her wings.
     return main < RIPAS.span - 10 && main > 18 && y <= UNDER ? 0 : OVER;
   }
+  if (inCity(x - 2, z)) return TOWERS;
+  if (!onRiver(x, z, 8)) return Math.max(ROOFS, landHeight(x, z) + 14);
   const palm = PALM.find(({ at }) => Math.hypot(at[0] - x, at[1] - z) < 16);
   if (palm) return palm.h;
   return standing().has(cell(Math.floor(x / CELL), Math.floor(z / CELL))) ? ROOFS : 0;

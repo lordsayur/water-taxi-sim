@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Meta, StoryObj } from '@storybook/html';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { prepareVillage } from './villageScene';
 import { buildOceanScene, attachOrbit, orbitCamera } from './ocean';
 
@@ -43,7 +44,7 @@ function organismStory(name: string): HTMLElement {
   const orbit = attachOrbit(host, { yaw: 0, pitch: 0.5, distance: 220 }, { maxDistance: 900 });
   const pivot = new THREE.Vector3(0, 0, 0);
 
-  new GLTFLoader().load(sceneUrls[`./assets/scenes/${name}.glb`], (gltf) => {
+  new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(sceneUrls[`./assets/scenes/${name}.glb`], (gltf) => {
     prepareVillage(gltf.scene);
     const box = new THREE.Box3().setFromObject(gltf.scene);
     box.getCenter(pivot);
@@ -79,6 +80,17 @@ export const village_2: Story = { name: 'village_2', render: () => organismStory
 export const village_3: Story = { name: 'village_3', render: () => organismStory('village_3') };
 export const village_4: Story = { name: 'village_4', render: () => organismStory('village_4') };
 export const village_5: Story = { name: 'village_5', render: () => organismStory('village_5') };
+export const village_6: Story = { name: 'village_6', render: () => organismStory('village_6') };
+export const village_7: Story = { name: 'village_7', render: () => organismStory('village_7') };
+export const village_8: Story = { name: 'village_8', render: () => organismStory('village_8') };
+export const village_9: Story = { name: 'village_9', render: () => organismStory('village_9') };
+export const village_10: Story = { name: 'village_10', render: () => organismStory('village_10') };
+export const village_11: Story = { name: 'village_11', render: () => organismStory('village_11') };
+export const village_12: Story = { name: 'village_12', render: () => organismStory('village_12') };
+export const village_13: Story = { name: 'village_13', render: () => organismStory('village_13') };
+export const village_14: Story = { name: 'village_14', render: () => organismStory('village_14') };
+export const village_15: Story = { name: 'village_15', render: () => organismStory('village_15') };
+export const village_16: Story = { name: 'village_16', render: () => organismStory('village_16') };
 
 // A directory listing, so a newly exported organism is visible even before a
 // story is hand-added for it.

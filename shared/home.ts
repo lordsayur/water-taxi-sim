@@ -1,6 +1,6 @@
 import type { Wall } from './boat';
 import { DECK_Y } from './prefabs';
-import { ISLANDS, JONG_BATU, QUAY, upCanal } from './islands';
+import { ISLANDS, JONG_BATU, onRiver } from './islands';
 import { HULLS, type HullKey } from './rig';
 
 // The player's home: a stilt house reached from its own islet, with a jetty where the boats lie.
@@ -8,7 +8,7 @@ import { HULLS, type HullKey } from './rig';
 // it is in the home's own axes: u across, v out over the river from the islet's shore.
 // ponytail: one fixed house; when players build their own village, these tables become its saved plan.
 
-/** Out on the northern edge of the river, past the villages. */
+/** Out in the river below the bridge, across from Kg Setia: the only thing here that is not where it is in life. */
 export const ISLET = ISLANDS[1];
 /** `v` runs along +x in the world, `u` along -z. */
 export const HOME = { x: ISLET.x + 32, z: ISLET.z, yaw: Math.PI / 2 };
@@ -179,7 +179,7 @@ export function walk(w: Walker, du: number, dv: number, land = HERE): number {
 
 /** Whether a float thrown to (x, z), in the world, comes down in the river: not on the city, an islet, the rock or this jetty. */
 export function wet(x: number, z: number): boolean {
-  if (x < QUAY.x && !upCanal(x, z)) return false;
+  if (!onRiver(x, z)) return false;
   if (Math.hypot(x - JONG_BATU.x, z - JONG_BATU.z) < 10) return false;
   return !ISLANDS.some((i) => Math.hypot(i.x - x, i.z - z) < i.r) && groundAt(...toHome(x, z)) === null;
 }
@@ -226,7 +226,7 @@ export const HOME_GATE = ((): Berth => {
 
 /** Where a new player's boat lies: beside the house, with open water all the way to the stairs
  * where their first fare waits (tests/home.test.ts holds that). */
-export const FIRST_START = { x: HOME.x + 12, z: HOME.z + 30, stairs: 'Kg Tamoi Ujong' };
+export const FIRST_START = { x: HOME.x + 12, z: HOME.z + 30, stairs: "Kg Setia 'A'" };
 
 /** What a hull bumps: round the deck, and along the jetty. */
 export function homeWalls(): Wall[] {

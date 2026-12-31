@@ -47,9 +47,9 @@ test('wakes: everything fits when it can, a crowd keeps the fresh and near, and 
 test('a boat survives the wire, and only near boats are sent between full snapshots', () => {
   const world = new World({ passengers: false });
   const [a, b, c] = [world.addPlayer(), world.addPlayer(), world.addPlayer()];
-  world.setPose(a.id, { x: 0, z: 0, yaw: 1 });
-  world.setPose(b.id, { x: 30, z: 0, yaw: 0 });
-  world.setPose(c.id, { x: NEAR + 60, z: 0, yaw: 0 });
+  world.setPose(a.id, { x: -235, z: 180, yaw: 1 });
+  world.setPose(b.id, { x: -235, z: 150, yaw: 0 });
+  world.setPose(c.id, { x: -235, z: 120 - NEAR, yaw: 0 });
   const snap = world.snapshot();
   const wire = snap.players.map(packBoat);
   assert.deepEqual(snapshotFor(a.id, snap, wire, false).boats.map((w) => w[0]), [a.id, b.id]);

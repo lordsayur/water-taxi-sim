@@ -1,4 +1,5 @@
 import { ISLANDS, JONG_BATU, QUAY, RIPAS } from './islands';
+import { SIBUNGOR } from './shore';
 import { villageRegions } from './villageManifest';
 
 // Fishing: what lives (and lies) in the river and where, and the fight between a hook and a hand.
@@ -81,10 +82,10 @@ const HOUSES = villageRegions().flatMap((r) => r.buildings);
 const inCity = (x: number, z: number) => x < QUAY.x + 55 && z > QUAY.z0 && z < QUAY.z1;
 export function areaAt(x: number, z: number): Area {
   if (Math.hypot(x - JONG_BATU.x, z - JONG_BATU.z) < 45) return 'rock';
-  if (Math.abs(x - RIPAS.x) < 26) return 'bridge';
+  if (Math.abs(x - RIPAS.x) < 26 && Math.abs(z - RIPAS.pylonZ) < RIPAS.half) return 'bridge';
   if (inCity(x, z)) return 'city';
   if (HOUSES.some((h) => Math.hypot(h.x - x, h.z - z) < 28)) return 'village';
-  return ISLANDS.some((i) => Math.hypot(i.x - x, i.z - z) < i.r + 48) ? 'islets' : 'deep';
+  return Math.hypot(SIBUNGOR.x - x, SIBUNGOR.z - z) < 130 || ISLANDS.some((i) => Math.hypot(i.x - x, i.z - z) < i.r + 48) ? 'islets' : 'deep';
 }
 
 type Random = () => number;

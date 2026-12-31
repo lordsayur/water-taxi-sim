@@ -45,7 +45,7 @@ test('a taxi alight: the fire boat comes, puts it out, and she is mended and bac
 });
 
 test('the player alight anywhere is reached in time, by a boat that keeps off', () => {
-  for (const at of [[0, 0], [428, 0], [-335, -110], [172, 400], [560, 40], [-289, 60]] as Point[]) {
+  for (const at of [[-28, 8], [851, -580], [-335, -110], [180, 399], [400, -300], [-289, 60]] as Point[]) {
     const t = createTraffic(docks, grid, world);
     const g = createGame(docks, layouts, 0);
     const me = createBoat([at[0], 0, at[1]]);

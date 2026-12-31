@@ -86,7 +86,7 @@ export const TelevisionAtHome: Story = play('The reel on the TV: tap it, or the 
   if (me) Object.assign(me, { w: { ...me.w, u: -2.2, v: 11.2 }, yaw: Math.PI / 2 });
 });
 export const VillageWorkshop: Story = play("Sail into the garage and stop: the workshop button comes up. There is another at Kg Sungai Kebun", (taxi) => {
-  const [x, z] = garage(SERVICES.find((s) => s.name.includes('Setia'))!);
+  const [x, z] = garage(SERVICES.find((s) => s.house && s.name.includes('Setia'))!);
   taxi.teleport(x + 24, z, -Math.PI / 2);
 }, { 'water-taxi:career': '{"money":50000,"rig":{"hull":70}}' });
 export const TougherBoat: Story = play('Full throttle into the stairs: half the damage of before, and far fewer fires', (taxi) => void atStairs(taxi, 60));
@@ -100,4 +100,7 @@ export const BillboardMessage: Story = play('The board changes every 10 seconds.
 export const HoverboardGift: Story = play('Tap the board while the message is up, then tap "nah hadiah dari aku" for the hoverboard', (taxi) => {
   const b = BILLBOARDS[1];
   taxi.teleport(b.x + Math.sin(b.yaw) * 48, b.z + Math.cos(b.yaw) * 48, b.yaw + Math.PI, { yaw: 0 });
+});
+export const RealRiver: Story = play('Kampong Ayer where it is in life: open the phone (P) for the map, north up, and tap it for a waypoint', (taxi) => {
+  taxi.teleport(100, -270, 2);
 });

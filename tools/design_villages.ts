@@ -3,7 +3,8 @@
 // across, a timber footbridge humped over every lane and a concrete flyover over the wide
 // ones. Then the things that make it a place: railings wherever nothing joins, power poles
 // with their wires, a drop line to every roof, residents' boats tied up behind.
-// Deterministic (seeded) and axis-aligned only.
+// Deterministic (seeded). Each village is laid out square to itself, about its own (0, 0), and then turned and put
+// where it is in life (`at`, `turn`): the positions are those of OpenStreetMap, in the axes of tools/trace_river.py.
 //
 //   node --import tsx tools/design_villages.ts
 //
@@ -12,13 +13,25 @@
 // (footprint, doorOf, villageLayouts), so the layout and the game cannot drift apart.
 import { writeFileSync } from 'node:fs';
 import { BERTH_Z } from '../shared/docks';
+import { BILLBOARDS, ISLANDS, RIPAS } from '../shared/islands';
+import { SERVICES } from '../shared/harbour';
+import { shoreAt } from '../shared/shore';
 import { RAISED, VILLAGE_MANIFEST, doorOf, footprint, inFootprint, villageLayouts, type Footprint, type VillageManifest } from '../shared/villageManifest';
 
 type Pt = [number, number];
 interface Rect { x0: number; x1: number; z0: number; z1: number }
 interface Run { from: Pt; to: Pt; sides: (1 | -1)[]; cap?: string }
 interface Lane extends Rect { wide?: boolean }
-interface Spec { v: number; seed: number; special: string[]; runs: Run[]; lanes: Lane[]; docks?: { at: Pt; yaw: number; name?: string }[] }
+interface Spec {
+  v: number; seed: number;
+  /** Where its (0, 0) is in the world, and how far it is turned there, degrees: x runs along (cos, -sin), z along (sin, cos). */
+  at: Pt; turn: number;
+  special: string[]; runs: Run[]; lanes: Lane[];
+  /** The Tambings: the end of a walkway, and which way they look from it. */
+  docks: { at: Pt; yaw: number; name: string }[];
+  /** What it builds, when not a bit of everything. */
+  homes?: [string, number][];
+}
 
 const SPAN = 5.1; // one flat bridge piece, metres
 const HALF_W = 1.275; // half the deck width
@@ -34,102 +47,54 @@ const REACH = doorOf({ name: 'tambing', x: 0, z: 0, yaw: 0 })[1]; // Tambing cen
 const HOMES: [string, number][] = [['house_a', 5], ['house_b', 4], ['house_c', 3], ['house_d', 4], ['house_e', 2], ['house_f', 3], ['house_g', 3], ['house_h', 3], ['pondok', 0.6]];
 const raisedHalf = (model: string) => RAISED[model][RAISED[model].length - 1][0];
 
-// Receiver of a Tambing: where its trunk begins.
-const recv = (i: number): Pt => doorOf({ ...VILLAGE_MANIFEST.docks[i], name: 'tambing' });
 // The receiver is the centre of the trunk's first piece, so the trunk starts half a piece
 // back toward the Tambing (flush with its footprint).
 const LANDING = REACH; // Tambing centre to the trunk's start
-const T0 = recv(0);
-const T1 = recv(1);
-const T2 = recv(2);
 const S = 56; // trunk spacing where a lane runs between two trunks (deep houses fit each side)
+const wideAt = (x: number): Lane => ({ x0: x - WIDE / 2, x1: x + WIDE / 2, z0: -45, z1: 45, wide: true });
+const laneAt = (x: number): Lane => ({ x0: x - LANE / 2, x1: x + LANE / 2, z0: -45, z1: 45 });
+/** A strand along the bank: one trunk, x from 0 to `len`, with channels and lanes cut through it. */
+const strand = (len: number, wide: number[], narrow: number[], cap?: string): Pick<Spec, 'runs' | 'lanes'> =>
+  ({ runs: [{ from: [0, 0], to: [len, 0], sides: [1, -1], cap }], lanes: [...wide.map(wideAt), ...narrow.map(laneAt)] });
+/** Two trunks with a canal between, the second `S` metres to -z and running back from x = `b` to `a`; flyovers join them at each of `over`. */
+const canal = (len: number, a: number, b: number, over: number[], narrow: number, caps: string[]): Pick<Spec, 'runs' | 'lanes'> => ({
+  runs: [
+    { from: [0, 0], to: [len, 0], sides: [1, -1], cap: caps[0] },
+    { from: [b, -S], to: [a, -S], sides: [1, -1], cap: caps[1] },
+    ...over.map((x): Run => ({ from: [x, 0], to: [x, -S], sides: [] })),
+  ],
+  lanes: [{ x0: -40, x1: len + 40, z0: -S / 2 - WIDE / 2, z1: -S / 2 + WIDE / 2, wide: true }, { x0: narrow - LANE / 2, x1: narrow + LANE / 2, z0: -S - 45, z1: 45 }],
+});
+/** The government's resettlement villages: row upon row of the same few houses. */
+const ROWS: [string, number][] = [['house_b', 5], ['house_f', 4], ['house_h', 1]];
 
 // One entry per village: the archetype is the whole design. Tweak here, re-run.
 const SPECS: Spec[] = [
-  { // straight trunk to the lookout tower, a main channel and a lane across it
-    v: 0, seed: 11, special: ['kedai', 'restaurant', 'masjid'],
-    runs: [{ from: T0, to: [T0[0], T0[1] - 178], sides: [1, -1], cap: 'tower' }],
-    lanes: [
-      { x0: -70, x1: 70, z0: T0[1] - 66 - WIDE / 2, z1: T0[1] - 66 + WIDE / 2, wide: true },
-      { x0: -70, x1: 70, z0: T0[1] - 134, z1: T0[1] - 126 },
-    ],
-  },
-  { // L-shaped: east, then north to the school
-    v: 1, seed: 5, special: ['bomba', 'kedai'],
-    runs: [
-      { from: T1, to: [T1[0] + 116.4, T1[1]], sides: [1, -1] },
-      { from: [T1[0] + 115.1, T1[1]], to: [T1[0] + 115.1, T1[1] - 92], sides: [1, -1], cap: 'school' },
-    ],
-    lanes: [
-      { x0: T1[0] + 58 - WIDE / 2, x1: T1[0] + 58 + WIDE / 2, z0: T1[1] - 70, z1: T1[1] + 70, wide: true },
-      { x0: T1[0] + 76, x1: T1[0] + 170, z0: T1[1] - 50, z1: T1[1] - 42 },
-    ],
-  },
-  { // ladder: two trunks linked at the Tambing end over the channel between them
-    v: 2, seed: 3, special: ['restaurant', 'kedai'],
-    runs: [
-      { from: T2, to: [T2[0] - 140, T2[1]], sides: [1, -1], cap: 'billboard' },
-      { from: [T2[0], T2[1] + S], to: [T2[0] - 140, T2[1] + S], sides: [1, -1], cap: 'pondok' },
-      { from: [T2[0] - 1.3, T2[1]], to: [T2[0] - 1.3, T2[1] + S], sides: [] },
-    ],
-    lanes: [
-      { x0: T2[0] - 170, x1: T2[0] + 14, z0: T2[1] + S / 2 - WIDE / 2, z1: T2[1] + S / 2 + WIDE / 2, wide: true },
-      { x0: T2[0] - 84, x1: T2[0] - 76, z0: T2[1] - 70, z1: T2[1] + S + 70 },
-    ],
-  },
-  { // compact grid: three trunks, two spines, four Tambings at the trunk ends
-    v: 3, seed: 9, special: ['masjid', 'kedai', 'restaurant', 'bomba'],
-    docks: [
-      { at: [-45, 170], yaw: -90 },
-      { at: [115, 170], yaw: 90 },
-      { at: [-45, 170 + 2 * S], yaw: -90 },
-      { at: [115, 170 + 2 * S], yaw: 90 },
-    ],
-    runs: [
-      { from: [-45, 170], to: [115, 170], sides: [1, -1] },
-      { from: [-45, 170 + S], to: [115, 170 + S], sides: [1, -1], cap: 'school' },
-      { from: [-45, 170 + 2 * S], to: [115, 170 + 2 * S], sides: [1, -1] },
-      { from: [10, 170], to: [10, 170 + 2 * S], sides: [] },
-      { from: [66, 170], to: [66, 170 + 2 * S], sides: [] },
-    ],
-    lanes: [
-      { x0: -70, x1: 140, z0: 170 + S / 2 - WIDE / 2, z1: 170 + S / 2 + WIDE / 2, wide: true },
-      { x0: -70, x1: 140, z0: 170 + S * 1.5 - 4, z1: 170 + S * 1.5 + 4 },
-    ],
-  },
-  { // the long canal, east of the RIPAS bridge: two trunks either side, three flyovers across
-    v: 4, seed: 21, special: ['masjid', 'kedai', 'restaurant', 'school'],
-    docks: [
-      { at: [400, -130], yaw: 180, name: 'Kg Saba' },
-      { at: [400 + S, 130], yaw: 0, name: 'Kg Peramu' },
-    ],
-    runs: [
-      { from: [400, -130], to: [400, 128], sides: [1, -1], cap: 'pondok' },
-      { from: [400 + S, 130], to: [400 + S, -128], sides: [1, -1], cap: 'tower' },
-      ...[-84, 0, 84].map((z): Run => ({ from: [400, z], to: [400 + S, z], sides: [] })),
-    ],
-    lanes: [
-      { x0: 400 + S / 2 - WIDE / 2, x1: 400 + S / 2 + WIDE / 2, z0: -170, z1: 170, wide: true },
-      { x0: 340, x1: 520, z0: 38, z1: 46 },
-    ],
-  },
-  { // the south canal: the longest, four flyovers
-    v: 5, seed: 34, special: ['kedai', 'bomba', 'restaurant', 'masjid'],
-    docks: [
-      { at: [-30, 372], yaw: -90, name: 'Kg Pandai Besi' },
-      { at: [240, 372 + S], yaw: 90, name: 'Kg Burong Pingai' },
-    ],
-    runs: [
-      { from: [-30, 372], to: [238, 372], sides: [1, -1], cap: 'pondok' },
-      { from: [240, 372 + S], to: [-28, 372 + S], sides: [1, -1], cap: 'billboard' },
-      ...[14, 74, 142, 202].map((x): Run => ({ from: [x, 372], to: [x, 372 + S], sides: [] })),
-    ],
-    lanes: [
-      { x0: -80, x1: 290, z0: 372 + S / 2 - WIDE / 2, z1: 372 + S / 2 + WIDE / 2, wide: true },
-      { x0: 104, x1: 112, z0: 320, z1: 470 },
-    ],
-  },
+  { v: 0, seed: 11, at: [-165, -10], turn: 90, special: ['kedai', 'restaurant', 'masjid'], ...strand(150, [62], [115], 'tower'), docks: [{ at: [0, 0], yaw: -90, name: 'Kg Lurong Sikuna' }] },
+  { v: 1, seed: 5, at: [-49, -35], turn: 90, special: ['school', 'kedai', 'restaurant'], ...canal(128, -2, 130, [18, 64, 110], 42, ['pondok', 'billboard']),
+    docks: [{ at: [0, 0], yaw: -90, name: 'Kg Peramu' }, { at: [130, -S], yaw: 90, name: 'Kg Pekilong Muara' }] },
+  { v: 2, seed: 3, at: [-150, -208], turn: 22, special: ['restaurant', 'kedai'], ...strand(165, [60], [115]), docks: [{ at: [0, 0], yaw: -90, name: 'Kg Saba' }, { at: [165, 0], yaw: 90, name: 'Kg Saba Darat' }] },
+  { v: 3, seed: 9, at: [15, 110], turn: 90, special: ['kedai', 'bomba'], ...strand(85, [], [58]), docks: [{ at: [0, 0], yaw: -90, name: 'Kg Sungai Kebun' }] },
+  { v: 4, seed: 21, at: [50, -212], turn: 18, special: ['kedai'], ...strand(90, [], [38]), docks: [{ at: [0, 0], yaw: -90, name: 'Kg Ujong Kelinik' }, { at: [66, -24], yaw: 180, name: 'Kg Sungai Siamas' }] },
+  { v: 5, seed: 34, at: [190, -224], turn: 0, special: ['school', 'kedai', 'restaurant'], ...strand(160, [40], [132]), docks: [{ at: [95, -26], yaw: 180, name: "Kg Setia 'A'" }] },
+  { v: 6, seed: 40, at: [412, -226], turn: 0, special: ['kedai'], ...strand(108, [], [72], 'pondok'), docks: [{ at: [36, -26], yaw: 180, name: 'Kg Tarap Bau' }] },
+  { v: 7, seed: 47, at: [550, -252], turn: 48, special: ['masjid', 'kedai', 'bomba'], ...strand(195, [50], [150], 'pondok'), docks: [{ at: [122, -26], yaw: 180, name: "Kg Setia 'B'" }] },
+  { v: 8, seed: 53, at: [795, -510], turn: 33, special: ['masjid', 'school', 'kedai'], ...canal(230, 0, 170, [30, 100, 150], 65, ['tower', 'pondok']), homes: ROWS,
+    docks: [{ at: [0, 0], yaw: -90, name: "Kg Bolkiah 'A'" }, { at: [170, -S], yaw: 90, name: "Kg Bolkiah 'A' Ulu" }] },
+  { v: 9, seed: 59, at: [790, -672], turn: 20, special: ['kedai', 'restaurant'], ...strand(195, [60], [125], 'pondok'), homes: ROWS, docks: [{ at: [0, 0], yaw: -90, name: "Kg Bolkiah 'B'" }] },
+  { v: 10, seed: 61, at: [592, -712], turn: 0, special: ['kedai'], ...strand(62, [], []), homes: ROWS, docks: [{ at: [30, 26], yaw: 0, name: "Kg Bolkiah 'B' Hilir" }] },
+  { v: 11, seed: 67, at: [115, 371], turn: -47, special: ['masjid', 'school', 'kedai', 'restaurant'], ...canal(130, 0, 132, [18, 66, 112], 42, ['pondok', 'billboard']),
+    docks: [{ at: [0, 0], yaw: -90, name: 'Kg Burong Pingai' }, { at: [132, -S], yaw: 90, name: 'Kg Burong Pingai Ulu' }] },
+  { v: 12, seed: 71, at: [62, 312], turn: 127, special: ['kedai', 'restaurant'], ...strand(145, [50], [100]), docks: [{ at: [0, 0], yaw: -90, name: 'Kg Lurong Dalam' }, { at: [145, 0], yaw: 90, name: 'Kg Sungai Pandan' }] },
+  { v: 13, seed: 73, at: [-90, 222], turn: 111, special: ['bomba', 'kedai'], ...strand(146, [], [52]), docks: [{ at: [146, 0], yaw: 90, name: 'Kg Pandai Besi' }] },
+  { v: 14, seed: 79, at: [95, 530], turn: 138, special: ['masjid', 'kedai', 'restaurant'], ...strand(185, [50], [140], 'pondok'), docks: [{ at: [0, 0], yaw: -90, name: 'Kg Tamoi Ujong' }, { at: [98, 26], yaw: 0, name: 'Kg Tamoi Tengah' }] },
+  { v: 15, seed: 83, at: [-85, 378], turn: 144, special: ['kedai', 'school'], ...canal(150, 8, 128, [26, 100], 64, []), docks: [{ at: [44, 26], yaw: 0, name: 'Kg Pg Tajuddin Hitam' }, { at: [122, 26], yaw: 0, name: 'Kg Pg Bendahara Lama' }] },
+  { v: 16, seed: 89, at: [-58, 38], turn: 180, special: ['kedai'], ...strand(72, [], []), docks: [{ at: [34, -26], yaw: 180, name: 'Kg Pekan Lama' }] },
 ];
+// A Tambing beside a trunk, not at its end, has a short pier of its own.
+for (const { docks, runs } of SPECS) for (const { at: [x, z] } of docks) if (Math.abs(z) < 30 && z) runs.push({ from: [x, 0], to: [x, z], sides: [] });
+// The workshop of Kg Sungai Kebun has a walkway out to it.
+SPECS[3].runs.push({ from: [35, 0], to: [35, -28], sides: [] });
 
 // ---------------------------------------------------------------------------
 const dot = (a: Pt, b: Pt) => a[0] * b[0] + a[1] * b[1];
@@ -191,7 +156,9 @@ interface Out {
   moored: Piece[];
 }
 const out: Out[] = [];
-let newDocks = VILLAGE_MANIFEST.docks.length;
+let newDocks = 0;
+/** Everything built so far, where it is in the world: no village builds into another. */
+const built: Footprint[] = [];
 let failed = false;
 
 for (const spec of SPECS) {
@@ -204,13 +171,26 @@ for (const spec of SPECS) {
   };
   const note = (s: string) => console.error(`village ${spec.v}: ${s}`);
 
-  // Tambings: village 3's move to the trunk ends; the rest stay.
-  const docks = VILLAGE_MANIFEST.docks.flatMap((d, index) => (d.village === spec.v ? [{ index, name: d.name, berth: [0, BERTH_Z], x: d.x, z: d.z, yaw: d.yaw }] : []));
-  spec.docks?.forEach(({ at, yaw, name }, k) => {
-    // A Tambing the last export did not know yet takes the next index.
-    docks[k] ??= { index: newDocks++, name: name!, berth: [0, BERTH_Z], x: 0, z: 0, yaw };
+  const [sin, cos] = [Math.sin((spec.turn * Math.PI) / 180), Math.cos((spec.turn * Math.PI) / 180)];
+  const world = ([x, z]: Pt): Pt => [r4(spec.at[0] + x * cos + z * sin), r4(spec.at[1] - x * sin + z * cos)];
+  const turned = <T extends Piece>(p: T): T => { const [x, z] = world([p.x, p.z]); return { ...p, x, z, yaw: ((((p.yaw + spec.turn + 180) % 360) + 360) % 360) - 180 }; };
+  /** Whether what stands there would be in the world's way: the bank, the bridge, an islet, a pontoon, the next village. */
+  const amiss = (f: Footprint): string | null => {
+    const [x0, z0] = world([f.x, f.z]);
+    const w: Footprint = { ...f, x: x0, z: z0, cos: f.cos * cos - f.sin * sin, sin: f.sin * cos + f.cos * sin };
+    for (const [x, z] of samples(w)) {
+      if (shoreAt(x, z) < 1.5) return 'the bank';
+      if (Math.abs(x - RIPAS.x) < 13 && Math.abs(z - RIPAS.pylonZ) < RIPAS.half) return 'the bridge';
+      if (ISLANDS.some((i) => Math.hypot(i.x - x, i.z - z) < i.r + 14)) return 'an islet';
+      if (BILLBOARDS.some((i) => Math.hypot(i.x - x, i.z - z) < 24)) return 'a billboard';
+      if (SERVICES.some((s) => (s.house ? Math.abs(x - s.x) < 9 || (x - s.x) * s.house.face > 0 && (x - s.x) * s.house.face < 34 : Math.abs(x - s.x) < 16) && Math.abs(z - s.z) < 13)) return 'a service';
+    }
+    return built.some((o) => Math.hypot(o.x - w.x, o.z - w.z) < 60 && overlap(w, o, 7)) ? 'another village' : null;
+  };
+
+  const docks = spec.docks.map(({ at, yaw, name }) => {
     const a = (yaw * Math.PI) / 180;
-    Object.assign(docks[k], { yaw, x: r4(at[0] - Math.sin(a) * LANDING), z: r4(at[1] - Math.cos(a) * LANDING) });
+    return { index: newDocks++, name, berth: [0, BERTH_Z], yaw, x: r4(at[0] - Math.sin(a) * LANDING), z: r4(at[1] - Math.cos(a) * LANDING) };
   });
   const dockFeet = docks.map((d) => footprint('tambing', d.x, d.z, d.yaw));
 
@@ -273,6 +253,7 @@ for (const spec of SPECS) {
   // 2. Houses.
   const fits = (model: string, x: number, z: number, yaw: number, own: Run, cap = false): Footprint | null => {
     const f = footprint(model, x, z, yaw);
+    if (amiss(f)) return null;
     for (const o of placed) if (overlap(f, o.f, KEEP)) return null;
     for (const ln of spec.lanes) if (hitsRect(f, ln, 0.4)) return null;
     for (const r of spec.runs) if (!(cap && r === own) && overlap(f, runBox(r, r === own ? 0.4 : 1.2), 0)) return null;
@@ -317,12 +298,13 @@ for (const spec of SPECS) {
 
   // Fill both sides of every trunk in turn, one plot at a time: a waiting landmark first,
   // else a weighted draw that avoids repeating the neighbour.
-  const total = HOMES.reduce((n, h) => n + h[1], 0);
+  const homes = spec.homes ?? HOMES;
+  const total = homes.reduce((n, h) => n + h[1], 0);
   const draw = (not: string) => {
     for (;;) {
       let r = rnd() * total;
-      const m = HOMES.find((h) => (r -= h[1]) < 0)![0];
-      if (m !== not) return m;
+      const m = homes.find((h) => (r -= h[1]) < 0)![0];
+      if (m !== not || spec.homes) return m;
     }
   };
   const sides = spec.runs.flatMap((run) => run.sides.map((s) => ({ run, s, cursor: 1.5 + rnd() * 2, last: '', n: 0 })));
@@ -422,12 +404,35 @@ for (const spec of SPECS) {
     const f: Footprint = { x: c[0], z: c[1], cos: Math.cos((yaw * Math.PI) / 180), sin: Math.sin((yaw * Math.PI) / 180), hx: 0.9, hz: 4.2 };
     if (placed.some((o) => o !== h && overlap(f, o.f, 0.6)) || spec.lanes.some((l) => hitsRect(f, l, 0.8))) continue;
     if (solid.some((o) => overlap(f, o, 2)) || docks.some((k) => Math.hypot(k.x - c[0], k.z - c[1]) < 22)) continue;
+    if (amiss(f)) continue;
     if (moored.some((m) => Math.hypot(m.x - c[0], m.z - c[1]) < 10)) continue;
     moored.push({ x: r4(c[0]), z: r4(c[1]), yaw: ((yaw + 180) % 360) - 180 });
   }
 
   note(`${placed.length} buildings, ${flats.length} walkway pieces, ${gangways.length} gangways, ${arches.map((a) => a.model).join(' ')}, ${rails.length} rails, ${poles.length} poles, ${lines.length}+${drops.length} wires, ${moored.length} moored boats`);
-  out.push({ v: spec.v, docks, houses: placed.map(({ model, k, x, z, yaw }) => ({ model, k, x, z, yaw })), flats, gangways, arches, rails, poles, lines, drops, moored });
+  for (const f of [...solid, ...dockFeet]) {
+    const why = amiss(f);
+    if (!why || why === 'a service') continue; // the workshops stand at the end of a walkway
+    note(`a walkway at ${world([f.x, f.z]).map(Math.round)} runs into ${why}`);
+    failed = true;
+  }
+  // Room to come in to every Tambing.
+  for (const d of docks) for (let t = 8; t < 32; t += 4) {
+    const a = (d.yaw * Math.PI) / 180;
+    const [x, z] = world([d.x + Math.sin(a) * t, d.z + Math.cos(a) * t]);
+    if (shoreAt(x, z) > 5 && !built.some((o) => inFootprint(o, x, z, 4)) && !placed.some((o) => inFootprint(o.f, d.x + Math.sin(a) * t, d.z + Math.cos(a) * t, 3))) continue;
+    note(`no room to land at ${d.name}, ${t} m out`);
+    failed = true;
+    break;
+  }
+  const inWorld = (f: Footprint): Footprint => { const [x, z] = world([f.x, f.z]); return { ...f, x, z, cos: f.cos * cos - f.sin * sin, sin: f.sin * cos + f.cos * sin }; };
+  built.push(...[...solid, ...dockFeet, ...placed.map((h) => h.f)].map(inWorld));
+  const wire = <T extends { a: number[]; b: number[] }>(w: T) => { const [a, b] = [w.a, w.b].map(([x, y, z]) => { const [u, v] = world([x, z]); return [u, y, v]; }); return { a, b }; };
+  out.push({
+    v: spec.v, docks: docks.map(turned), houses: placed.map(({ model, k, x, z, yaw }) => turned({ model, k, x, z, yaw })),
+    flats: flats.map(turned), gangways: gangways.map(turned), arches: arches.map(turned), rails: rails.map(turned), poles: poles.map(turned),
+    lines: lines.map(wire), drops: drops.map(wire), moored: moored.map(turned),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -435,6 +440,7 @@ for (const spec of SPECS) {
 const proto: VillageManifest = JSON.parse(JSON.stringify(VILLAGE_MANIFEST));
 proto.buildings = [];
 proto.instances = [];
+proto.docks = [];
 proto.moored = [];
 for (const o of out) for (const dk of o.docks) proto.docks[dk.index] = { name: dk.name, berth: [0, BERTH_Z], village: o.v, x: dk.x, z: dk.z, yaw: dk.yaw };
 for (const d of proto.docks) proto.instances.push({ model: 'tambing', x: d.x, z: d.z, yaw: d.yaw });

@@ -5,7 +5,7 @@ import { WORLD_CENTER } from './islands';
 
 export interface Bird { x: number; y: number; z: number; yaw: number; pitch: number; roll: number; speed: number; /** Not a bird at all, but the crocodile (stepSwim in shared/croc.ts). */ swim?: Swim }
 /** Metres: how high, how far from the world's middle, and how close to what is below. */
-export const SKY = { top: 120, reach: 610, clear: 1.2 };
+export const SKY = { top: 120, reach: 960, clear: 1.2 };
 
 export const takeOff = (x: number, y: number, z: number, yaw: number): Bird => ({ x, y, z, yaw, pitch: 0.35, roll: 0, speed: 9 });
 

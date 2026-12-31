@@ -139,7 +139,12 @@ wires. Edit the script, not those `.blend`s: rebuilding overwrites hand edits.
 village from a table: trunk walkways, houses reached by gangways, 8 m lanes crossed by an
 `arch_bridge`, 17 m channels crossed by a `flyover_bridge`, then railings, power poles with
 wires, and moored boats. It runs through the game's own `villageLayouts` and writes
-`tools/village_layout.json`, which `tools/build_villages.py` turns into the four organisms.
+`tools/village_layout.json`, which `tools/build_villages.py` turns into the organisms, one per village.
+
+**The river** is the real one: `tools/trace_river.py` traces the banks from OpenStreetMap into
+`shared/river.json` (needs shapely, run only to change the scale or the extent), and `shared/shore.ts` answers for
+them everywhere. River data © OpenStreetMap contributors, available under the Open Database License
+(https://www.openstreetmap.org/copyright). Village positions (`at`, `turn`) are in the same axes.
 
 ```bash
 B="blender --background --factory-startup --python"

@@ -15,8 +15,8 @@ export interface Ramp {
 export const RAMP = { half: 4.5, run: 5.5, lip: 2.3, foot: -0.6 };
 /** Both on the jet ski circuit (shared/race.ts), one on each straight. */
 export const RAMPS: Ramp[] = [
-  { x: 455, z: 258, yaw: Math.PI / 2 },
-  { x: 455, z: 192, yaw: -Math.PI / 2 },
+  { x: 478, z: -352, yaw: Math.PI / 2 },
+  { x: 478, z: -418, yaw: -Math.PI / 2 },
 ];
 
 /** A point in the ramp's own axes: across, and along from foot (-run) to lip (run). */

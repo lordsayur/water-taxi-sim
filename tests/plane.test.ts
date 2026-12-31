@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createBoat, horizontalSpeed, rotate, stepBoat } from '../shared/boat';
 import { worldDocks, worldLayouts } from '../shared/city';
 import { createGame, fareFor, quoteFor, stepTours, type Customer } from '../shared/game';
+import { SKY } from '../shared/bird';
 import { RIPAS, WORLD_CENTER } from '../shared/islands';
 import { AIR, clearAhead, liftOff, poseFlight, stepFlight, worldBelow, type Flight } from '../shared/plane';
 import { HULLS, powerOf } from '../shared/rig';
@@ -25,9 +26,9 @@ test('she reaches flying speed on the water, climbs, and lands softly the right 
   for (; sec < 20 && horizontalSpeed(b) < AIR.off; sec += STEP) stepBoat(b, STEP, sec, { throttle: 1, steer: 0, power }, (x, z, t) => waterAt(x, z, t));
   console.log(`off the water after ${sec.toFixed(1)} s`);
   assert.ok(sec < 12);
-  const f = liftOff(150, 0, 60, 0.6, horizontalSpeed(b));
+  const f = liftOff(480, 0, -385, 0.6, horizontalSpeed(b));
   assert.ok(!fly(f, 6, 1) && f.y > 25, `${f.y} m up`);
-  Object.assign(f, { x: 130, z: 40, landing: true });
+  Object.assign(f, { x: 400, z: -300, yaw: 2.1, landing: true });
   let sink = 0;
   let last = f.y;
   assert.ok(fly(f, 60, 0, 0, () => { sink = (last - f.y) / STEP; last = f.y; }), 'comes down');
@@ -39,7 +40,7 @@ test('she reaches flying speed on the water, climbs, and lands softly the right 
 });
 
 test('held down flying straight at the houses she still clears them, and she cannot lift off into them', () => {
-  const f = liftOff(130, 12, 0, -Math.PI / 2, AIR.cruise);
+  const f = liftOff(-60, 12, 90, Math.PI, AIR.cruise);
   f.t = 9;
   let over = 0;
   // Through the villages, where she would come down if she were let.
@@ -53,8 +54,8 @@ test('held down flying straight at the houses she still clears them, and she can
 
 test('let go of, she comes round at the edge of the river from any side', () => {
   for (let yaw = 0; yaw < 6.2; yaw += 0.7) {
-    const f = liftOff(150, 70, 60, yaw, AIR.cruise);
-    fly(f, 90, 0, 0, () => assert.ok(Math.hypot(f.x - WORLD_CENTER[0], f.z - WORLD_CENTER[1]) < 600, `${f.x}, ${f.z}`));
+    const f = liftOff(480, 70, -385, yaw, AIR.cruise);
+    fly(f, 90, 0, 0, () => assert.ok(Math.hypot(f.x - WORLD_CENTER[0], f.z - WORLD_CENTER[1]) < SKY.reach + 0.01, `${f.x}, ${f.z}`));
   }
 });
 
@@ -65,7 +66,7 @@ test('she turns in a true bank, right for right, and passes under the bridge', (
   const b = createBoat([0, 0, 0]);
   poseFlight(f, b);
   assert.ok(rotate(b.q, [1, 0, 0])[1] > 0.4, 'her left wing is up');
-  const u = liftOff(RIPAS.x - 60, 5, RIPAS.pylonZ + 90, Math.PI / 2, AIR.cruise);
+  const u = liftOff(RIPAS.x - 60, 5, RIPAS.pylonZ - 55, Math.PI / 2, AIR.cruise);
   u.t = 9;
   fly(u, 4, 0.2, 0, () => { if (Math.abs(u.x - RIPAS.x) < 10) assert.ok(u.y < RIPAS.deckY - 4, `${u.y} m under the road`); });
   assert.ok(u.x > RIPAS.x + 10);

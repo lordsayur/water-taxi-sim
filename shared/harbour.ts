@@ -27,13 +27,14 @@ const sizeOf = (s: Service) => (s.house ? BENGKEL : PONTOON);
 const SERVED = 9;
 
 export const SERVICES: Service[] = [
-  { kind: 'fuel', name: 'Fuel station, city', x: -205, z: -50 },
-  { kind: 'fuel', name: 'Fuel station, RIPAS', x: 362, z: 70 },
-  { kind: 'fuel', name: 'Fuel station, south', x: -140, z: 325 },
+  { kind: 'fuel', name: 'Fuel station, city', x: -205, z: -228 },
+  { kind: 'fuel', name: 'Fuel station, RIPAS', x: 108, z: -322 },
+  { kind: 'fuel', name: 'Fuel station, Setia', x: 520, z: -300 },
+  { kind: 'fuel', name: 'Fuel station, up river', x: 60, z: 452 },
   { kind: 'workshop', name: 'Workshop, Yayasan', x: QUAY.x + 5, z: 160 },
   { kind: 'workshop', name: 'Workshop, Waterfront', x: QUAY.x + 5, z: -55, showroom: true },
-  { kind: 'workshop', name: "Workshop, Kg Setia 'A'", x: -64, z: 87, house: { end: [-76.85, 90], face: 1 } },
-  { kind: 'workshop', name: 'Workshop, Kg Sungai Kebun', x: -56.8, z: 222.6, house: { end: [-44.97, 226], face: -1 } },
+  { kind: 'workshop', name: "Workshop, Kg Setia 'A'", x: 362.6, z: -227.2, house: { end: [350, -224], face: 1 } },
+  { kind: 'workshop', name: 'Workshop, Kg Sungai Kebun', x: -24.8, z: 71.6, house: { end: [-13, 75], face: -1 } },
 ];
 
 /** Which side of it boats come to: +x or -x. */

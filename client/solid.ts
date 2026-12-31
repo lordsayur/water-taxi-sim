@@ -25,6 +25,9 @@ export function gridGeometry(M: number, N: number, at: (i: number, j: number) =>
   return g;
 }
 
+/** Every rounded box made so far: they are slow to work out, and people and boats ask for the same ones again and again. */
+const PADS = new Map<string, THREE.BufferGeometry>();
+
 export class Solid {
   private parts: THREE.BufferGeometry[] = [];
   get empty(): boolean {
@@ -38,9 +41,9 @@ export class Solid {
     if (!smooth) g.computeVertexNormals();
     for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
     const n = g.attributes.position.count;
-    const c = new THREE.Color(color);
+    const c = new THREE.Color(color).toArray();
     const a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+    for (let i = 0; i < a.length; i++) a[i] = c[i % 3];
     g.setAttribute('color', new THREE.BufferAttribute(a, 3));
     this.parts.push(g);
     return this;
@@ -77,7 +80,9 @@ export class Solid {
 
   /** A box with soft edges, `r` metres round. */
   pad(at: V, size: V, r: number, color: THREE.ColorRepresentation, rot: V = [0, 0, 0]): this {
-    return this.add(new RoundedBoxGeometry(...size, 2, Math.min(r, ...size.map((d) => d / 2 - 1e-4))), color, place(at, rot), true);
+    const key = `${size}|${r}`;
+    if (!PADS.has(key)) PADS.set(key, new RoundedBoxGeometry(...size, 2, Math.min(r, ...size.map((d) => d / 2 - 1e-4))));
+    return this.add(PADS.get(key)!.clone(), color, place(at, rot), true);
   }
 
   /** A smooth skin over rings strung along a path, round at both ends: limbs, trunks, a head.
@@ -163,6 +168,13 @@ export function baked(o: THREE.Object3D): THREE.BufferGeometry {
     if (m instanceof THREE.Mesh && m.geometry.attributes.color) parts.push(m.geometry.clone().applyMatrix4(m.matrixWorld));
   });
   return new Solid().join(parts);
+}
+
+/** For what never moves again: where it stands is worked out once, not every frame. */
+export function still<T extends THREE.Object3D>(o: T): T {
+  o.updateMatrixWorld(true);
+  o.updateMatrixWorld = () => {};
+  return o;
 }
 
 /**

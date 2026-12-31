@@ -1,4 +1,4 @@
-"""Build the four village organisms from tools/village_layout.json.
+"""Build the village organisms from tools/village_layout.json.
 
 Run:  blender --background --factory-startup --python tools/build_villages.py [-- 4 5]
 (village numbers after `--` rebuild only those)

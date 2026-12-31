@@ -2,7 +2,8 @@ import { newCrew, drum, type Crew } from './regatta';
 import { RAMP, RAMPS, overRamps } from './ramps';
 import { HULLS, powerOf } from './rig';
 import { BOAT, HULL_RADIUS, collideBoat, collidePillars, collideWalls, createBoat, horizontalSpeed, rotate, stepBoat, type Body, type BoatInput, type Pillar, type Wall, type WaterFn } from './boat';
-import { CANAL, WORLD_CENTER, WORLD_RADIUS, cityReach, containBoat, upCanal } from './islands';
+import { CANAL, containBoat, onRiver, upCanal } from './islands';
+import { ENDS } from './shore';
 
 // Boat racing against AI boatmen. Pure, like the rest of shared/: a course is a list of gates
 // to pass in order; rivals find their own way between them on a grid of the real collision
@@ -22,38 +23,38 @@ export interface Course {
 
 const PI = Math.PI;
 /** Once round the jet ski circuit from the start: over a ramp on each straight, wide bends between. */
-const LAP = [[455, 258, 16], [515, 258, 16], [548, 225, 16], [515, 192, 16], [455, 192, 16], [395, 192, 16], [362, 225, 16], [395, 258, 16]];
+const LAP = [[478, -352, 16], [538, -352, 16], [571, -385, 16], [538, -418, 16], [478, -418, 16], [418, -418, 16], [385, -385, 16], [418, -352, 16]];
 export const COURSES: Course[] = [
   {
     name: 'Waterfront Sprint',
-    about: 'Past Yayasan and the Waterfront to the Kampong',
+    about: 'Past Yayasan and the Waterfront, round the point to the RIPAS bridge',
     start: { x: -268, z: 190, yaw: PI },
-    gates: [[-266, 110, 16], [-266, 10, 16], [-262, -100, 16], [-170, -120, 16], [-60, -60, 16], [0, 0, 16]].map(([x, z, r]) => ({ x, z, r })),
+    gates: [[-266, 110, 16], [-266, 10, 16], [-262, -100, 16], [-228, -190, 16], [-130, -290, 16], [20, -325, 16], [140, -285, 18]].map(([x, z, r]) => ({ x, z, r })),
   },
   {
     name: 'Long Canal',
-    about: 'Through the canal of Kg Saba, under three flyovers, and back',
-    start: { x: 335, z: 150, yaw: 0 },
-    gates: [[380, 195, 18], [428, 165, 12], [428, 0, 9], [428, -165, 12], [360, -190, 18], [335, 0, 14], [335, 150, 16]].map(([x, z, r]) => ({ x, z, r })),
+    about: 'Through the canal of Kg Bolkiah, under three flyovers, and back between the rows',
+    start: { x: 690, z: -520, yaw: 1.52 },
+    gates: [[755, -517, 14], [851, -580, 9], [947, -642, 12], [890, -677, 10], [775, -625, 12], [690, -520, 16]].map(([x, z, r]) => ({ x, z, r })),
   },
   {
-    name: 'South Canal',
-    about: 'The longest canal: four flyovers, then home by the open channel',
-    start: { x: -20, z: 330, yaw: -PI / 2 },
-    gates: [[-85, 340, 18], [-80, 400, 14], [44, 400, 9], [172, 400, 9], [278, 400, 14], [265, 335, 16], [120, 330, 12], [-20, 330, 14]].map(([x, z, r]) => ({ x, z, r })),
+    name: 'Burong Pingai Round',
+    about: 'Up river, through the canal of Kg Burong Pingai, and home by the main channel',
+    start: { x: 10, z: 352, yaw: 1.8 },
+    gates: [[115, 330, 14], [180, 399, 9], [240, 465, 12], [205, 510, 16], [110, 455, 16], [10, 352, 14]].map(([x, z, r]) => ({ x, z, r })),
   },
   {
     name: 'Jet Ski Jump',
     about: 'Three laps with two ramps. Land a long jump upright for a boost',
-    start: { x: 395, z: 258, yaw: PI / 2 },
+    start: { x: 418, z: -352, yaw: PI / 2 },
     gates: [...LAP, ...LAP, ...LAP].map(([x, z, r]) => ({ x, z, r })),
     craft: 'jetski',
   },
   {
     name: 'Regatta Kampong Ayer',
-    about: 'A 290 m sprint in lanes. Paddle on the beat of the drum',
-    start: { x: 552, z: 145, yaw: PI },
-    gates: [[552, 0, 30], [552, -145, 30]].map(([x, z, r]) => ({ x, z, r })),
+    about: 'A 290 m sprint in lanes along the city front. Paddle on the beat of the drum',
+    start: { x: -236, z: 165, yaw: PI },
+    gates: [[-236, 20, 30], [-236, -125, 30]].map(([x, z, r]) => ({ x, z, r })),
     craft: 'regatta',
     lanes: true,
   },
@@ -98,25 +99,26 @@ export interface Water { pillars: Pillar[]; walls: Wall[] }
 // --- finding a way ---------------------------------------------------------------------
 
 const CELL = 2;
-// Square, and wide enough to take in the Kianggeh, which runs out past the world's rim.
+// From the end of the Kianggeh to past Kg Bolkiah, and from one end of the river to the other: N cells by ROWS.
 const X0 = CANAL.x1 - 4;
-const N = Math.ceil((WORLD_CENTER[0] + WORLD_RADIUS - X0) / CELL);
-const Z0 = WORLD_CENTER[1] - WORLD_RADIUS;
+const N = Math.ceil((1110 - X0) / CELL);
+const Z0 = ENDS.z0 - 2;
+const ROWS = Math.ceil((ENDS.z1 + 2 - Z0) / CELL);
 /** Metres of clear water within which a route is discouraged from passing. */
 const ROOM = 6;
 
 /** What it costs to sail through each cell: 0 = blocked, 1 = open, more near something. */
 export function navGrid({ pillars, walls }: Water): Float32Array {
-  const grid = new Float32Array(N * N);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+  const grid = new Float32Array(N * ROWS);
+  for (let j = 0; j < ROWS; j++) for (let i = 0; i < N; i++) {
     const [x, z] = [X0 + i * CELL, Z0 + j * CELL];
-    if (upCanal(x, z) || cityReach(x, z, 3) || Math.hypot(x - WORLD_CENTER[0], z - WORLD_CENTER[1]) < WORLD_RADIUS - 3) grid[j * N + i] = 1;
+    if (upCanal(x, z) || onRiver(x, z, 3)) grid[j * N + i] = 1;
   }
   const mark = (x: number, z: number, r: number) => {
     const hard = r + HULL_RADIUS + 0.35;
     const reach = hard + ROOM;
     const [i0, i1] = [Math.max(0, Math.floor((x - reach - X0) / CELL)), Math.min(N - 1, Math.ceil((x + reach - X0) / CELL))];
-    const [j0, j1] = [Math.max(0, Math.floor((z - reach - Z0) / CELL)), Math.min(N - 1, Math.ceil((z + reach - Z0) / CELL))];
+    const [j0, j1] = [Math.max(0, Math.floor((z - reach - Z0) / CELL)), Math.min(ROWS - 1, Math.ceil((z + reach - Z0) / CELL))];
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const k = j * N + i;
       if (!grid[k]) continue;
@@ -143,9 +145,10 @@ export const costAt = (grid: Float32Array, [x, z]: [number, number]): number => 
 export function findPath(grid: Float32Array, a: [number, number], b: [number, number], greed = 1): [number, number][] | null {
   const cell = ([x, z]: [number, number]) => Math.round((z - Z0) / CELL) * N + Math.round((x - X0) / CELL);
   const [from, to] = [cell(a), cell(b)];
+  if (!grid[to]) return null; // or the whole river is searched for a way there
   const [ti, tj] = [to % N, Math.floor(to / N)];
-  const cost = new Float32Array(N * N).fill(Infinity);
-  const came = new Int32Array(N * N).fill(-1);
+  const cost = new Float32Array(N * ROWS).fill(Infinity);
+  const came = new Int32Array(N * ROWS).fill(-1);
   // A binary heap of [priority, cell].
   const heap: [number, number][] = [[0, from]];
   const push = (e: [number, number]) => {
@@ -175,7 +178,7 @@ export function findPath(grid: Float32Array, a: [number, number], b: [number, nu
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
       const [i, j] = [ci + di, cj + dj];
       const k = j * N + i;
-      if ((!di && !dj) || i < 0 || j < 0 || i >= N || j >= N || !grid[k]) continue;
+      if ((!di && !dj) || i < 0 || j < 0 || i >= N || j >= ROWS || !grid[k]) continue;
       // Rounded as `cost` stores it: a hair less would look like a better way, for ever.
       const g = Math.fround(cost[c] + Math.hypot(di, dj) * grid[k]);
       if (g >= cost[k]) continue;
