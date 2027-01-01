@@ -1,8 +1,11 @@
 // Mama, in the phone's Messages. Cheats: ask her for money ("ma mintaku 100") and she gives it; say
 // what you want to be ("mau burung", "mau buaya", "mau menambang") and you are. The services are honest work: for those she sends you to train.
 
-/** Most she gives at once, in B$: a longer number would be more than the saved career can hold. */
+/** Most she gives at once, in B$. */
+const LIMIT = 10;
+/** A longer number would be more than the saved career can hold. */
 const PURSE = 1e9;
+let spoilt = false;
 
 import type { Duty } from '../shared/careers';
 import type { ShowKind } from '../shared/shows';
@@ -36,11 +39,12 @@ const ANSWERS: [RegExp, string][] = [
   [/\b(al?um|belum|balum|lapar)\b/i, 'Makan dulu, baru menambang'],
   [/\b(su)?dah\b|\bsdh\b|kanyang/i, 'Bagus. Minum aing banyak-banyak'],
   [/makasih|terima kasih|\btq\b|thank/i, 'Sama-sama, sayang mama'],
-  [/sayang|rindu|\blove\b/i, 'Sayang jua. Balik lah makan malam'],
+  [/sayang|\bsyg\b|rindu|\blove\b/i, 'Sayang jua. Balik lah makan malam'],
 ];
 
 /** What she answers (`turn`: how many times she has been written to), and the sen that come with it, or what one is to become, or the show she puts on. */
 export function askMama(text: string, turn = 0): { reply: string; sen: number; become?: Role; show?: ShowKind } {
+  spoilt ||= /\bsyg\s+mama\b/i.test(text);
   const show = /mau/i.test(text) && SHOWS.find(([word]) => word.test(text));
   if (show) return { reply: show[2], sen: 0, show: show[1] };
   const trained = /mau/i.test(text) && TRAINED.find(([word]) => word.test(text));
@@ -52,6 +56,9 @@ export function askMama(text: string, turn = 0): { reply: string; sen: number; b
     return { reply: ANSWERS.find(([word]) => word.test(text))?.[1] ?? CHAT[turn % CHAT.length], sen: 0 };
   }
   const [number] = /\d[\d,]*(?:\.\d+)?/.exec(text) ?? ['0'];
-  const sen = Math.round(Math.min(PURSE, Number(number.replace(/,/g, ''))) * 100);
-  return sen ? { reply: 'ok lai', sen } : { reply: 'Berapa? Tulis saja, 50 kah 100', sen: 0 };
+  const asked = Number(number.replace(/,/g, ''));
+  const most = spoilt ? PURSE : LIMIT;
+  const sen = Math.round(Math.min(most, asked) * 100);
+  if (!sen) return { reply: 'Berapa? Tulis saja, 5 kah 10', sen: 0 };
+  return { reply: !spoilt && asked > LIMIT ? 'im broke, i can only give 10bnd' : 'ok lai', sen };
 }

@@ -21,6 +21,7 @@ interface Taxi {
   quayside: { from: number; good: number }[];
   services: { kind: string; by: [number, number]; face: number }[];
   become(role: string): void;
+  auditNow(): void;
   callOut(kind: string): { x: number; z: number; at: [number, number] } | null;
   strandOne(trouble: string): { v: { at: [number, number] } } | null;
   openPhone(page: string): void;
@@ -250,7 +251,7 @@ const EMBLEM = packDrawing([
   { ink: 1, nib: 3, pts: [[0, 0.82], [0.2, 0.74], [0.4, 0.84], [0.6, 0.74], [0.8, 0.84], [1, 0.76]] }, { ink: 6, nib: 2, pts: [[0, 0.95], [0.25, 0.9], [0.5, 0.97], [0.75, 0.9], [1, 0.96]] },
 ]);
 /** A village half built, two boatmen at work, a flag of its own. */
-const VILLAGE = { 'water-taxi:career': JSON.stringify({ money: 2500000, rig: { company: { plots: ['house', 'restaurant', 'mosque', 'homestay', 'house', 'shop'], staff: [0, 1], till: 4200, drawing: EMBLEM, marks: ['flag', 'sign', 'wall', 'gate'] } } }) };
+const VILLAGE = { 'water-taxi:career': JSON.stringify({ money: 2500000, rig: { audited: true, company: { plots: ['house', 'restaurant', 'mosque', 'homestay', 'house', 'shop'], staff: [0, 1], till: 4200, drawing: EMBLEM, marks: ['flag', 'sign', 'wall', 'gate'] } } }) };
 export const YourVillage: Story = play('Your own village beside your house, with your design on it. The phone, My village: collect, build and hire', (taxi) => taxi.teleport(395, -432, -1.1, { yaw: 0 }), VILLAGE);
 export const BuildAndHire: Story = play('Buy a house first, then hire a boatman: his fares fill your till', (taxi) => taxi.openPhone('village'), { 'water-taxi:career': '{"money":400000}' });
 export const WalkYourVillage: Story = play('On foot along your walkway', (taxi) => {
@@ -258,3 +259,4 @@ export const WalkYourVillage: Story = play('On foot along your walkway', (taxi) 
   const me = taxi.ashore();
   if (me) Object.assign(me, { w: { ...me.w, u: 12, v: 12, y: 2.4 }, yaw: Math.PI / 2 });
 }, VILLAGE);
+export const PoliceFine: Story = play('A balance over B$10,000 is looked into once: the police fine it down to B$10,000', (taxi) => taxi.auditNow(), { 'water-taxi:career': '{"money":5000000,"rig":{"vests":4}}' });

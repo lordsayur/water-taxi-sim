@@ -297,13 +297,26 @@ export interface Rig {
   papers: Papers;
   /** The village he builds beside his house, and who works for him. */
   company: Company;
+  /** The police have looked into their money, which they do once. */
+  audited: boolean;
 }
 
-export const newRig = (): Rig => ({ boat: 'plank', parked: {}, engine: 'outboard60', roof: 'none', inside: 'benches', style: newStyle(), vests: 2, owned: ['plank', 'outboard60', 'none'], fuel: TANK, bottles: 0, hull: 100, wins: 0, tours: 0, hoard: newHoard(), coop: [], berangan: newWallet(), papers: newPapers(), company: newCompany() });
+/** Most a saved balance keeps when the police look into it, in sen. */
+export const AUDIT_KEEP = 10_000_00;
+/** The fine in sen, once only: whatever is over `AUDIT_KEEP`. */
+export function audit(rig: Rig, money: number): number {
+  const fine = rig.audited ? 0 : Math.max(0, money - AUDIT_KEEP);
+  rig.audited = true;
+  return fine;
+}
+
+export const newRig = (): Rig => ({ boat: 'plank', parked: {}, engine: 'outboard60', roof: 'none', inside: 'benches', style: newStyle(), vests: 2, owned: ['plank', 'outboard60', 'none'], fuel: TANK, bottles: 0, hull: 100, wins: 0, tours: 0, hoard: newHoard(), coop: [], berangan: newWallet(), papers: newPapers(), company: newCompany(), audited: true });
 
 /** A rig read back from storage, with anything missing or odd replaced. */
 export function readRig(raw: unknown): Rig {
   const r = { ...newRig(), ...(raw && typeof raw === 'object' ? (raw as Partial<Rig>) : {}) };
+  // A save from before the police looked has still to be looked at.
+  if (raw && typeof raw === 'object') r.audited = (raw as Partial<Rig>).audited === true;
   const num = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, v)) : max);
   const count = (v: unknown) => (typeof v === 'number' && v > 0 && Number.isFinite(v) ? Math.floor(v) : 0);
   const [wins, tours] = [count(r.wins), count(r.tours)];
@@ -335,6 +348,7 @@ export function readRig(raw: unknown): Rig {
     berangan: readWallet(r.berangan),
     papers: readPapers(r.papers),
     company: readCompany(r.company),
+    audited: r.audited,
   };
 }
 /** How many catches she carries, with or without a cool box. */

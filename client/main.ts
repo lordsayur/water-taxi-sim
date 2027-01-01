@@ -91,7 +91,7 @@ import { makeShows } from './shows';
 import { SHOW_FOR, showAt, type ShowKind } from '../shared/shows';
 import { ALOFT, JONG_BATU_LEGEND, JONG_STORY, PICTURES, PORTRAIT, SHOTS, TOURS } from '../shared/tours';
 import { BENGKEL, SERVICES, alongside, faceOf, nearestService, serviceAt, type Service } from '../shared/harbour';
-import { BOTTLE, ENGINES, FITTINGS, FUEL_PRICE, HOLED, HULLS, INSIDES, LOST_FINE, MARKS, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, PADDLING, pour, basketOf, boatsFor, tankOf, burn, fillUp, fixed, handOutVests, hasRoof, haulageOf, holdIn, insideOf, markBlocked, seatsIn, treatOf, holdOf, inspect, knock, lookOf, mend, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type FittingKey, type TankKey, type HullKey, type InsideKey, type MarkKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
+import { BOTTLE, ENGINES, FITTINGS, FUEL_PRICE, HOLED, HULLS, INSIDES, LOST_FINE, MARKS, MAX_VESTS, NAME_LENGTH, NEON_PRICE, PAINTS, PROPS, ROOFS, STICKERS, TANKS, VEST_FINE, VEST_PRICE, PADDLING, pour, basketOf, boatsFor, tankOf, burn, fillUp, fixed, handOutVests, hasRoof, haulageOf, holdIn, insideOf, markBlocked, seatsIn, treatOf, holdOf, inspect, knock, lookOf, mend, audit, AUDIT_KEEP, newRig, newStyle, parkedOf, powerOf, readRig, takeOut, soundness, stickerNeeds, vestsToGive, wearOf, type EngineKey, type FittingKey, type TankKey, type HullKey, type InsideKey, type MarkKey, type Look as BoatLook, type PaintKey, type PropKey, type Rig, type RoofKey, type StickerKey } from '../shared/rig';
 import { HELP, SHIP, callTow, createTraffic, faultsOf, fireOn, helpHer, ignite, isCapsized, ropeEnds, sendOff, shipWall, smallBoats, stepCasualty, stepTow, stepTraffic, strand, type Help, type Taxi, type Trouble, type Vessel } from '../shared/traffic';
 import { addLandmarks } from './landmarks';
 import { skyAt } from './daylight';
@@ -2074,6 +2074,16 @@ function earned(what: 'wins' | 'tours') {
   if (won) setTimeout(() => say(`New sticker: ${STICKERS[won].name}! Put it on at a workshop`, 7), 3500);
 }
 game.score = typeof career.money === 'number' && Number.isFinite(career.money) ? Math.round(career.money) : FLOAT;
+// The police look into a balance too big, once, at some moment in the first few minutes; a modest one passes at once.
+if (game.score <= AUDIT_KEEP) audit(rig, game.score);
+let auditAt = 30 + Math.random() * 150;
+function meetAuditor() {
+  if (rig.audited || t < auditAt) return;
+  const fine = audit(rig, game.score);
+  game.score -= fine;
+  saveCareer();
+  if (fine) say(`🚓 Polis: "Duit dari mana sabanyak ani?" Fined ${bnd(fine)}`, 10);
+}
 // A brand new player: one fare waits at the village stairs across from home, for the next village
 // along, and the lines on screen say what to do until someone has been landed.
 const FIRST_KEY = 'water-taxi:firsttrip';
@@ -5959,6 +5969,7 @@ if (import.meta.env.DEV) {
     waypoints: () => waypoints,
     orbit,
     moor,
+    auditNow: () => (auditAt = t),
     castOff,
     ashore: () => ashore,
     hens: () => hens,
@@ -7114,6 +7125,7 @@ function frame() {
   aimCamera(heading);
   stepShoot();
   stepSnare();
+  meetAuditor();
   stepBookings();
   stepGoods(dt);
   stepFood();

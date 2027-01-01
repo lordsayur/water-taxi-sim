@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.21.1",
+    "date": "2027-01-01",
+    "title": "Mama is on a budget",
+    "notes": [
+      "Mama has less money to give than before."
+    ]
+  },
+  {
     "version": "1.21.0",
     "date": "2027-01-01",
     "title": "Races through the villages, and a better map",

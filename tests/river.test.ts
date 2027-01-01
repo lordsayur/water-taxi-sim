@@ -278,7 +278,7 @@ test('fuel, repairs and storage never strand or cheat the boatman', () => {
   assert.ok(mend(rig, 0, true).points > 99 && mend(rig, 0).points === 0);
   assert.equal(mend(rig, -1e7, true).points, 100);
   assert.deepEqual(readRig(null), newRig());
-  assert.deepEqual(readRig({ engine: 'warp', roof: 'toString', vests: 99, fuel: 'x', hull: -5, owned: 3 }), { ...newRig(), vests: MAX_VESTS, hull: 0 });
+  assert.deepEqual(readRig({ engine: 'warp', roof: 'toString', vests: 99, fuel: 'x', hull: -5, owned: 3 }), { ...newRig(), vests: MAX_VESTS, hull: 0, audited: false });
 });
 
 test('bigger engines are faster and still stable in a hard turn', () => {

@@ -8,7 +8,7 @@ import { bookTour, createGame, patience, quoteFor, stepGame, toursNow } from '..
 import { CREW, GOODS, MEAL, OFFERS, aboardOf, restockGoods, seatsOfGoods, stepPorters, type Load, type Porter } from '../shared/goods';
 import { SERVICES, alongside, serviceAt } from '../shared/harbour';
 import { costAt, findPath, navGrid } from '../shared/race';
-import { HULLS, newRig, readRig } from '../shared/rig';
+import { AUDIT_KEEP, HULLS, audit, newRig, readRig } from '../shared/rig';
 import { TOURS } from '../shared/tours';
 import { createTraffic, faultsOf, helpHer, isCapsized, sendOff, stepCasualty, stepTraffic, strand, type Point } from '../shared/traffic';
 import { waterAt } from '../shared/waves';
@@ -176,4 +176,13 @@ test('goods are carried aboard and ashore piece by piece, and only while she lie
   assert.deepEqual(run(5, 45), { loaded: 0, landed: 1 });
   assert.equal(aboardOf(load), 0);
   assert.ok(!crew.length && MEAL < 0);
+});
+
+test('the police look into a big balance once: old saves only, and down to what they may keep', () => {
+  const old = readRig({ vests: 2 });
+  assert.equal(audit(old, AUDIT_KEEP + 500), 500);
+  assert.equal(audit(old, AUDIT_KEEP * 9), 0, 'only once');
+  assert.equal(audit(readRig(JSON.parse(JSON.stringify(old))), AUDIT_KEEP * 9), 0, 'and it is remembered');
+  assert.equal(audit(readRig({}), 100), 0, 'nothing to take');
+  assert.equal(audit(newRig(), AUDIT_KEEP * 9), 0, 'a new player is never looked into');
 });
