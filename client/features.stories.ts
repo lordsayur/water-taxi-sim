@@ -260,3 +260,14 @@ export const WalkYourVillage: Story = play('On foot along your walkway', (taxi) 
   if (me) Object.assign(me, { w: { ...me.w, u: 12, v: 12, y: 2.4 }, yaw: Math.PI / 2 });
 }, VILLAGE);
 export const PoliceFine: Story = play('A balance over B$10,000 is looked into once: the police fine it down to B$10,000', (taxi) => taxi.auditNow(), { 'water-taxi:career': '{"money":5000000,"rig":{"vests":4}}' });
+export const EnglishBubbles: Story = play('Speech bubbles in English: the customers at these stairs call out. Change it under Settings on the phone (P)', () => {}, { 'water-taxi:speech': 'en' });
+/** A newcomer: no name yet, so the game's own welcome is up. */
+export const ChooseLanguage: Story = {
+  render: () => {
+    const frame = document.createElement('iframe');
+    frame.title = 'The game';
+    frame.src = '/?story';
+    frame.style.cssText = 'position:fixed;inset:0;border:0;width:100%;height:100%';
+    return frame;
+  },
+};

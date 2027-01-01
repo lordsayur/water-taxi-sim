@@ -233,6 +233,46 @@ body.touch #steer .knob {
   font: 800 18px/1 var(--type);
 }
 
+#name-speech {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  width: 100%;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 650;
+}
+#name-speech span {
+  grid-column: 1 / -1;
+}
+#name-prompt #name-speech button {
+  padding: 0.4rem;
+  border: 2px solid var(--line);
+  background: rgba(4, 16, 26, 0.75);
+  color: inherit;
+  font: 750 14px/1.25 var(--type);
+  cursor: pointer;
+}
+#name-prompt #name-speech button[aria-pressed='true'] {
+  border-color: var(--gold);
+  background: rgba(255, 210, 74, 0.22);
+}
+#name-speech small {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+/* A small phone on its side: everything up to Set sail without scrolling. */
+@media (max-height: 420px) {
+  #name-prompt .welcome { gap: 0.35rem; padding-top: 0.9rem; }
+  #name-prompt h1 { font-size: 1.6rem; }
+  #name-prompt :is(h1 small, label, #name-speech small) { display: none; }
+  #name-prompt :is(input, #name-go) { min-height: 2.6rem; }
+}
+
 /* The welcome, and the game's name wherever it is written large. */
 .welcome {
   display: grid;

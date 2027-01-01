@@ -29,6 +29,7 @@ import { DEBRIS_COUNT, DEBRIS_TYPES, type DebrisType } from '../shared/debris';
 import { DOCK_MAX_SPEED, STAIR_HALF, backwash, berthPoint, dockedAt, ropeIn, touchOf } from '../shared/docks';
 import { inBoat, stepBoarding } from '../shared/boarding';
 import { carry, heardAt, TIPS, lineOf, replyOf, showTalk, tell, type Item, type News, type Tip, type Topic } from '../shared/gossip';
+import { BUAYA, FISHER, GRIPES, MAYDAY, SHOUTS, inEnglish, type Gripe } from '../shared/talk';
 import { WEATHERS, WEATHER_KEYS, airOf, blow, nextWeather, stepAir, type Air, type WeatherKey } from '../shared/sky';
 import { bookTour, headsOf, partyFor, PARTY, toursNow, nextOff, IN_BOAT, ON_STAIR, SWIM_TIME, MEET, TRANSFER_TIME, call, cannotPay, createGame, firstFare, isNight, patience, pick, refusing, release, roomAt, scareOff, seatsFree, spill, quoteFor, stepGame, stepOverboard, stepTours, touring, transferProgress, villageWalk, type Customer, type DockLayout, type GameEvent, type GameState } from '../shared/game';
 import { buildOceanScene, attachOrbit, SKYWARD, orbitCamera, type Graphics } from './ocean';
@@ -900,22 +901,25 @@ function syncPassengers() {
   ]);
 }
 
-/** What customers shout from the stairs: locals, visitors, and either when they are running out
- * of patience or will not get into an open boat. */
-const SHOUTS = {
-  local: ['Bang, sini bang! 👋', 'Perahu! Perahu! 🛶', 'Ambil ku, bang! 🙋', 'Lapar ku sudah, bang 🍜', 'Bang hensem, sini! 😘', 'Jangan tah jual mahal 😏', 'Kadai kan tutup sudah! 🏃', 'Ku bayar labih, janji! 🤞', 'Bah, bila kan jalan? 😌', 'Panas eh, malating ku 🥵', 'Bini ku manunggu! 😰', 'Au bah, sini saja 😄'],
-  tourist: ['Hello! Over here! 👋', 'Boat, please! 🛶', 'Is this the queue? 🤔', 'I only have selfies 🤳', 'Take my money! 💵', 'Ambuyat tour? 🥢'],
-  late: [['Lakas bang! Lakas! 😫', 'Barakar ku sudah di sini 🌳', 'Sampai babulu ku manunggu 🐒', 'Bah, tidur dulu ku 😴'], ['Hurry, please! 😫', 'I have grown roots 🌳', 'My flight is today! ✈️']],
-  wet: [['Mana bumbungnya, bang? ☔', 'Kan mandi kah ku ani? 🚿', 'Rambut ku baru set! 💇'], ['Got a roof? ☔', 'I showered already 🚿']],
-  bomoh: ['Ku bomoh buaya, bang 🧿', 'Kanal ku tu, si Buaya 🐊', 'Jangan takut, ku ada 😌'],
-  cashless: [['Berangan saja ku ada 🍌', 'Nada usin tunai, bang 😅', 'Dompet ku tinggal di rumah 🫣'], ['Do you take berangan? 🍌', 'No cash, sorry! 😅']],
+// What people say in the bubbles: as they talk, or (Settings) the locals in English too.
+const SPEECH_KEY = 'water-taxi:speech';
+let english = localStorage.getItem(SPEECH_KEY) === 'en';
+const speak = (line: string): string => (english ? inEnglish(line) : line);
+const speechBtn = document.getElementById('settings-speech')!;
+const speechPicks = [...document.querySelectorAll<HTMLButtonElement>('#name-speech button')]; // the same choice, on the welcome
+const paintSpeech = () => {
+  speechBtn.textContent = `Speech bubbles: ${english ? 'English' : 'Malay + English'}`;
+  for (const b of speechPicks) b.setAttribute('aria-pressed', String((b.dataset.speech === 'en') === english));
 };
-/** From a boat in trouble, for the river assistance. */
-const MAYDAY: Record<Trouble, string[]> = {
-  flipped: ['Tulung! Tabalik perahu ku! 😱', 'Sajuk eh aing ani 🥶'],
-  holed: ['Bucur perahu ku! 🪣', 'Lakas bang, masuk aing sudah 😰'],
-  dry: ['Kahabisan minyak ku 😅', 'Lupa mengisi minyak tadi ⛽'],
-};
+function setSpeech(en: boolean): void {
+  english = en;
+  localStorage.setItem(SPEECH_KEY, en ? 'en' : 'ms');
+  talk.clear(); // what is up now was worded the other way
+  paintSpeech();
+}
+paintSpeech();
+speechBtn.addEventListener('click', () => setSpeech(!english));
+for (const b of speechPicks) b.addEventListener('click', () => setSpeech(b.dataset.speech === 'en'));
 /** Seconds between shouts at one stair, and how long each stays up. */
 const [CALL_EVERY, CALL_FOR, EARSHOT] = [3.6, 2.5, 110];
 /** What people are talking about (shared/gossip.ts), and what was said last at each stair. */
@@ -964,38 +968,19 @@ function calls(): Label[] {
     const at = c && passengers.get(c.id)?.root.position;
     if (!at || into > CALL_FOR) return [];
     const mood = c.tourist ? 1 : 0;
-    const say = refusing(game) ? SHOUTS.wet[mood] : cannotPay(game, c) ? SHOUTS.cashless[mood] : !c.first && patience(game) - (t - c.waitSince) < 20 ? SHOUTS.late[mood] : c.bomoh ? SHOUTS.bomoh : c.tourist ? SHOUTS.tourist : SHOUTS.local;
+    const lines = refusing(game) ? SHOUTS.wet[mood] : cannotPay(game, c) ? SHOUTS.cashless[mood] : !c.first && patience(game) - (t - c.waitSince) < 20 ? SHOUTS.late[mood] : c.bomoh ? SHOUTS.bomoh : c.tourist ? SHOUTS.tourist : SHOUTS.local;
     // Every other time it is not the boat they talk to, but each other: some news, and what the next one makes of it.
     let last = talk.get(i);
     if (last?.turn !== turn) {
       const item = turn % 4 === 1 && !c.first ? rumour(i) : null;
       const reply = turn % 4 === 2 && last?.news && last.turn === turn - 1 && queue.length > 1;
-      last = { turn, news: !!item, text: item ? lineOf(item, !!c.tourist, Math.random()) : reply ? replyOf(!!c.tourist, Math.random()) : say[(turn + c.id) % say.length] };
+      last = { turn, news: !!item, text: item ? lineOf(item, !!c.tourist, Math.random(), speak) : reply ? replyOf(!!c.tourist, Math.random(), speak) : lines[(turn + c.id) % lines.length] };
       talk.set(i, last);
     }
-    return [{ text: last.text, look: 'bubble', x: at.x, y: at.y + 1.8, z: at.z, size: Math.min(1, 0.3 + into * 5) }];
+    return [{ text: speak(last.text), look: 'bubble', x: at.x, y: at.y + 1.8, z: at.z, size: Math.min(1, 0.3 + into * 5) }];
   });
 }
 
-/** What passengers say about the ride: locals, then visitors. */
-const GRIPES = {
-  shaken: [['Bisai-bisai, bang! 😱', 'Tacabut jantung ku! 💔', 'Kan lumba kah ani? 🏁', 'Gugur gigi palsu ku! 🦷', 'Mama! Mau balik! 😭', 'Ampun bang, ampun! 🙏', 'Kajar-kajar lutut ku! 🦵', 'Tinggal nyawa ku di belakang 👻', 'Membari tungkal! 😖'], ['Slow down! 😱', 'I left my soul back there 👻', 'I feel sick… 🤢', 'Is this the fast ferry? 😵']],
-  fast: [['Memius eh! 💨', 'Ijap ku! 😳', 'Telakap karang tudung ku ni 🧕', 'Kajar-kajar lutut ku 🦵'], ['Whoa, fast! 💨', 'Hold my hat! 👒', 'Best ride ever! 🤩']],
-  crash: [['Aduh, kapala ku! 🤕', 'Mak oi! 😵', 'Lesen beli di mana, bang? 😤', 'Mata di mana, bang? 👀', 'Atu tiang, bukan jalan! 🤦', 'Banjul sudah dahi ku 🥚'], ['Ouch! My head! 🤕', 'Where did you get your licence? 😤', 'That was a whole village! 🤦', 'Can you even drive? 😳']],
-  slip: [['Eh! Tagalincir ia! 😱', 'Pigang bang, pigang! ✋', 'Rapat sikit, bang! 🛶'], ['They slipped! 😱', 'Hold the boat still! ✋']],
-  gone: [['Eh! Ada urang gugur! 😱', 'Bang, kurang satu! ☝️', 'Bah, mandi sungai tah ia 🏊'], ['Someone fell in! 😱', 'We are one short! ☝️', 'Was that on purpose? 😳']],
-  help: [['Tolong bang! 🆘', 'Ada buaya kah sini? 🐊', 'Basah telefon ku! 📱', 'Nda ku pandai barenang! 😭'], ['Help! 🆘', 'Are there crocodiles? 🐊', 'My phone! 📱']],
-  buaya: [['BUAYAAA! 🐊😱', 'Atu bukan kayu, bang! 🪵', 'Lakas bang! Ia liat ku! 👀', 'Manis ku, bang, jangan ku dulu 😭', 'Angkat kaki! Angkat kaki! 🦶'], ['CROCODILE! 🐊😱', 'That is NOT a log! 🪵', 'It winked at me! 😳', 'I taste terrible! 😭']],
-  robbed: [['Selipar ku! Baru bali! 🩴😭', 'Balikkan selipar ku! 😡', 'Sabalah saja diambilnya! 🩴', 'Bang, ganti selipar ku! 💸'], ['My flip-flop! 🩴😭', 'He took the left one! 😡', 'Is there a refund? 🩴']],
-  bomoh: [['Bah, balik tah kau 🧿', 'Assalamualaikum, Buaya 🐊', 'Kawan lama ku tu 😌', 'Jangan kacau urang ah ☝️'], ['Hello, old friend 🐊']],
-  picture: [['Cantik eh! 📸'], ['Beautiful! 📸', 'One more! 🤳', 'Hold still, please! 📷', 'My mother will love this 🥹', 'Is my finger on the lens? 🤔', 'This one is going on the fridge 🧲']],
-  soaked: [['Basah kuyup ku! 🥶', 'Macam ikan masin ku 🐟', 'Minta diskaun, bang! 😤', 'Ganti tilam ku saja 😒'], ['I am soaked! 🥶', 'I want a discount! 😤', 'There is a fish in my shirt 🐟']],
-  wet: [['Hujan bang! Basah! 🌧️', 'Mandi parcuma ku 🚿', 'Bajemur sia-sia kain ku 👕'], ['We are getting wet! 🌧️', 'Free shower, thanks 🚿']],
-  stuck: [['Napa baranti? 🤨', 'Abis minyak kah? ⛽', 'Bang, tidur kah? 😴', 'Kan mamancing kah kitani? 🎣', 'Lidut jua eh 🐌', 'Gagas jua ku ni ⏰', 'Kan beria ku ni 😣'], ['Why have we stopped? 🤨', 'Is this the tour? 📸', 'Are you asleep? 😴']],
-  late: [['Lama jua ani… 😩', 'Jauh lagi kah, bang? 🥱', 'Barjanggut ku sudah 🧔', 'Panyu pun laju lagi 🐢', 'Lidut jua eh 🐌', 'Betabiat eh 😤'], ['Are we there yet? 🥱', 'A turtle just passed us 🐢', 'I was young when we left 👴']],
-  fire: [['Api! Api! 🔥😱', 'Bang, satay kah kitani? 🍢', 'Siram bang, siram! 🪣', 'Tabakar bulu kaki ku! 🦵🔥', 'Bomba! Bombaaa! 🚒'], ['Fire! Fire! 🔥😱', 'Is it meant to smoke? 😳', 'I did not order barbecue 🍢', 'Water! Anyone! 🪣']],
-};
-type Gripe = keyof typeof GRIPES;
 let grumble: { id: number; text: string; at: number } | null = null;
 const GRUMBLE_FOR = 2.8;
 /** One of them speaks up; a new one waits its turn unless it `cuts` in. */
@@ -1035,12 +1020,10 @@ function gossip(): void {
   const c = game.aboard[Math.floor(Math.random() * game.aboard.length)];
   const item = rumour(c.from);
   if (!item) return;
-  grumble = { id: c.id, text: lineOf(item, !!c.tourist, Math.random()), at: t };
+  grumble = { id: c.id, text: lineOf(item, !!c.tourist, Math.random(), speak), at: t };
   const other = game.aboard.find((o) => o !== c);
-  if (other) answer = { id: other.id, text: replyOf(!!other.tourist, Math.random()), at: t + GRUMBLE_FOR + 0.3 };
+  if (other) answer = { id: other.id, text: replyOf(!!other.tourist, Math.random(), speak), at: t + GRUMBLE_FOR + 0.3 };
 }
-/** What a rival shouts when the player, as the crocodile, comes for his slippers. */
-const BUAYA = ['Buayaaa! 🐊😱', 'Selipar ku! 🩴😭', 'Lari! Lari! 💨', 'Ku balik menoreh saja 😭', 'Atu bukan kayu! 🪵'];
 /** What each was up to when last looked at. */
 const taxiWas = new Map<Taxi, { earned: number; crew: number; riders: Customer[]; alight: boolean; charred: boolean }>();
 function listenToTaxis(): void {
@@ -1066,21 +1049,21 @@ function grumbles(): Label[] {
   const rider = grumble && t - grumble.at < GRUMBLE_FOR ? passengers.get(grumble.id) : undefined;
   if (rider?.root.parent === boatGroup && rider.root.visible) {
     const { x, y, z } = new THREE.Vector3(0, 1.0, 0).applyQuaternion(rider.sit.trunk.getWorldQuaternion(new THREE.Quaternion())).add(rider.root.getWorldPosition(new THREE.Vector3()));
-    said.push({ text: grumble!.text, look: 'bubble', x, y, z, size: up(t - grumble!.at), near: true });
+    said.push({ text: speak(grumble!.text), look: 'bubble', x, y, z, size: up(t - grumble!.at), near: true });
   }
   const lame = traffic.casualty;
   if (rescuer && lame && lame.done === null && !lame.righting && lame.line === null && (t / 5) % 1 < 0.6) {
     const list = MAYDAY[lame.trouble];
-    said.push({ text: list[Math.floor(t / 5) % list.length], look: 'bubble', x: lame.v.at[0], y: lame.v.body.pos[1] + 2.6, z: lame.v.at[1] });
+    said.push({ text: speak(list[Math.floor(t / 5) % list.length]), look: 'bubble', x: lame.v.at[0], y: lame.v.body.pos[1] + 2.6, z: lame.v.at[1] });
   }
-  if (scream && t - scream.at < GRUMBLE_FOR) said.push({ text: scream.text, look: 'bubble', x: scream.x, y: scream.y, z: scream.z, size: up(t - scream.at) });
+  if (scream && t - scream.at < GRUMBLE_FOR) said.push({ text: speak(scream.text), look: 'bubble', x: scream.x, y: scream.y, z: scream.z, size: up(t - scream.at) });
   for (const c of game.overboard) {
     const beat = (t + c.id * 1.3) / 3;
     const into = (beat % 1) * 3;
     const r = passengers.get(c.id);
     if (!r || r.fall || into > 2) continue;
     const list = GRIPES[c.robbed ? 'robbed' : c.hunted ? 'buaya' : 'help'][c.tourist ? 1 : 0];
-    said.push({ text: list[Math.floor(beat) % list.length], look: 'bubble', x: r.root.position.x, y: r.root.position.y + 1.95, z: r.root.position.z, size: up(into), near: true });
+    said.push({ text: speak(list[Math.floor(beat) % list.length]), look: 'bubble', x: r.root.position.x, y: r.root.position.y + 1.95, z: r.root.position.z, size: up(into), near: true });
   }
   return said;
 }
@@ -2776,7 +2759,7 @@ function victims(): Victim[] {
       return q.crew.length;
     })),
     ...traffic.fishers.flatMap((f) => add('A fisherman', f, f.at, 9, () => {
-      cry(['Ikan ku! 🐟😭', 'Buaya mancuri! 🐊'], f.at[0], f.body.pos[1] + 3, f.at[1]);
+      cry(FISHER, f.at[0], f.body.pos[1] + 3, f.at[1]);
       return 1;
     })),
     ...docks.flatMap((k, i) => {
@@ -4113,6 +4096,7 @@ function closePrompt(): void {
 
 function submitPrompt(): void {
   applyName(nameInput?.value ?? '');
+  setSpeech(english); // what the welcome showed is what they chose
   closePrompt();
 }
 
@@ -4121,8 +4105,11 @@ if (nameInput && myName) nameInput.value = myName;
 if (myName) {
   promptOpen = false;
   namePrompt?.classList.remove('visible');
-} else if (!nameInput || !('ontouchstart' in window)) {
-  nameInput?.focus();
+} else {
+  // A newcomer is offered the bubbles their browser's language suggests.
+  if (localStorage.getItem(SPEECH_KEY) === null) english = !navigator.language.startsWith('ms');
+  paintSpeech();
+  if (!nameInput || !('ontouchstart' in window)) nameInput?.focus();
 }
 nameGo?.addEventListener('click', submitPrompt);
 document.getElementById('name-restore')!.addEventListener('click', () => {

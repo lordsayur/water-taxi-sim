@@ -131,6 +131,11 @@
       <h1>Water Taxi<small>Be a penambang on the Brunei River</small></h1>
       <label for="name-input">Your name</label>
       <input id="name-input" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Captain" />
+      <div id="name-speech" role="group" aria-label="Language of the speech bubbles">
+        <span>People on the river speak</span>
+        <button type="button" data-speech="en">English<small>“Bro, over here! 👋”</small></button>
+        <button type="button" data-speech="ms">Malay + English<small>“Bang, sini bang! 👋”</small></button>
+      </div>
       <button id="name-go" type="button">Set sail</button>
       <button id="name-install" type="button">📲 Install the app first (best)</button>
       <button id="name-restore" type="button">📥 Bring my progress over</button>
@@ -284,6 +289,7 @@
           <button id="settings-arcade" type="button" class="ghost">Mode: simulation</button>
           <div class="hint">Arcade: more customers, they get in by themselves, and the boat stays at the stairs when you let go of the throttle. When you play alone.</div>
           <button id="settings-mute" type="button" class="ghost">Sound: on</button>
+          <button id="settings-speech" type="button" class="ghost">Speech bubbles: Malay + English</button>
           <button id="settings-graphics" type="button" class="ghost">Graphics: auto</button>
           <button id="settings-maprot" type="button" class="ghost">Minimap: north up</button>
           <button id="settings-lock" type="button" class="ghost">View at the helm: drag to turn</button>

@@ -39,7 +39,7 @@ export function showTalk(now: Date): Item[] {
 }
 
 /** Locals (hearsay starts with "abarnya", khabarnya: "they say"), then visitors. `@` is who it is about; the player is only ever "that boatman". */
-const LINES: Record<Topic, [string[], string[]]> = {
+export const LINES: Record<Topic, [string[], string[]]> = {
   fire: [['Abarnya perahu @ tabakar tadi! 🔥', 'Dangar kah? @ kana bomba! 🚒', 'Kesian @, hangus perahunya 😔'], ["@'s boat caught fire! 🔥", 'Did you hear about @? 🚒']],
   bump: [['Abarnya @ balanggar tadi! 💥', 'Jangan naik @, inda liat jalan 🙈'], ['@ had a crash today! 💥']],
   snatch: [['Abarnya @ suka marabut urang 😏', 'Capat jua @ atu mengambil urang 👀'], ['@ steals all the customers 😏']],
@@ -76,8 +76,8 @@ const LINES: Record<Topic, [string[], string[]]> = {
   fireworksTonight: [['Abarnya tangah malam ani ada bunga api! 🎆', 'Jangan tidur awal, ada bunga api 🎆'], ['Fireworks at midnight tonight! 🎆']],
   fireworksPast: [['Kuat jua bunga api atu hari! 🎆', 'Kucing ku takut bunga api 🙀'], ['What fireworks! 🎆']],
 };
-const REPLIES: [string[], string[]] = [['Iatah! 😳', 'Banar kah? 👀', 'Siapa padah? 🤔', 'Au, ku dangar jua 👂', 'Jangan padah urang ah 🤫', 'Mak oi! 😱'], ['No way! 😳', 'Really? 👀', 'Who told you? 🤔', 'I heard that too 👂']];
+export const REPLIES: [string[], string[]] = [['Iatah! 😳', 'Banar kah? 👀', 'Siapa padah? 🤔', 'Au, ku dangar jua 👂', 'Jangan padah urang ah 🤫', 'Mak oi! 😱'], ['No way! 😳', 'Really? 👀', 'Who told you? 🤔', 'I heard that too 👂']];
 const one = (list: string[], roll: number): string => list[Math.floor(roll * list.length) % list.length];
-/** `roll` is 0 to 1. */
-export const lineOf = ({ topic, who = '' }: Item, tourist: boolean, roll: number): string => one(LINES[topic][tourist ? 1 : 0], roll).replaceAll('@', who);
-export const replyOf = (tourist: boolean, roll: number): string => one(REPLIES[tourist ? 1 : 0], roll);
+/** `roll` is 0 to 1; `say` words the line before the name goes in. */
+export const lineOf = ({ topic, who = '' }: Item, tourist: boolean, roll: number, say = (line: string) => line): string => say(one(LINES[topic][tourist ? 1 : 0], roll)).replaceAll('@', who);
+export const replyOf = (tourist: boolean, roll: number, say = (line: string) => line): string => say(one(REPLIES[tourist ? 1 : 0], roll));
