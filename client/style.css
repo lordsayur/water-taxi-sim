@@ -794,12 +794,61 @@ body.touch #minimap {
   height: 24px;
 }
 
-#bigmap-canvas {
+#map-frame {
+  position: relative;
   width: 100%;
   justify-self: center;
+}
+#bigmap-canvas {
+  display: block;
+  width: 100%;
   aspect-ratio: 1;
   border-radius: 1rem;
-  cursor: crosshair;
+  cursor: grab;
+  touch-action: none;
+}
+#bigmap-canvas:active {
+  cursor: grabbing;
+}
+#map-tools {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+}
+/* The map over the whole screen: the phone grows, and only the map is left on it. */
+#phone.spread {
+  right: 0.5rem;
+  width: calc(100vw - 1rem);
+  height: calc(100dvh - 1rem);
+  border-width: 4px;
+  border-radius: 1.4rem;
+}
+#phone.spread .phone-screen {
+  overflow: hidden;
+}
+#phone.spread [data-page='map'] {
+  grid-template: minmax(0, 1fr) / 1fr;
+  height: 100%;
+}
+#phone.spread .map-side {
+  display: none;
+}
+#phone.spread #map-frame {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100%;
+}
+#phone.spread #bigmap-canvas {
+  min-height: 0;
+  height: 100%;
+  aspect-ratio: auto;
+}
+#phone #map-tools button:not([data-app]) {
+  min-height: 2.75rem;
+  padding: 0;
+  font-size: 19px;
 }
 
 #guide.sos {
@@ -949,6 +998,79 @@ body.shooting :is(#hud, #toots, #touch, #minimap, #hud-speed, #sky-btn, #picker,
   #shoot.flash::after {
     animation: none;
   }
+}
+
+/* Through the binoculars: the dark round the glass is one big shadow. Aiming the hoses, only a ring. */
+#scope {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+#scope[hidden],
+body.scoping :is(#minimap, #hud-speed, #sky-btn, #hud-prompt),
+body.touch.scoping :is(#touch, #toots),
+body.touch.hosing :is(#toots, #hud-prompt, #hud-speed) {
+  display: none !important;
+}
+#scope > i {
+  width: min(94vw, 118vh);
+  aspect-ratio: 1.55;
+  border-radius: 50%/60%;
+  box-shadow: inset 0 0 3rem rgba(2, 8, 14, 0.8), 0 0 0 200vmax #04090e;
+}
+#scope.gun > i {
+  width: 4.6rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 3px dashed #fff;
+  box-shadow: 0 0 0 2px rgba(7, 24, 36, 0.4);
+}
+#scope.gun.hit > i {
+  border: 4px solid var(--gold);
+}
+#scope-note {
+  position: absolute;
+  top: calc(50% + min(31vw, 39vh) - 1.6rem);
+  max-width: min(84vw, 30rem);
+  padding: 0.35rem 0.9rem;
+  border-radius: 1rem;
+  background: rgba(7, 24, 36, 0.85);
+  color: #eef4f8;
+  font: 700 14px/1.35 var(--type);
+  text-align: center;
+}
+#scope.gun #scope-note {
+  top: calc(50% + 3rem);
+}
+#scope-note:empty {
+  display: none;
+}
+#scope-quit {
+  position: absolute;
+  top: calc(50% - min(31vw, 39vh));
+  right: max(0.8rem, calc(50% - min(47vw, 59vh)));
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(238, 244, 248, 0.16);
+  color: #fff;
+  font-size: 17px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#scope.gun #scope-quit {
+  top: calc(50% - 1.4rem);
+  right: auto;
+  left: calc(50% + 3.6rem);
+  background: rgba(7, 24, 36, 0.8);
+}
+body:not(.touch) #scope.gun #scope-quit {
+  display: none;
 }
 
 /* Up a palm: nothing on screen but a handle for each hand and foot, moved by the game to where they are. */
@@ -1468,8 +1590,22 @@ body.touch #picker {
     gap: 0.9rem;
   }
 
-  #bigmap-canvas {
-    width: calc(100dvh - 9.4rem);
+  #map-frame,
+  #phone.spread #map-frame {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) 2.75rem;
+    gap: 0.4rem;
+  }
+  #phone:not(.spread) #map-frame {
+    width: calc(100dvh - 9.4rem + 3.15rem);
+    height: calc(100dvh - 9.4rem);
+  }
+  #map-tools {
+    grid-template: repeat(5, minmax(0, 1fr)) / 1fr;
+    margin: 0;
+  }
+  #phone #map-tools button:not([data-app]) {
+    min-height: 0;
   }
 }
 
@@ -1618,8 +1754,8 @@ body.yard :is(#sky-btn, #hud, #toots, #picker, #guide, #touch, #minimap, #hud-sp
 }
 body:is(.yard, .fishing) #mode,
 body:is([data-mode='bird'], [data-mode='croc']) :is(#horn-btn, #fish-btn, #tune-btn),
-body:is([data-mode='police'], [data-mode='fire']) #horn-btn,
-body:is([data-mode='police'], [data-mode='fire']):not(.ashore) #fish-btn,
+body:is([data-mode='police'], [data-mode='fire'], [data-mode='rescue']) #horn-btn,
+body:is([data-mode='police'], [data-mode='fire'], [data-mode='rescue']):not(.ashore) #fish-btn,
 body:is([data-mode='jetski'], [data-mode='regatta'], [data-mode='air']) #fish-btn {
   display: none;
 }
@@ -2326,6 +2462,22 @@ body.yard #yard-view {
   gap: 0.4rem;
   justify-items: center;
 }
+#pad-kinds {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  gap: 0.3rem;
+}
+#pad-kinds button {
+  min-width: 0;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 0.7rem;
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  font: 700 18px/1 var(--type);
+  cursor: pointer;
+}
 #pad-inks button {
   width: 2.6rem;
   height: 2.6rem;
@@ -2335,7 +2487,7 @@ body.yard #yard-view {
   font-size: 18px;
   cursor: pointer;
 }
-:is(#pad-inks, #pad-nibs) button[aria-pressed='true'] {
+:is(#pad-inks, #pad-nibs, #pad-kinds) button[aria-pressed='true'] {
   outline: 3px solid var(--gold);
   outline-offset: 2px;
 }
@@ -2357,6 +2509,13 @@ body.yard #yard-view {
   color: inherit;
   font: 700 14px/1.2 var(--type);
   cursor: pointer;
+}
+#pad-nibs button:last-child {
+  padding: 0 0.3rem;
+  font-size: 12px;
+}
+.pad-row[hidden] {
+  display: none;
 }
 #pad-nibs i {
   border-radius: 50%;
@@ -2383,7 +2542,17 @@ body.yard #yard-view {
     max-width: 22rem;
   }
   #pad-inks {
+    grid-template-columns: repeat(7, 1fr);
+  }
+  #pad-inks button {
+    width: 1.85rem;
+    height: 1.85rem;
+  }
+  #pad-kinds {
     grid-template-columns: repeat(5, 1fr);
+  }
+  .pad-tools {
+    gap: 0.55rem;
   }
 }
 @media (orientation: portrait) {
@@ -2407,10 +2576,9 @@ body.yard #yard-view {
   }
   #phone[data-on='boat'] .phone-bar {
     margin-top: 0.2rem;
-  }
-  #pad-inks button {
-    width: 2.3rem;
-    height: 2.3rem;
+    grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem;
+    padding: 0;
+    font-size: 14px;
   }
   .pad-tools {
     gap: 0.5rem;
@@ -2424,6 +2592,11 @@ body.yard #yard-view {
   white-space: nowrap;
 }
 @media (max-width: 370px) {
+  .phone-bar {
+    grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem;
+    padding: 0;
+    font-size: 14px;
+  }
   #pad-inks button {
     width: 2.2rem;
     height: 2.2rem;
@@ -2473,8 +2646,34 @@ body.yard #yard-view {
 }
 /* Messages. */
 #phone [data-page='chat'] {
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   height: 100%;
+}
+#contact-list {
+  display: grid;
+  gap: 0.5rem;
+}
+/* What one can say to a visitor: a tap sends it. */
+#chat-replies {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.45rem;
+}
+#phone #chat-replies button:not([data-app]) {
+  width: auto;
+  min-height: 44px;
+  padding: 0.4rem 0.9rem;
+  border: 1.5px solid #57c97a;
+  border-radius: 1.4rem;
+  background: rgba(47, 143, 76, 0.22);
+  box-shadow: none;
+  color: inherit;
+  font-size: 15px;
+  text-align: left;
+}
+#chat-form[hidden] {
+  display: none !important;
 }
 #chat-log {
   display: flex;
@@ -2892,6 +3091,44 @@ body.paddling :is(#throttle, #toots) {
   touch-action: manipulation;
   cursor: pointer;
 }
+/* The keys that do the same, wherever there may be a keyboard. */
+#crew kbd {
+  display: none;
+}
+@media (any-pointer: fine) {
+  #crew kbd {
+    display: inline-block;
+    min-width: 1.5em;
+    margin-left: 0.3rem;
+    padding: 0.15rem 0.35rem;
+    border-radius: 0.35rem;
+    background: #f4f6f8;
+    box-shadow: 0 2px 0 #9fb0bb;
+    color: #14242f;
+    font: 750 12px/1.2 var(--type);
+    text-align: center;
+    vertical-align: middle;
+  }
+  #pace button {
+    position: relative;
+  }
+  #pace kbd {
+    position: absolute;
+    bottom: -0.45rem;
+    left: 50%;
+    margin: 0;
+    translate: -50%;
+  }
+  #drum kbd {
+    position: absolute;
+    bottom: -0.55rem;
+    left: 50%;
+    margin: 0;
+    padding: 0.2rem 0.9rem;
+    font-size: 13px;
+    translate: -50%;
+  }
+}
 body.touch #crew {
   bottom: calc(1.4rem + env(safe-area-inset-bottom));
   left: calc(1.6rem + env(safe-area-inset-left));
@@ -2931,6 +3168,37 @@ body.touch #crew {
   font: inherit;
 }
 
+/* laparku, the food delivery: leaf green. */
+#food {
+  display: grid;
+  gap: 0.7rem;
+}
+#food[hidden] {
+  display: none;
+}
+.food-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.2rem 0.8rem;
+  align-items: center;
+  padding: 1rem;
+  border-radius: 1rem;
+  background: #0f8a72;
+  color: #fff;
+}
+.food-card b {
+  font-size: 1.5rem;
+}
+.food-card strong {
+  font-size: 1.3rem;
+}
+.food-card span {
+  order: 1;
+}
+.food-card small {
+  order: 1;
+  text-align: right;
+}
 /* The berangan app: ripe yellow and brown. */
 #berangan {
   display: grid;
@@ -3078,8 +3346,8 @@ body.touch #crew {
   }
 }
 @media (max-width: 380px) and (orientation: portrait) {
-  /* The fire boat has most to work: this row must stop short of the throttle. */
-  body[data-mode='fire']:not(.ashore) #view-btn {
+  /* The services have most to work: this row must stop short of the throttle. */
+  body:is([data-mode='police'], [data-mode='fire'], [data-mode='rescue']):not(.ashore) #view-btn {
     display: none;
   }
 }
@@ -3165,9 +3433,14 @@ body.touch #picker.tray b:empty {
 }
 body.touch #picker.tray:has(> .fold) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   column-gap: 0.45rem;
   align-items: start;
+}
+#picker > button.fold.fold.side {
+  background: linear-gradient(#ffe07a, #f6b92c);
+  color: #1c1608;
+  box-shadow: 0 4px 0 #b9811a;
 }
 body.touch #picker.tray:has(> .fold) .picker-head {
   grid-column: 1 / -1;
@@ -3175,4 +3448,190 @@ body.touch #picker.tray:has(> .fold) .picker-head {
 body.touch #picker.tray > button.fold {
   width: auto;
   margin: 0;
+}
+
+/* Asked for something: how many are waiting for an answer, and the phone shakes when one comes in. */
+#phone :is([data-app='work'], [data-app='food']) i[data-count]::after,
+body #phone-btn[data-count]::after {
+  content: attr(data-count);
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  box-sizing: border-box;
+  width: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 10px;
+  background: #e5372c;
+  color: #fff;
+  font: 700 12px/20px var(--type);
+  text-align: center;
+}
+#phone-btn.shaking {
+  outline: 3px solid var(--gold);
+  animation: ringing 1.1s linear infinite;
+}
+@keyframes ringing {
+  0%, 55%, 100% { transform: none; }
+  5%, 15%, 25%, 35%, 45% { transform: translateX(-2px) rotate(-11deg); }
+  10%, 20%, 30%, 40%, 50% { transform: translateX(2px) rotate(11deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #phone-btn.shaking {
+    animation: none;
+  }
+}
+.request {
+  box-shadow: inset 0 0 0 2px var(--gold);
+}
+.request .pair button:first-child {
+  flex: 2;
+}
+
+/* A small phone held sideways has no room beside the row: they go under it, in place of the title. */
+@media (orientation: landscape) and (max-width: 700px) {
+  body.touch #picker.tray:has(> .side) {
+    grid-template-columns: 1fr 1fr;
+    row-gap: 0.45rem;
+  }
+  body.touch #picker.tray:has(> .side) #picker-list {
+    grid-column: 1 / -1;
+  }
+  body.touch #picker.tray:has(> .side) .picker-head {
+    display: none;
+  }
+}
+
+/* The billboards' adverts: a swipe goes to the next one. */
+#phone [data-page='ad']:not([hidden]) {
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+}
+#ad-body {
+  display: flex;
+  gap: 1rem;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain; /* a swipe is not the browser's way back */
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+#ad-body > div {
+  flex: 0 0 100%;
+  overflow-y: auto;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  scrollbar-width: none;
+}
+#ad-nav {
+  display: grid;
+  grid-template-columns: 3.4rem 1fr 3.4rem;
+  align-items: center;
+}
+#phone #ad-nav button {
+  font-size: 22px;
+}
+#ad-dots {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+}
+#ad-dots i {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: #fff;
+  opacity: 0.3;
+}
+#ad-dots i.on {
+  opacity: 1;
+}
+
+/* My village: the till, the plots either side of the walkway, colours. */
+#village:not([hidden]) {
+  display: grid;
+  gap: 0.6rem;
+}
+#village .till {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.1rem 0.7rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: 0.9rem;
+  background: #9a5a34;
+  color: #fff;
+}
+#village .till :is(span, strong, small) {
+  grid-column: 1;
+}
+#village .till strong {
+  font-size: 1.6rem;
+  font-variant-numeric: tabular-nums;
+}
+#village .till button {
+  grid-column: 2;
+  grid-row: 1 / 4;
+  align-self: center;
+}
+#village .plan {
+  display: grid;
+  gap: 0.35rem;
+}
+#village .plots {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.35rem;
+}
+#phone .phone-screen .plots button.plot:not([data-app]) {
+  min-width: 0;
+  min-height: 2.9rem;
+  padding: 0;
+  border: 2px dashed rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 1.35rem;
+}
+#phone .phone-screen .plots button.plot.built:not([data-app]) {
+  border-style: solid;
+  background: rgba(255, 255, 255, 0.16);
+}
+#phone .phone-screen .plots button.plot[aria-pressed='true']:not([data-app]) {
+  border-color: #ffd23f;
+}
+#village .street {
+  padding: 0.15rem 0.6rem;
+  border-radius: 0.4rem;
+  background: #a98a64;
+  color: #2b1d10;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+#village .paints {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+#village .paints span {
+  width: 3.2rem;
+}
+#phone .phone-screen .paints button:not([data-app]) {
+  flex: 1;
+  min-width: 0;
+  height: 2.6rem;
+  padding: 0;
+  border: 3px solid transparent;
+  border-radius: 0.6rem;
+}
+#phone .phone-screen .paints button[aria-pressed='true']:not([data-app]) {
+  border-color: #ffd23f;
+}
+#village :is(.marks, .pair) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.4rem;
+}
+#village > :is(h3, .hint) {
+  margin: 0.2rem 0 0;
 }

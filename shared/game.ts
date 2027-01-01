@@ -1,6 +1,8 @@
 import { NO_CASH, feeOn } from './berangan';
+import { BOOKING } from './careers';
 import type { Dock } from './docks';
 import type { Balance } from './ragdoll';
+import { KINDS, PLACES } from './places';
 import { ALOFT, PICTURES, PORTRAIT, SHOTS, TOURS, UNSEEN_BONUS } from './tours';
 
 /** Seats on the standard boat. */
@@ -71,12 +73,20 @@ export interface Customer {
   first?: boolean;
   /** Set out after dark, so pays the night fare. */
   night?: boolean;
-  /** A visitor; they board on the city side only. */
+  /** A visitor: from the city, or on the way back from one of PLACES. */
   tourist?: boolean;
+  /** Index into PLACES: where a visitor is going to eat or to stay. */
+  place?: number;
   /** Pays with berangan and carries no cash. */
   cashless?: boolean;
   /** Index into TOURS: sights to see and back to the same jetty, instead of a trip. */
   tour?: number;
+  /** Rang to be fetched at an hour: pays more, and nobody else takes them. */
+  booked?: boolean;
+  /** Heads in the party this one leads, themselves among them: one walk aboard, one fare, a seat and a vest for each. */
+  party?: number;
+  /** What her comforts add to a tourist's fare, as a share of it: set as they step in. */
+  treat?: number;
   /** Next sight of the tour. */
   stop?: number;
   /** Has been up in the seaplane: tourists pay for that. */
@@ -126,6 +136,8 @@ export interface DockLayout {
   wait: [number, number];
   /** Each building a customer can walk to or from. */
   buildings: BuildingPoint[];
+  /** A place that draws visitors (PLACES in shared/places.ts): the buildings from `first` on are its own. */
+  place?: { i: number; first: number };
 }
 
 export interface GameState {
@@ -153,6 +165,8 @@ export interface GameState {
   arcade: boolean;
   /** The boat is in the air. */
   aloft: boolean;
+  /** Times their fare tourists pay in this boat, for her seats and the guide's things (treatOf in shared/rig.ts). */
+  treat: number;
   /** Passengers this boat can take. */
   seats: number;
   nextId: number;
@@ -174,6 +188,13 @@ export type GameEvent =
   | { type: 'rescued'; customer: Customer }
   | { type: 'lost'; customer: Customer };
 
+/** Seats a customer needs, with everyone they lead. */
+export const headsOf = (c: Pick<Customer, 'party'>): number => c.party ?? 1;
+const heads = (all: Customer[]): number => all.reduce((n, c) => n + headsOf(c), 0);
+/** What each one more in a party adds to the fare, as a share of it; boats with this many seats meet parties, and how often. */
+export const PARTY = { pay: 0.35, from: 6, often: 0.45 };
+/** Some party for a boat with `room`: up to nine tenths of it. */
+export const partyFor = (room: number, random = Math.random): number => 2 + Math.floor(random() * (Math.floor(room * 0.9) - 1));
 const round10 = (n: number) => Math.round(n / 10) * 10;
 /** Still has sights to see, so not to be put ashore yet. */
 export const touring = (c: Customer): boolean => c.tour !== undefined && (c.stop ?? 0) < TOURS[c.tour].stops.length;
@@ -186,9 +207,9 @@ const tripMetres = (c: Customer, docks: Dock[]): number => {
 };
 
 /** The agreed fare in sen (NIGHT.pay times as much after dark): B$1 plus B$0.50 per 100 m between the two Tambings, or for a tour
- * B$30 plus B$8 per 100 m round the sights. Tourists who have flown pay ALOFT.fare times that. */
+ * B$30 plus B$8 per 100 m round the sights. To eat or to stay somewhere (KINDS) they pay more. Tourists who have flown pay ALOFT.fare times that, and a party more for each head. */
 export function quoteFor(c: Customer, docks: Dock[]): number {
-  const k = (c.night ? NIGHT.pay : 1) * (c.tourist && c.flown ? ALOFT.fare : 1);
+  const k = (c.night ? NIGHT.pay : 1) * (c.tourist && c.flown ? ALOFT.fare : 1) * (c.booked ? BOOKING.pay : 1) * (c.tourist ? c.treat ?? 1 : 1) * (c.place === undefined ? 1 : KINDS[PLACES[c.place].kind].pay) * (1 + PARTY.pay * (headsOf(c) - 1));
   if (c.tour !== undefined) return round10(k * (3000 + 8 * tripMetres(c, docks)));
   return round10(k * (100 + 5 * tripMetres(c, docks)));
 }
@@ -250,11 +271,21 @@ function randomOther(from: number, docks: Dock[]): number {
  * want a tour rather than a ride to a village. */
 const TOURISTS = 0.3;
 const ON_TOUR = 0.45;
+/** Of those who want no tour, how many are off to one of PLACES; and of the customers at its own stairs, how many are its guests, a resort's and any other's. */
+const VISITING = 0.75;
+const GUESTS = { resort: 0.85, other: 0.3 };
 /** And how many locals are the bomoh buaya. */
 const BOMOH = 0.02;
 
 function pickIndex(length: number): number {
   return Math.max(0, Math.floor(Math.random() * length));
+}
+
+/** The tours on offer now: his only while he is about, and after dark every other one is of the night. */
+export function toursNow(g: Pick<GameState, 'croc' | 'night'>): number[] {
+  const all = TOURS.map((_, i) => i).filter((i) => (g.croc || !TOURS[i].stops.some((s) => s.wild)) && (g.night || !TOURS[i].night));
+  const dark = all.filter((i) => TOURS[i].night);
+  return dark.length && Math.random() < 0.5 ? dark : all;
 }
 
 /**
@@ -265,13 +296,18 @@ function pickIndex(length: number): number {
 function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockLayout[], now: number): Customer | null {
   const layout = layouts[from];
   if (!layout || layout.buildings.length === 0) return null;
-  const tourist = !!docks[from].land && Math.random() < TOURISTS;
-  const tours = TOURS.map((_, i) => i).filter((i) => g.croc || !TOURS[i].stops.some((s) => s.wild));
-  const tour = tourist && Math.random() < ON_TOUR ? tours[pickIndex(tours.length)] : undefined;
-  const to = tour === undefined ? randomOther(from, docks) : from;
-  const building = pickIndex(layout.buildings.length);
+  const stay = layout.place;
+  const guest = !!stay && Math.random() < (PLACES[stay.i].kind === 'resort' ? GUESTS.resort : GUESTS.other);
+  const tourist = guest || (!!docks[from].land && Math.random() < TOURISTS);
+  const tours = toursNow(g);
+  const tour = tourist && !guest && Math.random() < ON_TOUR ? tours[pickIndex(tours.length)] : undefined;
+  const city = docks.flatMap((d, i) => (d.land ? [i] : []));
+  const places = tourist && !guest && tour === undefined && Math.random() < VISITING ? layouts.flatMap((l, i) => (l.place ? [i] : [])) : [];
+  const to = tour !== undefined ? from : places.length ? places[pickIndex(places.length)] : guest && city.length ? city[pickIndex(city.length)] : randomOther(from, docks);
+  const own = (l: DockLayout, theirs: boolean) => (theirs ? l.place!.first + pickIndex(l.buildings.length - l.place!.first) : pickIndex(l.buildings.length));
+  const building = own(layout, guest);
   const destLayout = layouts[to] ?? layout;
-  const destBuilding = pickIndex(destLayout.buildings.length);
+  const destBuilding = own(destLayout, places.length > 0);
   const c: Customer = {
     id: g.nextId++,
     from,
@@ -289,9 +325,11 @@ function spawnCustomer(g: GameState, from: number, docks: Dock[], layouts: DockL
     shirt: Math.random(),
     tourist,
     tour,
+    ...(places.length ? { place: destLayout.place!.i } : {}),
     stop: 0,
     ...(Math.random() < NO_CASH[tourist ? 'tourist' : 'local'] ? { cashless: true } : {}),
     ...(g.night ? { night: true } : {}),
+    ...(tourist && g.seats >= PARTY.from && Math.random() < PARTY.often ? { party: partyFor(g.seats) } : {}),
     ...(g.croc && !tourist && Math.random() < BOMOH ? { bomoh: true } : {}),
   };
   g.moving.push(c);
@@ -304,10 +342,26 @@ export function firstFare(g: GameState, from: number, to: number, docks: Dock[],
   if (!c) return;
   g.moving.splice(g.moving.indexOf(c), 1);
   delete c.tour;
+  delete c.place;
+  delete c.party;
   delete c.cashless;
   delete c.bomoh;
   Object.assign(c, { to, destBuilding: pickIndex(layouts[to].buildings.length), tourist: false, first: true, phase: 'waiting' });
   g.waiting.push(c);
+}
+
+/** A tourist who rang (BOOKING in shared/careers.ts) is at the stairs of `from` for that tour, and stays `waits` seconds. */
+export function bookTour(g: GameState, from: number, tour: number, waits: number, docks: Dock[], layouts: DockLayout[], now: number, party = 1): Customer | null {
+  const c = spawnCustomer(g, from, docks, layouts, now);
+  if (!c) return null;
+  g.moving.splice(g.moving.indexOf(c), 1);
+  delete c.cashless; // settled over the phone
+  delete c.bomoh;
+  delete c.place;
+  delete c.party;
+  Object.assign(c, { ...(party > 1 ? { party } : {}), to: from, destBuilding: c.building, tourist: true, tour, stop: 0, booked: true, phase: 'waiting', waitSince: now + waits - patience(g) });
+  g.waiting.push(c);
+  return c;
 }
 
 /** Schedule the next arrival at each dock, staggered so they do not sync up. */
@@ -331,6 +385,7 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
     night: false,
     arcade: false,
     aloft: false,
+    treat: 1,
     seats: MAX_ABOARD,
     nextId: 1,
     docked: null,
@@ -343,7 +398,7 @@ export function createGame(docks: Dock[], layouts: DockLayout[], now = 0): GameS
 /** Customers with a seat: settled, walking on or off, or in the water and wanting it back. */
 const seated = (g: GameState): Customer[] => [...g.aboard, ...g.overboard, ...g.moving.filter((c) => c.phase === 'boarding' || c.phase === 'unloading')];
 
-export const seatsFree = (g: GameState): number => g.seats - seated(g).length;
+export const seatsFree = (g: GameState): number => g.seats - heads(seated(g));
 
 /** Who the player may take aboard now: those waiting at this stair, once it is clear of
  * passengers getting off. */
@@ -367,16 +422,16 @@ function letGo(c: Customer): void {
   delete c.called;
 }
 /** Passengers still to get off at a dock. */
-const leaving = (g: GameState, dock: number): number => g.aboard.filter((c) => c.to === dock && !touring(c)).length + g.moving.filter((c) => c.phase === 'unloading' && c.legDock === dock).length;
+const leaving = (g: GameState, dock: number): number => heads(g.aboard.filter((c) => c.to === dock && !touring(c))) + heads(g.moving.filter((c) => c.phase === 'unloading' && c.legDock === dock));
 /** Seats nobody has yet, counting those who get off at `dock` and those picked there. */
-export const roomAt = (g: GameState, dock: number): number => seatsFree(g) + leaving(g, dock) - g.waiting.filter((c) => c.picked && c.from === dock).length;
+export const roomAt = (g: GameState, dock: number): number => seatsFree(g) + leaving(g, dock) - heads(g.waiting.filter((c) => c.picked && c.from === dock));
 
 /** Pick a waiting customer, from the boat still on her way in, or leave them after all. They stay where they are until call(). */
 export function pick(g: GameState, id: number): boolean {
   const c = g.waiting.find((w) => w.id === id);
   if (!c) return false;
   if (c.picked) letGo(c);
-  else if (roomAt(g, c.from) <= 0 || refusing(g) || cannotPay(g, c)) return false;
+  else if (roomAt(g, c.from) < headsOf(c) || refusing(g) || cannotPay(g, c)) return false;
   else c.picked = true;
   return true;
 }
@@ -405,10 +460,11 @@ function transfer(g: GameState, c: Customer, phase: 'boarding' | 'unloading', do
 /** Take the chosen waiting customer aboard. False if they will not or cannot come (gone, no seat, no way to pay). */
 export function board(g: GameState, id: number, now: number): boolean {
   const c = choices(g).find((w) => w.id === id);
-  if (!c || g.docked === null || seatsFree(g) <= 0 || refusing(g) || cannotPay(g, c)) return false;
+  if (!c || g.docked === null || seatsFree(g) < headsOf(c) || refusing(g) || cannotPay(g, c)) return false;
   const taken = new Set(seated(g).map((s) => s.seat));
   c.seat = 0;
   while (taken.has(c.seat)) c.seat++;
+  c.treat = g.treat;
   g.waiting.splice(g.waiting.indexOf(c), 1);
   transfer(g, c, 'boarding', g.docked, now);
   return true;
@@ -476,7 +532,7 @@ export function stepGame(
       const fare = fareFor(c, docks, now);
       const fee = c.cashless && g.cashless ? feeOn(fare) : 0;
       g.score += fare - fee;
-      g.delivered++;
+      g.delivered += headsOf(c);
       events.push({ type: 'delivery', customer: c, fare, fee });
       // Walk on to a random building in the destination village.
       g.moving.splice(i, 1);
@@ -521,7 +577,7 @@ export function stepGame(
   }
   // In arcade nobody has to be asked, but a tour takes a while: that stays the player's choice.
   if (g.arcade && docked !== null) for (const c of g.waiting) {
-    if (c.from !== docked || c.picked || c.tour !== undefined || roomAt(g, docked) <= 0) continue;
+    if (c.from !== docked || c.picked || c.tour !== undefined || roomAt(g, docked) < headsOf(c)) continue;
     c.picked = true;
     c.called = now;
   }

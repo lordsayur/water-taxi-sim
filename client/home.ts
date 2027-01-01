@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DECK_Y } from '../shared/prefabs';
-import { CABINET, COOP, FIRE, FLOORS, FURNITURE, GARDEN, HOME, HOUSE, HOUSE_WALLS, LOGS, WING, YARD, blocked, groundAt, homeBerth, indoors, isletY, niche, restAt, type HouseWall } from '../shared/home';
+import { CABINET, COOP, FIRE, FLOORS, FURNITURE, GARDEN, HOME, HOUSE, HOUSE_WALLS, LOGS, STREET, WING, YARD, blocked, groundAt, homeBerth, indoors, isletY, niche, restAt, type HouseWall } from '../shared/home';
 import { createBoat } from '../shared/boat';
 import type { Hoard, Thing } from '../shared/fishing';
 import { HULLS, lookOf, parkedOf, type HullKey, type Rig } from '../shared/rig';
@@ -448,7 +448,8 @@ function decks(k: Kit): void {
   };
   const [L, R] = [d.u0 + 0.06, d.u1 - 0.06];
   for (const [u, e] of [[L, -1], [R, 1]]) {
-    rail([u, Y, d.v0 + 0.06], [u, Y, d.v1 - 0.06]);
+    if (e < 0) rail([u, Y, d.v0 + 0.06], [u, Y, d.v1 - 0.06]);
+    else for (const [a, b] of [[d.v0 + 0.06, STREET.v0], [STREET.v1, d.v1 - 0.06]]) rail([u, Y, a], [u, Y, b]); // open to the village
     for (const v of [d.v0 + 0.06, d.v1 - 0.06]) rail([u, Y, v], [e * 1.25, Y, v]);
     rail([e * 1.15, g.y0, g.v0], [e * 1.15, g.y1, g.v1]);
     rail([e * 1.2, steps.y0, steps.v0], [e * 1.2, steps.y1, steps.v1]);
@@ -484,10 +485,10 @@ function decks(k: Kit): void {
       plain.ball([pots.u + Math.cos(a) * r, Y + y, v + Math.sin(a) * r], 0.085, q % 3 ? ['#d8327f', '#f08a3a', '#ec5aa0'][i] : '#3f7a3a', [1, 0.8, 1], 7);
     }
   }
-  for (const v of [7, 11.5]) plain.rod([7.3, Y - 0.1, v], [7.3, Y + 2, v], 0.04, 0.04, '#7a6248', 6);
-  plain.rod([7.3, Y + 1.9, 7], [7.3, Y + 1.9, 11.5], 0.008, 0.008, '#ddd', 4);
+  for (const v of [5.4, 9.9]) plain.rod([7.3, Y - 0.1, v], [7.3, Y + 2, v], 0.04, 0.04, '#7a6248', 6);
+  plain.rod([7.3, Y + 1.9, 5.4], [7.3, Y + 1.9, 9.9], 0.008, 0.008, '#ddd', 4);
   for (const [i, c] of ['#d9493b', '#f2efe6', '#e2b22c', '#3c8f7a', '#7a5aa0'].entries()) {
-    const v = 7.4 + i * 0.8;
+    const v = 5.8 + i * 0.8;
     plain.quad([7.3, Y + 1.9, v], [7.3, Y + 1.9, v + 0.6], [7.42, Y + 1.15, v + 0.56], [7.36, Y + 1.1, v + 0.04], c, true);
   }
 }

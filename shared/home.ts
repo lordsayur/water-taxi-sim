@@ -1,12 +1,13 @@
 import type { Wall } from './boat';
 import { DECK_Y } from './prefabs';
 import { ISLANDS, JONG_BATU, onRiver } from './islands';
+import { onPlace, placeBlocked, type Place } from './places';
 import { HULLS, type HullKey } from './rig';
 
 // The player's home: a stilt house reached from its own islet, with a jetty where the boats lie.
 // This is the plan, and where one can walk; client/home.ts draws it from the same numbers. All of
 // it is in the home's own axes: u across, v out over the river from the islet's shore.
-// ponytail: one fixed house; when players build their own village, these tables become its saved plan.
+// The village the player builds joins on to the deck (shared/kampong.ts).
 
 /** Out in the river below the bridge, across from Kg Setia: the only thing here that is not where it is in life. */
 export const ISLET = ISLANDS[1];
@@ -33,8 +34,8 @@ export const FLOORS = {
   gangway: { u0: -1.1, u1: 1.1, v0: -2.6, v1: 4, y0: isletY((-2.6 - YARD.v) / YARD.r) + 0.08, y1: DECK_Y },
   deck: { u0: -11, u1: 7, v0: 4, v1: 16, y0: DECK_Y, y1: DECK_Y },
   steps: { u0: -1.2, u1: 1.2, v0: 16, v1: 18.6, y0: DECK_Y, y1: JETTY_Y },
-  jetty: { u0: -1.2, u1: 1.2, v0: 18.6, v1: 36, y0: JETTY_Y, y1: JETTY_Y },
-  head: { u0: -2.8, u1: 2.8, v0: 36, v1: 39.5, y0: JETTY_Y, y1: JETTY_Y },
+  jetty: { u0: -1.2, u1: 1.2, v0: 18.6, v1: 41.4, y0: JETTY_Y, y1: JETTY_Y },
+  head: { u0: -2.8, u1: 2.8, v0: 41.4, v1: 44.9, y0: JETTY_Y, y1: JETTY_Y },
 } satisfies Record<string, Floor>;
 
 /** The house: walls between two corners, with doors to walk through and windows to look out of,
@@ -109,11 +110,18 @@ export interface Walker { u: number; v: number; y: number }
 /** Half a person's width, and the highest step they take without a ladder, metres. */
 const [WIDE, STEP_UP] = [0.27, 0.42];
 
+/** The walkway from the deck to the player's own village: across from u0, between v0 and v1, and as far as `stub` while there is none. */
+export const STREET = { u0: 6.6, v0: 10.6, v1: 13.4, stub: 14 };
+/** What of it stands now (`settleIn` in shared/kampong.ts). */
+export const GROWN: { end: number; places: Place[] } = { end: STREET.stub, places: [] };
+
 /** The ground under (u, v), or null over the water. */
 export function groundAt(u: number, v: number): number | null {
   for (const f of Object.values(FLOORS)) {
     if (u >= f.u0 && u <= f.u1 && v >= f.v0 && v <= f.v1) return f.y0 + ((f.y1 - f.y0) * (v - f.v0)) / (f.v1 - f.v0);
   }
+  if (u >= STREET.u0 && u < GROWN.end - 0.25 && v > STREET.v0 + (u > FLOORS.deck.u1 ? 0.25 : 0) && v < STREET.v1 - (u > FLOORS.deck.u1 ? 0.25 : 0)) return DECK_Y;
+  if (u > STREET.stub && GROWN.places.length && onPlace(...toWorld(u, v), 0.25, GROWN.places)) return DECK_Y;
   const k = Math.hypot(u, v - YARD.v) / YARD.r;
   return k < 0.95 ? isletY(k) : null;
 }
@@ -139,6 +147,7 @@ export function blocked(u: number, v: number, wide = WIDE): boolean {
   if (STANDING.some((o) => inBox(u, v, o)) || inBox(u, v, GARDEN) || inBox(u, v, COOP)) return true;
   if (inRound(u, v, FIRE, FIRE.r) || LOGS.some((l) => inRound(u, v, l, 0.55))) return true;
   if (HOME_TREES.some((t) => inRound(u, v, t, (t.kind === 'palm' ? 0.2 : 0.9) * t.s)) || COCONUTS.some((t) => inRound(u, v, t, 0.17))) return true;
+  if (u > STREET.stub && GROWN.places.length && placeBlocked(...toWorld(u, v), wide, GROWN.places)) return true;
   return SOLID_WALLS.some(({ a, du, dv, parts }) => {
     const along = (u - a[0]) * du + (v - a[1]) * dv;
     return parts.some(([from, to]) => {
@@ -190,10 +199,10 @@ export const indoors = (u: number, v: number): boolean => v > HOUSE.v0 - 0.7 && 
 // --- the boats ----------------------------------------------------------------------------
 
 export interface Berth { x: number; z: number; yaw: number }
-/** Every kind of boat has a place of her own, three a side and two at the end, bow to the jetty. */
-const SLOTS: HullKey[] = ['plank', 'speed', 'temuai', 'tourist', 'racer', 'regatta'];
+/** Every kind of boat has a place of her own, four a side and three at the end, bow to the jetty. */
+const SLOTS: HullKey[] = ['plank', 'speed', 'temuai', 'tourist', 'racer', 'regatta', 'ferry', 'barge'];
 /** At the jetty's head: two small, and one whose wings need the room. Which side, and how far out. */
-const AT_HEAD: Partial<Record<HullKey, { side: number; v: number }>> = { jetski: { side: 1, v: 38.7 }, hoverboard: { side: 1, v: 36.8 }, seaplane: { side: -1, v: 37.8 } };
+const AT_HEAD: Partial<Record<HullKey, { side: number; v: number }>> = { jetski: { side: 1, v: 44.1 }, hoverboard: { side: 1, v: 42.2 }, seaplane: { side: -1, v: 43.2 } };
 const slotOf = (key: HullKey) => {
   const head = AT_HEAD[key];
   if (head) return head;

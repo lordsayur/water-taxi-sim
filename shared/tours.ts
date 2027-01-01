@@ -3,6 +3,8 @@ import { JONG_BATU_VIEW, SWAMP } from './islands';
 /** What tourists ask to be shown, from any jetty on the city side and back to it. */
 export interface Tour {
   name: string;
+  /** Only after dark. */
+  night?: true;
   stops: { name: string; x: number; z: number; r: number; /** Not always just there: the crocodile (shared/croc.ts). */ wild?: true }[];
 }
 
@@ -17,6 +19,8 @@ export const UNSEEN_BONUS = 1500;
  * and what each is worth, and all of them at the first try, sen. */
 export const PORTRAIT = { asks: 0.5, want: 3, tries: 6, sen: 400, perfect: 800 };
 
+/** Off the mangroves where the fireflies gather after dark (client/fireflies.ts). */
+export const FIREFLIES = { x: 505, z: -592 };
 /** The water in the middle of the villages. */
 const HEART = { name: 'the heart of Kampong Ayer', x: -28, z: 8, r: 16 };
 export const TOURS: Tour[] = [
@@ -56,6 +60,14 @@ export const TOURS: Tour[] = [
     stops: [
       { name: 'Si Buaya, the crocodile of Paya Bakau', ...SWAMP, r: 18, wild: true },
       { name: 'proboscis monkeys in the mangroves', x: 372, z: -735, r: 16 },
+    ],
+  },
+  {
+    name: 'Firefly and crocodile eyes tour',
+    night: true,
+    stops: [
+      { name: 'the fireflies of Pulau Sibungor', ...FIREFLIES, r: 18 },
+      { name: "Si Buaya's eyes, shining in the dark", ...SWAMP, r: 18, wild: true },
     ],
   },
 ];

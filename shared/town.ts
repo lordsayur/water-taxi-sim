@@ -1,8 +1,9 @@
 import { CAR, CITY_DOCKS, CRESCENT, GLOBES, HUB, MERCU, MOSQUE, OFFICES, PARK_TREES, PLAY, RIVER_STEPS, SHOPS, SHOP_X, SPANS, STALLS, TENTS, UMBRELLAS, URNS, YAYASAN, cityPalms, onCrescent, spanEnds, spanX, spanY, worldCollision } from './city';
 import { STAIR_HALF } from './docks';
 import { BENGKEL, SERVICES, onWorkshopWalk } from './harbour';
-import type { Land, Walker } from './home';
+import { GROWN, HOME, HOUSE, toWorld, type Land, type Walker } from './home';
 import { BILLBOARDS, QUAY, boardPosts, upCanal } from './islands';
+import { PLACES, PLANS, fromPlace, onPlace, placeBlocked, type Place } from './places';
 import { DECK_Y } from './prefabs';
 import { VILLAGE_MANIFEST, WALKWAYS, archLift, footprint, inFootprint, type Footprint } from './villageManifest';
 
@@ -52,7 +53,7 @@ export function townGround(x: number, z: number): number | null {
     if (t >= 0 && t <= DRY && Math.abs((x - f.hi[0]) * dz - (z - f.hi[1]) * dx) / long < f.half) return f.hiY * (1 - t);
   }
   if (x > QUAY.x + 14) {
-    return tiles.get(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`)?.some((f) => inFootprint(f, x, z)) ? DECK_Y + archLift(x, z) : onWorkshopWalk(x, z, EDGE) ? DECK_Y : null;
+    return tiles.get(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`)?.some((f) => inFootprint(f, x, z)) ? DECK_Y + archLift(x, z) : onWorkshopWalk(x, z, EDGE) || onPlace(x, z, EDGE) ? DECK_Y : null;
   }
   let railed = false; // at the edge of one deck, unless the next one carries on from it
   for (const b of SPANS) {
@@ -112,8 +113,8 @@ const WIDE = 0.27;
 
 export const TOWN: Land = {
   groundAt: townGround,
-  blocked: (x, z, y) => x < QUAY.x + 14
-    && (BOXES.some((b) => y < DECK_Y + b.h && Math.abs(x - b.x) < b.w / 2 + WIDE && Math.abs(z - b.z) < b.d / 2 + WIDE)
+  blocked: (x, z, y) => (x > QUAY.x + 14 ? placeBlocked(x, z, WIDE)
+    : BOXES.some((b) => y < DECK_Y + b.h && Math.abs(x - b.x) < b.w / 2 + WIDE && Math.abs(z - b.z) < b.d / 2 + WIDE)
       || ROUNDS.some((o) => Math.hypot(x - o.x, z - o.z) < o.r + WIDE)),
 };
 
@@ -135,15 +136,26 @@ export function atLanding({ hi, lo }: Landing, w: Walker): boolean {
   return Math.hypot(w.u - hi[0] - dx * t, w.v - hi[1] - dz * t) < 1.6;
 }
 
+/** The walls of places, as footprints. */
+const solidsOf = (places: Place[]): Footprint[] => places.flatMap((p) => PLANS[p.kind].solids.map(([x0, x1, z0, z1]): Footprint => {
+  const [x, z] = fromPlace(p, (x0 + x1) / 2, (z0 + z1) / 2);
+  return { x, z, cos: Math.cos(p.yaw), sin: Math.sin(p.yaw), hx: (x1 - x0) / 2, hz: (z1 - z0) / 2 };
+}));
+/** The player's own house and whatever stands in their village. */
+export function homeHouses(): Footprint[] {
+  const [x, z] = toWorld(0, (HOUSE.v0 + HOUSE.v1) / 2);
+  return [{ x, z, cos: Math.cos(HOME.yaw), sin: Math.sin(HOME.yaw), hx: HOUSE.u, hz: (HOUSE.v1 - HOUSE.v0) / 2 }, ...solidsOf(GROWN.places)];
+}
 /** Houses without their verandahs, which a view passes through. */
 const HOUSES = [
   ...VILLAGE_MANIFEST.buildings.map((b) => footprint(b.name, b.x, b.z, b.yaw, -1.1)),
   ...SERVICES.filter((s) => s.house).map(({ x, z }): Footprint => ({ x, z, cos: 1, sin: 0, hx: BENGKEL.x, hz: BENGKEL.z })),
+  ...solidsOf(PLACES),
   ...BOXES.filter((b) => b.h > 5).map((b): Footprint => ({ x: b.x, z: b.z, cos: 1, sin: 0, hx: b.w / 2, hz: b.d / 2 })),
 ].filter((f) => f.hx > 0 && f.hz > 0);
 /** How far back from (x, z), up to `far`, a view along `yaw` can stand before it is inside a house. */
-export function viewRoom(x: number, z: number, yaw: number, far: number): number {
-  const close = HOUSES.filter((f) => Math.hypot(f.x - x, f.z - z) < far + f.hx + f.hz);
+export function viewRoom(x: number, z: number, yaw: number, far: number, houses = HOUSES): number {
+  const close = houses.filter((f) => Math.hypot(f.x - x, f.z - z) < far + f.hx + f.hz);
   for (let d = 0.6; d < far; d += 0.3) if (close.some((f) => inFootprint(f, x - Math.sin(yaw) * d, z - Math.cos(yaw) * d, 0.3))) return Math.max(1.5, d - 0.3);
   return far;
 }

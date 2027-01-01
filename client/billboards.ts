@@ -88,8 +88,9 @@ const ADS: Ad[] = PORTAL
 /** Seconds each is up. */
 const TURN = 10;
 
-/** Put them up, the adverts taking turns. Returns the one under a ray, if any is near enough to have been meant. */
-export function addBillboards(scene: THREE.Scene): { hit: (ray: THREE.Raycaster) => Ad | null } {
+/** Put them up, the adverts taking turns. A ray at one near enough to have been meant
+ * gives them all, the one that is up first and then as they follow. */
+export function addBillboards(scene: THREE.Scene): { hit: (ray: THREE.Raycaster) => Ad[] | null } {
   const { width: w, height: h, foot } = BOARD;
   const maps = ADS.map(({ image }) => {
     const map = new THREE.Texture();
@@ -143,5 +144,5 @@ export function addBillboards(scene: THREE.Scene): { hit: (ray: THREE.Raycaster)
   }
   scene.add(s.mesh(PAINT), lamp.mesh(lightAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }), 0xffe2ad, 2.2)));
   // ponytail: a house standing in the way does not stop the tap; upgrade path is casting against the village too.
-  return { hit: (ray) => (ray.intersectObjects(faces, false)[0]?.distance < 260 ? ADS[up] : null) };
+  return { hit: (ray) => (ray.intersectObjects(faces, false)[0]?.distance < 260 ? [...ADS.slice(up), ...ADS.slice(0, up)] : null) };
 }

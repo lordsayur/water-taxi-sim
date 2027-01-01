@@ -1,3 +1,4 @@
+import { PLACES, PLANS, RESORT_DOCKS, fromPlace, placeWalls } from './places';
 import type { Wall } from './boat';
 import { STAIR_FOOT, STAIR_HALF, BERTH_Z, BOW_OVER, type Dock } from './docks';
 import type { BuildingPoint, DockLayout } from './game';
@@ -158,8 +159,14 @@ function cityLayouts(): DockLayout[] {
   ].map((buildings, i) => ({ wait: along(CITY_DOCKS[i], topOf(CITY_DOCKS[i]) - (CITY_DOCKS[i].half ? 0.8 : 0)), buildings }));
 }
 
+const stairOf = (d: Dock): WorldStair => ({ lo: along(d, STAIR.lo), hi: along(d, topOf(d)), loY: 0, hiY: STAIR.hiY });
+/** A jetty's steps, for collideWalls. */
+function stepsOf(d: Dock): Wall {
+  const [[x1, z1], [x2, z2]] = [along(d, STAIR.lo - STAIR_HALF - BOW_OVER), along(d, STAIR.hi)];
+  return { x1, z1, x2, z2, r: STAIR_HALF };
+}
 function cityCollision(): { colliders: Collider[]; walls: Wall[]; stairs: WorldStair[] } {
-  const stairs = CITY_DOCKS.map((d): WorldStair => ({ lo: along(d, STAIR.lo), hi: along(d, topOf(d)), loY: 0, hiY: STAIR.hiY }));
+  const stairs = CITY_DOCKS.map(stairOf);
   const steps = CITY_DOCKS.flatMap((d): Wall[] => {
     if (d.half) {
       // A front as long as the steps, and a side wall at each end.
@@ -167,8 +174,7 @@ function cityCollision(): { colliders: Collider[]; walls: Wall[]; stairs: WorldS
       const line = (a: [number, number], b: [number, number], r: number): Wall => ({ x1: a[0], z1: a[1], x2: b[0], z2: b[1], r });
       return [line(along(d, out, -w), along(d, out, w), STAIR_HALF), ...[-1, 1].map((s) => line(along(d, topOf(d), s * (d.half! + 0.2)), along(d, STAIR.lo - 0.6, s * (d.half! + 0.2)), 0.4))];
     }
-    const [[x1, z1], [x2, z2]] = [along(d, STAIR.lo - STAIR_HALF - BOW_OVER), along(d, STAIR.hi)];
-    return [{ x1, z1, x2, z2, r: STAIR_HALF }];
+    return [stepsOf(d)];
   });
   const bank = (x1: number, z1: number, x2: number, z2: number): Wall => ({ x1, z1, x2, z2, r: 0.5 });
   const x = QUAY.x;
@@ -187,10 +193,15 @@ export function jettyPiles(): Collider[] {
 
 // --- the whole world: villages first, so their dock numbers never move ---------------
 
-export const worldDocks = (): Dock[] => [...villageDocks(), ...CITY_DOCKS];
-export const worldLayouts = (): DockLayout[] => [...villageLayouts(), ...cityLayouts()];
+export const worldDocks = (): Dock[] => [...villageDocks(), ...CITY_DOCKS, ...RESORT_DOCKS];
+export function worldLayouts(): DockLayout[] {
+  const all = PLACES.map((p, place) => ({ p, place, ways: PLANS[p.kind].ways.map((w) => w.map(([u, v]) => fromPlace(p, u, v))) }));
+  const resorts = all.filter(({ p }) => !p.stairs).map(({ p, place, ways }): DockLayout => ({ wait: fromPlace(p, 0, STAIR.hi), buildings: ways.map((path) => ({ centre: path[0], path })), place: { i: place, first: 0 } }));
+  return [...villageLayouts(undefined, all.flatMap(({ p, place, ways }) => (p.stairs ? [{ stairs: p.stairs, place, way: ways[0] }] : []))), ...cityLayouts(), ...resorts];
+}
 export function worldCollision(): { colliders: Collider[]; walls: Wall[]; stairs: (WorldStair | null)[] } {
   const [v, c] = [villageCollision(), cityCollision()];
-  return { colliders: [...v.colliders, ...c.colliders], walls: [...v.walls, ...c.walls, ...serviceWalls(), ...homeWalls(), jongWall()], stairs: [...v.stairs, ...c.stairs] };
+  const r = RESORT_DOCKS.map((d) => ({ stair: stairOf(d), wall: stepsOf(d) }));
+  return { colliders: [...v.colliders, ...c.colliders], walls: [...v.walls, ...c.walls, ...serviceWalls(), ...homeWalls(), jongWall(), ...placeWalls(), ...r.map((q) => q.wall)], stairs: [...v.stairs, ...c.stairs, ...r.map((q) => q.stair)] };
 }
 export { DECK_Y };

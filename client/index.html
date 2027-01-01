@@ -79,6 +79,7 @@
       <button id="shoot-quit" type="button" aria-label="Put the camera away" title="Put the camera away (Esc)">✕</button>
       <button id="shoot-go" type="button" aria-label="Take the picture" title="Take the picture (Space)">📸</button>
     </div>
+    <div id="scope" hidden><i aria-hidden="true"></i><span id="scope-note" role="status"></span><button id="scope-quit" type="button" aria-label="Stop looking or aiming" title="Stop (Esc)">✕</button></div>
     <div id="climb" role="group" aria-label="Climbing: move one hand or foot at a time" hidden>
       <div id="climb-note" role="status"></div>
       <button class="limb" type="button" aria-label="Right hand up"><span style="scale: -1 1">✋</span></button>
@@ -93,9 +94,11 @@
         <div class="pad-sheet"><canvas id="pad-sheet" width="1152" height="768"></canvas><span id="pad-left" role="status"></span></div>
         <div class="pad-tools">
           <div id="pad-inks"></div>
+          <div id="pad-kinds" role="group" aria-label="Tools"></div>
           <div id="pad-nibs"></div>
-          <div class="pad-row"><button id="pad-undo" type="button">↩️ Undo</button><button id="pad-clear" type="button">🗑️ Clear</button></div>
-          <div class="pad-row"><button id="pad-cancel" type="button">Cancel</button><button id="pad-done" type="button">Done</button></div>
+          <div class="pad-row" id="pad-size" hidden><button id="pad-less" type="button">➖ Smaller</button><button id="pad-more" type="button">➕ Bigger</button></div>
+          <input id="pad-file" type="file" accept="image/*" hidden aria-label="Picture from a file" />
+          <div class="pad-row"><button id="pad-undo" type="button">↩️ Undo</button><button id="pad-clear" type="button">🗑️ Clear</button><button id="pad-cancel" type="button">Cancel</button><button id="pad-done" type="button">Done</button></div>
         </div>
       </div>
     </dialog>
@@ -111,9 +114,9 @@
         <div id="drum-call" aria-live="off"></div>
         <label>Together<i><b id="crew-unison"></b></i></label>
         <label>Breath<i><b id="crew-breath"></b></i></label>
-        <div id="pace"><button id="pace-down" type="button" aria-label="Slower">−</button><span id="pace-name" aria-live="polite">Race</span><button id="pace-up" type="button" aria-label="Faster">+</button></div>
+        <div id="pace"><button id="pace-down" type="button" aria-label="Slower">−<kbd>Q</kbd></button><span id="pace-name" aria-live="polite">Race</span><button id="pace-up" type="button" aria-label="Faster">+<kbd>E</kbd></button></div>
       </div>
-      <button id="drum" type="button" aria-label="Stroke, on the beat"><i id="drum-ring"></i>🥁</button>
+      <button id="drum" type="button" aria-label="Stroke, on the beat"><i id="drum-ring"></i>🥁<kbd>Space</kbd></button>
     </div>
     <div id="race-count" aria-live="assertive"></div>
     <div id="loading" role="status">
@@ -145,8 +148,14 @@
           <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel stations and workshops, in the city and by the villages, are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>
-          <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
+          <li>📦 at some stairs means goods to carry, between the houses and the city. Tap one and people carry it down: hold the boat at the stairs until it is all aboard, and again while they unload. It goes in the hold if your boat has one, and takes seats if not; bulk loads need a hold or the cargo boat (workshop, <b>Seats &amp; hold</b>). Trade goods need a cargo licence, tourists a licence and insurance: buy them under <b>Work</b> on the phone, for the police check now and then. With both, visitors write to you in Messages 📞 to book a tour for a set time; boats with six seats or more also meet whole parties 👥.</li>
+          <li>🏘️ <b>My village</b> on the phone: build beside your house. A house lets you hire a boatman, and you get 30% of the fares; shops, restaurants and homestays fill the till also while you are away. Put your own design on it.</li>
+          <li>🍽️ 🏡 🌴 on the map are restaurants, homestays and mangrove resorts. Tourists pay more to be taken there, and guests there want to go back to the city.</li>
+          <li>🍱 <b>laparku</b> on the phone is food delivery. Your phone shakes for a new order and shows how many wait for an answer. Fetch meals in the city and bring them to the villages while they are hot. Bumps spill them.</li>
+          <li><b>Work</b> on the phone is also where you change career. Train first at the 🚓 police headquarters, 🚒 fire station or 🛟 river assistance station, all on the map. Police look boats over with 🔭 (<kbd>O</kbd>), check permits and catch who fishes in closed water. Firefighters aim the hoses (<kbd>J</kbd>), fetch kittens off roofs and catch snakes: grab only when the snake turns its back. River assistance rights boats and tows them (<kbd>J</kbd>). Offline only.</li>
+          <li>🚫 Red and white buoys mark water closed to fishing.</li>
+          <li>Fuel stations and workshops, in the city and by the villages, are on the map. Fuel stations also sell spare bottles, up to 3, to pour in when the tank runs dry; without one you can still paddle, very slowly. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). On the map drag to move, pinch or scroll to zoom, ⛶ fills the screen; a tap sets a waypoint for the arrow. In a race, stay close behind another boat: the water is smooth there and you go faster.</li>
+          <li>Make her yours at a workshop: hulls, engines, roofs, vests, seats or a hold, paint, stickers, lettering, your own design on almost any part of her, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🛩️ The seaplane is the dearest boat there is. Tap <b>Fly</b> (<kbd>T</kbd>) and give full throttle over open water: she lifts off by herself. In the air the throttle climbs and dives; Fly again brings her down on open water. Tourists pay 3 times as much once they have flown, and take their pictures as you pass a 📷 sign. She flies only when you play alone.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
           <li>🚶 At any stairs, in the villages or the city, tap <b>Step ashore</b> to go for a walk. Your boat waits; go back to the steps to get in.</li>
@@ -195,6 +204,9 @@
             <button type="button" data-app="rescue"><i style="background: #c8372d">🛟</i>Rescue</button>
             <button type="button" data-app="waktu"><i style="background: #34463c">🕌</i>Waktu</button>
             <button type="button" data-app="berangan"><i style="background: #f5c518">🍌</i>berangan</button>
+            <button type="button" data-app="work"><i style="background: #27488f">💼</i>Work</button>
+            <button type="button" data-app="village"><i style="background: #9a5a34">🏘️</i>My village</button>
+            <button type="button" data-app="food"><i style="background: #0f8a72">🍱</i>laparku</button>
           </div>
           <div class="apps dock">
             <button type="button" data-app="map"><i style="background: #2f8f6b">🗺️</i>Map</button>
@@ -205,12 +217,14 @@
           </div>
         </div>
         <div data-page="map" hidden>
-          <canvas id="bigmap-canvas" width="760" height="760"></canvas>
+          <div id="map-frame">
+            <canvas id="bigmap-canvas" aria-label="Map of the river"></canvas>
+            <div id="map-tools"><button id="map-in" type="button" class="ghost" aria-label="Zoom in">＋</button><button id="map-out" type="button" class="ghost" aria-label="Zoom out">−</button><button id="map-me" type="button" class="ghost" aria-label="Show my boat">🎯</button><button id="map-whole" type="button" class="ghost" aria-label="Show the whole river">🗺️</button><button id="map-full" type="button" class="ghost" aria-label="Map over the whole screen" aria-pressed="false">⛶</button></div>
+          </div>
           <div class="map-side">
-            <div id="waypoint-hint" class="hint" aria-live="polite">Tap the map to set a waypoint.</div>
+            <div id="waypoint-hint" class="hint" aria-live="polite">Drag to move, pinch or scroll to zoom. Tap to set a waypoint.</div>
             <div id="waypoint-list"></div>
             <div class="pair">
-              <button id="map-zoom" type="button" class="ghost">🔍 Zoom in</button>
               <button id="waypoint-clear" type="button" class="ghost" hidden>Clear all</button>
             </div>
             <div class="pair">
@@ -293,10 +307,11 @@
           <div id="inbox-list"></div>
         </div>
         <div data-page="contacts" hidden>
-          <button id="mama" type="button" class="ghost mail"><i>👩</i><b>mama</b><span id="mama-last">Tap to chat</span></button>
+          <div id="contact-list"></div>
         </div>
         <div data-page="chat" hidden>
           <div id="chat-log" role="log"></div>
+          <div id="chat-replies" role="group" aria-label="Replies"></div>
           <form id="chat-form">
             <input id="chat-text" type="text" maxlength="120" autocomplete="off" placeholder="Message" aria-label="Message to mama" />
             <button type="submit" aria-label="Send">➤</button>
@@ -308,8 +323,16 @@
         </div>
         <div data-page="waktu" id="waktu" hidden></div>
         <div data-page="berangan" id="berangan" hidden></div>
+        <div data-page="work" id="work" hidden></div>
+        <div data-page="food" id="food" hidden></div>
+        <div data-page="village" id="village" hidden></div>
         <div data-page="ad" hidden>
           <div id="ad-body"></div>
+          <div id="ad-nav">
+            <button id="ad-back" type="button" class="ghost" aria-label="Previous advert">‹</button>
+            <span id="ad-dots" aria-hidden="true"></span>
+            <button id="ad-next" type="button" class="ghost" aria-label="Next advert">›</button>
+          </div>
         </div>
         <div data-page="install" hidden>
           <div class="hint">Free, and no app store. It fills the screen, plays without internet, and your boats and money are far less likely to be cleared.</div>
@@ -400,8 +423,14 @@
           <li>🍌 marks a customer with no cash, who boards only if you take <b>berangan</b>, the cashless payment on your phone. Joining is free; 5% of each berangan fare is theirs.</li>
           <li>Drive gently. Passengers sway with the boat and complain when it is too rough. Keep shaking them, or hit something hard, and someone is thrown in: come back slowly and close to pull them out.</li>
           <li>Hand out life vests, or the river police will fine you. Nobody boards an open boat in the rain.</li>
-          <li>Fuel stations and workshops, in the city and by the villages, are on the map. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). Tap the map to set waypoints for the arrow.</li>
-          <li>Make her yours at a workshop: hulls, engines, roofs, vests, paint, stickers, lettering, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
+          <li>📦 at some stairs means goods to carry, between the houses and the city. Tap one and people carry it down: hold the boat at the stairs until it is all aboard, and again while they unload. It goes in the hold if your boat has one, and takes seats if not; bulk loads need a hold or the cargo boat (workshop, <b>Seats &amp; hold</b>). Trade goods need a cargo licence, tourists a licence and insurance: buy them under <b>Work</b> on the phone, for the police check now and then. With both, visitors write to you in Messages 📞 to book a tour for a set time; boats with six seats or more also meet whole parties 👥.</li>
+          <li>🏘️ <b>My village</b> on the phone: build beside your house. A house lets you hire a boatman, and you get 30% of the fares; shops, restaurants and homestays fill the till also while you are away. Put your own design on it.</li>
+          <li>🍽️ 🏡 🌴 on the map are restaurants, homestays and mangrove resorts. Tourists pay more to be taken there, and guests there want to go back to the city.</li>
+          <li>🍱 <b>laparku</b> on the phone is food delivery. Your phone shakes for a new order and shows how many wait for an answer. Fetch meals in the city and bring them to the villages while they are hot. Bumps spill them.</li>
+          <li><b>Work</b> on the phone is also where you change career. Train first at the 🚓 police headquarters, 🚒 fire station or 🛟 river assistance station, all on the map. Police look boats over with 🔭 (<kbd>O</kbd>), check permits and catch who fishes in closed water. Firefighters aim the hoses (<kbd>J</kbd>), fetch kittens off roofs and catch snakes: grab only when the snake turns its back. River assistance rights boats and tows them (<kbd>J</kbd>). Offline only.</li>
+          <li>🚫 Red and white buoys mark water closed to fishing.</li>
+          <li>Fuel stations and workshops, in the city and by the villages, are on the map. Fuel stations also sell spare bottles, up to 3, to pour in when the tank runs dry; without one you can still paddle, very slowly. Short of money? Fuel and repairs can go on a loan, as much as you need and with no interest: your fares pay it back. A damaged boat is slow: Rescue on the phone tows it to a workshop free, and turns you upright if you capsize. Races start between the chequered flags, and Races on the phone starts one with friends. On a jet ski hit the ramps straight and land upright; in the regatta strike the drum on every beat (<kbd>Space</kbd>, pace <kbd>Q</kbd> <kbd>E</kbd>). On the map drag to move, pinch or scroll to zoom, ⛶ fills the screen; a tap sets a waypoint for the arrow. In a race, stay close behind another boat: the water is smooth there and you go faster.</li>
+          <li>Make her yours at a workshop: hulls, engines, roofs, vests, seats or a hold, paint, stickers, lettering, your own design on almost any part of her, neon, a big spotlight and more. Win races and finish tours for special stickers.</li>
           <li>🛩️ The seaplane is the dearest boat there is. Tap <b>Fly</b> (<kbd>T</kbd>) and give full throttle over open water: she lifts off by herself. In the air the throttle climbs and dives; Fly again brings her down on open water. Tourists pay 3 times as much once they have flown, and take their pictures as you pass a 📷 sign. She flies only when you play alone.</li>
           <li>🏠 on the map is your home, a house on its own small island. Stop beside the jetty to moor, step ashore and walk about. Boats you buy (<b>My boats</b> on the phone) wait there until you take them out.</li>
           <li>🚶 At any stairs, in the villages or the city, tap <b>Step ashore</b> to go for a walk. Your boat waits; go back to the steps to get in.</li>

@@ -1,11 +1,13 @@
 import type { Wall } from './boat';
+import type { Duty } from './careers';
 import { QUAY } from './islands';
 
 // Where a boat is looked after: floating fuel stations, and the workshops, on
-// pontoons along the city's quay and as part of two villages, where she is mended, fitted out and painted. client/river.ts draws them.
+// pontoons along the city's quay and as part of two villages, where she is mended, fitted out and painted. And the stations of
+// the police, the fire brigade and the river assistance (shared/careers.ts), on pontoons too. client/harbour.ts draws them.
 
 export interface Service {
-  kind: 'fuel' | 'workshop';
+  kind: 'fuel' | 'workshop' | Duty;
   name: string;
   /** Middle of the pontoon. */
   x: number;
@@ -35,6 +37,9 @@ export const SERVICES: Service[] = [
   { kind: 'workshop', name: 'Workshop, Waterfront', x: QUAY.x + 5, z: -55, showroom: true },
   { kind: 'workshop', name: "Workshop, Kg Setia 'A'", x: 362.6, z: -227.2, house: { end: [350, -224], face: 1 } },
   { kind: 'workshop', name: 'Workshop, Kg Sungai Kebun', x: -24.8, z: 71.6, house: { end: [-13, 75], face: -1 } },
+  { kind: 'police', name: 'Police headquarters', x: QUAY.x + 5, z: 76 },
+  { kind: 'fire', name: 'Fire station', x: QUAY.x + 5, z: -182 },
+  { kind: 'rescue', name: 'River assistance station', x: 20, z: -300 },
 ];
 
 /** Which side of it boats come to: +x or -x. */

@@ -128,7 +128,7 @@ export function makeStudio(renderer: THREE.WebGLRenderer, calm: () => boolean) {
         if (ready === null) {
           // Its lights are not the river's, so neither are its shaders: have them made without stopping the game.
           ready = false;
-          const b = dressed('still', { boat: 'plank', engine: 'outboard60', roof: 'none', wear: 1, style: { paint: {}, name: 'X', words: 'X', sticker: 'flames', ink: '#ffffff', neon: '#ffffff', props: ['banner'], drawing: '', cloth: '#ffffff' } });
+          const b = dressed('still', { boat: 'plank', engine: 'outboard60', roof: 'none', wear: 1, style: { paint: {}, name: 'X', words: 'X', sticker: 'flames', ink: '#ffffff', neon: '#ffffff', props: ['banner'], drawing: '', marks: [], cloth: '#ffffff' } });
           scene.add(b);
           const done = () => { ready = true; };
           renderer.compileAsync(scene, camera).then(done, done);

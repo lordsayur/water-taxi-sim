@@ -31,7 +31,7 @@ const NAMES = Object.keys(LAYERS) as Layer[];
 export type Kit = Record<Layer, Solid> & { root: THREE.Group };
 export const newKit = (root = new THREE.Group()): Kit => ({ ...(Object.fromEntries(NAMES.map((n) => [n, new Solid()])) as Record<Layer, Solid>), root });
 /** Put what was built in `s` into `k`, moved by `m`. */
-const settle = (k: Kit, s: Kit, m: THREE.Matrix4) => NAMES.forEach((n) => s[n].empty || k[n].take(s[n].geometry().applyMatrix4(m)));
+export const settle = (k: Kit, s: Kit, m: THREE.Matrix4) => NAMES.forEach((n) => s[n].empty || k[n].take(s[n].geometry().applyMatrix4(m)));
 /** Draw all of `k`. `lift` is how far its floors lie below the city's, so that the damp is at the foot of its walls. */
 export function raise(k: Kit, scene: THREE.Scene, lift = 0): void {
   const glow = (n: Layer) => n === 'glass' || n === 'lamp' || n === 'gold';

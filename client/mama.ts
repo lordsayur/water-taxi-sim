@@ -1,18 +1,24 @@
 // Mama, in the phone's Messages. Cheats: ask her for money ("ma mintaku 100") and she gives it; say
-// what you want to be ("mau pulis", "mau bomba", "mau burung", "mau buaya", "mau menambang") and you are.
+// what you want to be ("mau burung", "mau buaya", "mau menambang") and you are. The services are honest work: for those she sends you to train.
 
 /** Most she gives at once, in B$: a longer number would be more than the saved career can hold. */
 const PURSE = 1e9;
 
+import type { Duty } from '../shared/careers';
 import type { ShowKind } from '../shared/shows';
 
-export type Role = 'taxi' | 'police' | 'fire' | 'bird' | 'croc';
+export type Role = 'taxi' | Duty | 'bird' | 'croc';
 const WISHES: [RegExp, Role, string][] = [
-  [/pulis/i, 'police', 'ok, jaga sungai bisai-bisai'],
-  [/bomba/i, 'fire', 'ok, siram bisai-bisai, jangan tah luan basah'],
   [/menambang/i, 'taxi', 'ok, menambang tah balik'],
   [/burung/i, 'bird', 'ok, jangan tarabang jauh-jauh'],
   [/buaya/i, 'croc', 'ok, jangan makan urang ah. Selipar saja'],
+];
+
+/** Work one has to train for (shared/careers.ts). */
+const TRAINED: [RegExp, string][] = [
+  [/pulis|polis/i, 'Mama nda bulih bagi karaja atu. Balajar dulu di Police headquarters. Liat "Work" di phone mu'],
+  [/bomba/i, 'Balajar dulu di Fire station, baru tah siram. Liat "Work" di phone mu'],
+  [/bantuan|rescue|penyelamat/i, 'Bagus tu manulung urang. Balajar dulu di River assistance station. Liat "Work" di phone mu'],
 ];
 
 const SHOWS: [RegExp, ShowKind, string][] = [
@@ -37,6 +43,8 @@ const ANSWERS: [RegExp, string][] = [
 export function askMama(text: string, turn = 0): { reply: string; sen: number; become?: Role; show?: ShowKind } {
   const show = /mau/i.test(text) && SHOWS.find(([word]) => word.test(text));
   if (show) return { reply: show[2], sen: 0, show: show[1] };
+  const trained = /mau/i.test(text) && TRAINED.find(([word]) => word.test(text));
+  if (trained) return { reply: trained[1], sen: 0 };
   const wish = /mau/i.test(text) && WISHES.find(([word]) => word.test(text));
   if (wish) return { reply: wish[2], sen: 0, become: wish[1] };
   // A number by itself answers her "Berapa?".

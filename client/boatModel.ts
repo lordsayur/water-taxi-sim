@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { halfBeam } from '../shared/boat';
-import { HULLS, type EngineKey, type HullKey, type Look, type PropKey, type RoofKey, type StickerKey, type Style } from '../shared/rig';
+import { HULLS, insideOf, seatsIn, holdIn, type EngineKey, type HullKey, type InsideKey, type Look, type MarkKey, type PropKey, type RoofKey, type StickerKey, type Style } from '../shared/rig';
 import { SHEET } from '../shared/drawing';
-import { paintDrawing } from './pad';
+import { paintDrawing, sheetOf } from './pad';
 import { buildPerson } from './people';
 import { STANCE, hoverboardHull, underglow } from './hoverboard';
 import { SADDLE, jetskiHull } from './jetski';
@@ -232,6 +232,51 @@ function touristHull(p: BoatPaint): THREE.Object3D {
   return g;
 }
 
+/** The grand tour boat: moulded, a rubbing strake and railed all along, lifebuoys on the rail, steps on the foredeck. */
+function ferryHull(p: BoatPaint): THREE.Object3D {
+  const g = hull(p, false);
+  const s = new Solid();
+  rail(s, 0.06, 0.74, 0.3);
+  rail(s, 0.86, 0.985, 0.22);
+  for (const side of [-1, 1]) {
+    s.tube(Array.from({ length: 17 }, (_, i): V => { const l = lines(i / 16); return [side * (l.b + 0.02), l.top - 0.05, l.z]; }), Array(17).fill(0.04), '#2a2d31', 7);
+    for (const t of [0.18, 0.44]) {
+      const l = lines(t);
+      for (let i = 0; i < 8; i++) s.add(new THREE.TorusGeometry(0.15, 0.036, 6, 4, Math.PI / 4).rotateZ((i * Math.PI) / 4), i % 2 ? '#f4f1e6' : '#e0542a', place([side * (l.b + 0.035), l.top + 0.17, l.z], [0, Math.PI / 2, 0], [0.55, 1, 1]), true);
+    }
+  }
+  for (const [t, h] of [[0.8, 0.05], [0.86, 0.04]]) {
+    const l = lines(t);
+    s.pad([0, l.top + h / 2, l.z], [l.b * 1.3, h, 0.24], 0.015, '#dfe3e2');
+    s.box([0, l.top + h + 0.004, l.z], [l.b * 1.15, 0.006, 0.18], '#33383d');
+  }
+  g.add(s.mesh());
+  return g;
+}
+
+/** The cargo boat: steel, with stout bulwarks round the hold, old tyres all along her, and a loading ramp folded up at the bow. */
+function bargeHull(p: BoatPaint): THREE.Object3D {
+  const g = hull(p, false);
+  const s = new Solid();
+  for (const side of [-1, 1]) {
+    for (let i = 3; i < 16; i++) {
+      const [a, b] = [lines(i / T), lines((i + 1) / T)];
+      s.bar([side * a.b, a.top + 0.24, a.z], [side * b.b, b.top + 0.24, b.z], 0.05, 0.06, p.stripe);
+      s.quad([side * a.b, a.top, a.z], [side * b.b, b.top, b.z], [side * b.b, b.top + 0.22, b.z], [side * a.b, a.top + 0.22, a.z], p.strake, true);
+      if (i % 3 === 0) s.box([side * (a.b + 0.012), a.top + 0.11, a.z], [0.03, 0.24, 0.05], p.wood);
+    }
+    for (const t of [0.14, 0.26, 0.38, 0.5, 0.62, 0.74]) {
+      const l = lines(t);
+      s.add(new THREE.TorusGeometry(0.15, 0.055, 6, 12), '#1f2022', place([side * (l.b + 0.03), l.top - 0.16, l.z], [0, Math.PI / 2, 0], [0.62, 1, 1]), true);
+    }
+  }
+  const [a, b] = [lines(0.88), lines(0.985)];
+  s.box([0, a.top + 0.03, a.z], [a.b * 1.6, 0.04, 0.3], p.wood);
+  for (const side of [-1, 1]) s.rod([side * a.b * 0.7, a.top + 0.03, a.z], [side * b.b * 2, b.top + 0.3, b.z], 0.02, 0.02, ALLOY, 6);
+  g.add(s.mesh());
+  return g;
+}
+
 /** The racing perahu: low and very long, painted lozenges down her sides, a horn at each end. */
 function regattaHull(p: BoatPaint): THREE.Object3D {
   const g = hull(p, false);
@@ -339,8 +384,35 @@ export const SEATS: V[] = [[0.45, SEAT_Y, 1.15], [-0.46, SEAT_Y, 0.5], [0.47, SE
 const CRUISE: V[] = Array.from({ length: 12 }, (_, i) => [i % 2 ? -0.47 : 0.47, SEAT_Y, 1.75 - i * 0.3]);
 /** A place on the standard boat, on this one. */
 export const aboard = ([x, y, z]: V, hull: HullKey): V => [x * HULLS[hull].shape.beam, y, z * HULLS[hull].shape.length];
-/** Every place a passenger can sit on her, bow first. */
-export const seatsOf = (hull: HullKey): V[] => (hull === 'tourist' ? CRUISE : SEATS).slice(0, HULLS[hull].seats).map((s) => aboard(s, hull));
+/** Twelve a side on the grand tour boat. */
+const COACH: V[] = Array.from({ length: 24 }, (_, i) => [i % 2 ? -0.47 : 0.47, SEAT_Y, 1.78 - i * 0.148]);
+/** How much of her, bow first, `n` seats take up when the rest is hold: two abreast where she is broad enough. */
+const spanFor = (hull: HullKey, n: number): number => {
+  const { beam, length } = HULLS[hull].shape;
+  return Math.min(3.5, (beam >= 1.4 ? Math.ceil(n / 2) * 0.55 : n * 0.65) / length);
+};
+/** Every place a passenger can sit on her as she is fitted out, bow first. */
+export const seatsOf = (hull: HullKey, inside = insideOf(hull)): V[] => {
+  const n = seatsIn({ boat: hull, inside });
+  const all = hull === 'ferry' ? COACH : HULLS[hull].seats > SEATS.length ? CRUISE : SEATS;
+  if (fixedPlaces(hull) || inside === 'benches' || inside === 'cushions') return all.slice(0, n).map((s) => aboard(s, hull));
+  const long = inside === 'lounge' ? 3.5 : spanFor(hull, n);
+  return Array.from({ length: n }, (_, i) => aboard([i % 2 ? -0.44 : 0.44, SEAT_Y, 1.85 - (i * (long - 0.2)) / Math.max(1, n - 1)], hull));
+};
+const fixedPlaces = (hull: HullKey): boolean => !!HULLS[hull].wings || !HULLS[hull].seats;
+/** Where goods stand in her hold, on the floor behind the seats: abreast if she is broad, then a second layer. */
+export const holdOf = (hull: HullKey, inside = insideOf(hull)): V[] => {
+  const n = holdIn({ boat: hull, inside });
+  if (!n) return [];
+  const { beam, length } = HULLS[hull].shape;
+  const from = BENCH[1] * length - spanFor(hull, seatsIn({ boat: hull, inside })) * length - 0.45;
+  const rows = Math.max(1, Math.floor((from + 1.62 * length) / 0.74) + 1);
+  const across = beam >= 1.4 ? [-0.29 * beam, 0.29 * beam] : [0];
+  return Array.from({ length: n }, (_, i): V => {
+    const layer = Math.floor(i / (rows * across.length));
+    return [across[i % across.length], FLOOR + 0.04 + layer * 0.5, from - (Math.floor(i / across.length) % rows) * 0.74];
+  });
+};
 export const facing = ([x]: V): number => (x > 0 ? -Math.PI / 2 : Math.PI / 2);
 export const HELM: V = [-0.26, SEAT_Y, -3.28];
 /** Where whoever steers this boat sits. */
@@ -358,10 +430,10 @@ function room(z: number): number {
 }
 
 /** Slats along a bench, `n` of them from the hull inwards, each `w` wide, as bars at height y. */
-function slats(s: Solid, side: number, y: number, n: number, w: number, h: number, tone: (k: number) => THREE.ColorRepresentation): void {
+function slats(s: Solid, side: number, y: number, n: number, w: number, h: number, tone: (k: number) => THREE.ColorRepresentation, from = BENCH[0]): void {
   const bays = 5;
   for (let i = 0; i < bays; i++) {
-    const [z0, z1] = [i, i + 1].map((k) => BENCH[0] + ((BENCH[1] - BENCH[0]) * k) / bays);
+    const [z0, z1] = [i, i + 1].map((k) => from + ((BENCH[1] - from) * k) / bays);
     for (let k = 0; k < n; k++) {
       const x = (z: number) => side * Math.max(0.05, room(z) - 0.02 - (k + 0.5) * w);
       s.bar([x(z0), y, z0], [x(z1), y, z1], w - 0.012, h, tone(k));
@@ -369,13 +441,14 @@ function slats(s: Solid, side: number, y: number, n: number, w: number, h: numbe
   }
 }
 
-function benches(p: BoatPaint): Solid {
+/** Benches from the bow back to `from`, the platform and the helm. */
+function benches(p: BoatPaint, from = BENCH[0]): Solid {
   const s = new Solid();
   const tone = (k: number) => new THREE.Color(p.seat).multiplyScalar(0.86 + 0.07 * ((k * 5 + 2) % 4));
   for (const side of [-1, 1]) {
-    slats(s, side, SEAT_Y - 0.015, 4, 0.088, 0.03, tone);
+    if (from < BENCH[1]) slats(s, side, SEAT_Y - 0.015, 4, 0.088, 0.03, tone, from);
     // Legs and the rail the slats end on.
-    for (let z = BENCH[0] + 0.05; z < BENCH[1]; z += 0.9) {
+    for (let z = from + 0.05; z < BENCH[1]; z += 0.9) {
       const x = side * (room(z) - 0.35);
       s.bar([x, SEAT_Y - 0.05, z], [side * room(z), SEAT_Y - 0.05, z], 0.05, 0.05, p.wood);
       s.box([x, (SEAT_Y + FLOOR) / 2 - 0.03, z], [0.045, SEAT_Y - FLOOR - 0.05, 0.05], p.wood);
@@ -391,6 +464,37 @@ function benches(p: BoatPaint): Solid {
   for (const z of PLATFORM) s.box([0, (SEAT_Y + FLOOR) / 2 - 0.01, z], [room(z) * 1.9, SEAT_Y - FLOOR - 0.02, 0.03], p.wood);
   helmSeat(s, p);
   return s;
+}
+
+/** A few benches at the bow, a low rail behind them, and pallets on the floor for goods. */
+function holdSeats(p: BoatPaint, o: BoatOptions, inside: InsideKey): THREE.Object3D {
+  const from = BENCH[1] - spanFor(o.hull, seatsIn({ boat: o.hull, inside }));
+  const s = benches(p, from);
+  s.box([0, 0.02, from - 0.03], [room(from) * 1.96, 0.42, 0.04], p.wood);
+  const [z0, z1] = [BENCH[0] + 0.08, from - 0.1];
+  const n = Math.max(2, Math.round((z1 - z0) / 0.11));
+  for (let i = 0; i < n; i++) {
+    const z = z0 + ((i + 0.5) * (z1 - z0)) / n;
+    s.box([0, FLOOR + 0.03, z], [room(z) * 1.5, 0.025, ((z1 - z0) / n) * 0.72], new THREE.Color('#b08a58').multiplyScalar(0.86 + 0.07 * (i % 3)));
+  }
+  for (const x of [-0.3, 0, 0.3]) s.box([x, FLOOR + 0.012, (z0 + z1) / 2], [0.05, 0.02, z1 - z0], '#8a6a42');
+  return s.mesh();
+}
+/** An armchair for each, on a carpet. */
+function lounge(p: BoatPaint, o: BoatOptions): THREE.Object3D {
+  const s = benches(p, BENCH[1]);
+  const { beam, length } = HULLS[o.hull].shape;
+  s.box([0, FLOOR + 0.022, 0.15], [0.62, 0.012, 3.5], new THREE.Color(p.band).multiplyScalar(0.8));
+  for (const [x, , z] of seatsOf(o.hull, 'lounge')) {
+    const [cx, cz, side] = [x / beam, z / length, Math.sign(x)];
+    const pad = (dx: number, y: number, dz: number, w: number, h: number, d: number, color: THREE.ColorRepresentation) => s.pad([cx + (side * dx) / beam, y, cz + dz / length], [w / beam, h, d / length], 0.03, color);
+    pad(0, SEAT_Y - 0.05, 0, 0.44, 0.12, 0.46, p.seat);
+    pad(0.02, SEAT_Y - 0.2, 0, 0.3, 0.2, 0.34, p.wood);
+    pad(0.22, SEAT_Y + 0.17, 0, 0.09, 0.44, 0.46, p.seat);
+    for (const e of [-1, 1]) pad(0.03, SEAT_Y + 0.08, e * 0.24, 0.36, 0.06, 0.06, p.wood);
+    pad(0.17, SEAT_Y + 0.33, 0, 0.05, 0.12, 0.28, '#f4f1e6');
+  }
+  return s.mesh();
 }
 
 /** The boatman's seat, and the bolster he leans on. */
@@ -472,7 +576,8 @@ const COWL: [number, number][] = [[0.13, 0.27], [0.15, 0.5], [0.07, 0.6], [-0.36
 export const tillerOf = (o: BoatOptions): number => 0.72 * HULLS[o.hull].shape.length + 0.04;
 
 /** An outboard, `k` times the size of a 60, with its horsepower on the cowl. The group's origin is its swivel, so steering is `rotation.y`. */
-function outboard(p: BoatPaint, k: number, hp: string, reach: number): THREE.Object3D {
+function outboard(p: BoatPaint, k: number, hp: string, o: BoatOptions): THREE.Object3D {
+  const reach = tillerOf(o);
   const s = new Solid();
   const steel = '#53575c';
   for (const x of [-0.08, 0.08]) s.pad([x * k, -0.02, 0.05], [0.05 * k, 0.32, 0.12], 0.015, steel); // clamp
@@ -507,7 +612,10 @@ function outboard(p: BoatPaint, k: number, hp: string, reach: number): THREE.Obj
   s.tube([tip(reach - 0.16), tip(reach)], [0.026, 0.026], '#111', 10);
   const g = new THREE.Group();
   g.add(s.mesh());
-  if (hp) {
+  const [w, h] = [0.4 * k, (0.4 * k) / SHEET];
+  if (o.marks.includes('engine') && o.drawing) {
+    for (const m of marked(o.drawing, [-1, 1].map((side) => ({ n: 1, m: 1, at: (u, v) => [side * 0.2 * k, up(0.435) + h / 2 - v * h, -0.13 * k - side * (u - 0.5) * w] })))) g.add(m);
+  } else if (hp) {
     for (const side of [-1, 1]) {
       const n = lettering(`SUNGAI ${hp}`, 0.4 * k, 0.085 * k, new THREE.Color(p.cowl).getHSL({ h: 0, s: 0, l: 0 }).l > 0.5 ? '#1b1e23' : '#e9e6dc'); // readable on a pale cowl too
       n.position.set(side * 0.196 * k, up(0.515), -0.14 * k);
@@ -557,9 +665,15 @@ function canopyFrame(s: Solid, p: BoatPaint, z0: number, z1: number, h: number):
 /** An engine's own colours, unless hers have been painted over. */
 const badge = (p: BoatPaint, cowl: string, flash: string): BoatPaint => (p.cowl === BASE_BOAT.paint.cowl ? { ...p, cowl, flash } : p);
 
+/** The awning's cloth, u from -1 to 1 across it and v from 0 to 1 forward: crowned across and a little fore and aft, dipping between hoops. */
+const AWNING: [number, number] = [-2.35, 2.05];
+const awningAt = (u: number, v: number): V => [u * 0.8, 1.93 + 0.2 * (Math.sqrt(Math.max(0, 1 - Math.abs(u) ** 2.6)) - 1) - 0.07 * (2 * v - 1) ** 2 - 0.018 * Math.sin(v * 3 * Math.PI) ** 2, AWNING[0] + (AWNING[1] - AWNING[0]) * v];
+/** The tour boat's long roof, x across from the middle: cambered boards. */
+const saloonAt = (x: number, z: number): V => [x, 1.97 - 0.12 * (x / 0.84) ** 2, z];
+
 /** Every slot and what can go in it. `none` leaves the slot empty. */
 export const PARTS = {
-  hull: { plank: (p) => hull(p), temuai: temuaiHull, speed: speedHull, racer: racerHull, tourist: touristHull, regatta: regattaHull, jetski: jetskiHull, seaplane: speedHull, hoverboard: hoverboardHull } satisfies Record<HullKey, Part>,
+  hull: { plank: (p) => hull(p), temuai: temuaiHull, speed: speedHull, racer: racerHull, tourist: touristHull, ferry: ferryHull, barge: bargeHull, regatta: regattaHull, jetski: jetskiHull, seaplane: speedHull, hoverboard: hoverboardHull } satisfies Record<HullKey, Part>,
   deck: { none: () => new THREE.Group(), boards: deck },
   bow: { none: () => new THREE.Group(), foredeck },
   seats: {
@@ -571,6 +685,9 @@ export const PARTS = {
       for (const side of [-1, 1]) slats(s, side, SEAT_Y + 0.02, 1, 0.33, 0.05, () => p.band);
       return s.mesh();
     },
+    lounge,
+    mixed: (p, o) => holdSeats(p, o, 'mixed'),
+    hold: (p, o) => holdSeats(p, o, 'hold'),
   },
   canopy: {
     none: () => new THREE.Group(),
@@ -578,9 +695,7 @@ export const PARTS = {
     // Canvas stretched tight over aluminium hoops, on legs that cross, and strapped down to bow and stern.
     awning: (p) => {
       const s = new Solid();
-      const [z0, z1, H] = [-2.35, 2.05, 1.78];
-      /** The cloth: crowned across and a little fore and aft, dipping between hoops. */
-      const at = (u: number, v: number): V => [u * 0.8, H + 0.2 * Math.sqrt(Math.max(0, 1 - Math.abs(u) ** 2.6)) - 0.05 - 0.07 * (2 * v - 1) ** 2 - 0.018 * Math.sin(v * 3 * Math.PI) ** 2, z0 + (z1 - z0) * v];
+      const at = awningAt;
       const [M, N] = [10, 12];
       const piping = new THREE.Color(p.canopy).multiplyScalar(0.62);
       for (let i = 0; i < M; i++) for (let j = 0; j < N; j++) {
@@ -607,6 +722,35 @@ export const PARTS = {
       }
       return s.mesh();
     },
+    // The grand tour boat's: a cambered roof on slim posts from the rail, a painted fascia, coolers on top and lights under it.
+    saloon: (p) => {
+      const s = new Solid();
+      const [z0, z1, N, M] = [-2.45, 2.2, 6, 8];
+      const half = 0.84;
+      for (let i = 0; i < M; i++) for (let j = 0; j < N; j++) {
+        const [xa, xb] = [i, i + 1].map((k) => -half + (2 * half * k) / M);
+        const [za, zb] = [j, j + 1].map((k) => z0 + ((z1 - z0) * k) / N);
+        s.quad(saloonAt(xa, za), saloonAt(xb, za), saloonAt(xb, zb), saloonAt(xa, zb), new THREE.Color(p.canopy).multiplyScalar(j % 2 ? 1 : 1.08), true);
+      }
+      for (const side of [-1, 1]) {
+        s.box([side * half, 1.82, (z0 + z1) / 2], [0.035, 0.15, z1 - z0], p.strake);
+        s.box([side * (half + 0.004), 1.8, (z0 + z1) / 2], [0.035, 0.035, z1 - z0], p.stripe);
+        for (let k = 0; k <= 6; k++) {
+          const z = z0 + 0.06 + ((z1 - z0 - 0.12) * k) / 6;
+          const l = lines((z - STERN) / LEN);
+          s.rod([side * (l.b - 0.03), l.top, z], [side * 0.8, 1.8, z], 0.017, 0.017, '#e8eaea', 7);
+        }
+      }
+      for (const z of [z0, z1]) for (let i = 0; i < M; i++) {
+        const [a, b] = [i, i + 1].map((k) => saloonAt(-half + (2 * half * k) / M, z));
+        s.quad([a[0], a[1] - 0.14, z], [b[0], b[1] - 0.14, z], b, a, p.strake, true);
+      }
+      for (const z of [-1.9, 1.75]) {
+        s.pad([0, 2.02, z], [0.62, 0.14, 0.3], 0.03, '#e6e9ea');
+        s.box([0, 2.095, z], [0.5, 0.012, 0.2], '#8d9498');
+      }
+      return s.mesh();
+    },
     // The boarded roof of a temuai, the river's roofed passenger boat.
     temuai: (p) => {
       const s = new Solid();
@@ -619,11 +763,11 @@ export const PARTS = {
   },
   engine: {
     none: () => new THREE.Group(),
-    outboard60: (p, o) => outboard(p, 1, '60', tillerOf(o)),
-    outboard25: (p, o) => outboard(p, 0.78, '', tillerOf(o)),
-    outboard90: (p, o) => outboard(badge(p, '#20242a', '#e2b22c'), 1.16, '90', tillerOf(o)),
-    outboard150: (p, o) => outboard(badge(p, '#e9ecee', '#c4242b'), 1.36, '150', tillerOf(o)),
-    outboard200: (p, o) => outboard(badge(p, '#16202e', '#3fc1e0'), 1.48, '200', tillerOf(o)),
+    outboard60: (p, o) => outboard(p, 1, '60', o),
+    outboard25: (p, o) => outboard(p, 0.78, '', o),
+    outboard90: (p, o) => outboard(badge(p, '#20242a', '#e2b22c'), 1.16, '90', o),
+    outboard150: (p, o) => outboard(badge(p, '#e9ecee', '#c4242b'), 1.36, '150', o),
+    outboard200: (p, o) => outboard(badge(p, '#16202e', '#3fc1e0'), 1.48, '200', o),
     longtail,
     oar,
     rudder,
@@ -664,6 +808,8 @@ export interface Trim {
   /** Drawn by hand, for the big flag and the `own` sticker; and the flag's cloth. */
   drawing: string;
   cloth: string;
+  /** Where else on her the drawing is. */
+  marks: MarkKey[];
   /** How battered she is, 0 to 3: see wearOf in shared/rig.ts. */
   wear: number;
 }
@@ -675,7 +821,7 @@ export interface BoatOptions extends Fit, Trim {
  * yellow gunwale, red varnished timber inside, a navy canopy if she has one, a grey 60. */
 export const BASE_BOAT: BoatOptions = {
   hull: 'plank', deck: 'boards', bow: 'foredeck', seats: 'benches', canopy: 'none', engine: 'outboard60', extras: 'working',
-  name: 'KE MANA BOS?', words: '', sticker: '', ink: '#f4f1e6', neon: '', props: [], drawing: '', cloth: '#f4f1e6', wear: 0,
+  name: 'KE MANA BOS?', words: '', sticker: '', ink: '#f4f1e6', neon: '', props: [], drawing: '', cloth: '#f4f1e6', marks: [], wear: 0,
   paint: {
     wood: '#b5703c', strake: '#97211d', band: '#6f1518', stripe: '#f0bd1f', bottom: '#4a2520', inside: '#a5572f',
     seat: '#cf8748', canopy: '#223a72', cowl: '#4a4f56', flash: '#d0342c',
@@ -1080,6 +1226,63 @@ export function beam(at: V, r: number, len: number, lens: number, color = ''): T
 /** The spotlight's lamp, boat space. */
 export const SPOT: V = [0, 1.22, 3.3];
 
+/** A piece of her with the player's design on it: where the point `u` across and `v` down the design lies, in how many pieces it is cut to
+ * follow her, and how often the design comes side by side. */
+export interface Patch { at: (u: number, v: number) => V; n: number; m: number; tiles?: number }
+/** All the pieces with the one design, in one mesh. */
+export function marked(drawing: string, patches: Patch[]): THREE.Mesh[] {
+  if (typeof document === 'undefined' || !patches.length) return []; // tests
+  const map = new THREE.CanvasTexture(sheetOf(drawing));
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.anisotropy = 4;
+  const [pos, uv, index]: [number[], number[], number[]] = [[], [], []];
+  for (const { at, n, m, tiles = 1 } of patches) {
+    const o = pos.length / 3;
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
+      pos.push(...at(i / n, j / m));
+      uv.push((i / n) * tiles, 1 - j / m);
+      if (!i || !j) continue;
+      const [a, b] = [o + (i - 1) * (m + 1) + j, o + i * (m + 1) + j];
+      index.push(a - 1, a, b, a - 1, b, b - 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return [new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }))];
+}
+/** Where the design goes on this boat; what lies flat is the right way up for whoever looks from behind. The engine has its own (outboard). */
+function patchesOf(o: BoatOptions): Patch[] {
+  const { beam: wide, length } = HULLS[o.hull].shape;
+  const side = (s: number, t: number, k: number, lift: number): V => {
+    const [lo, hi] = [Math.min(T - 1, Math.floor(t * T + 1e-6)) / T, (Math.min(T - 1, Math.floor(t * T + 1e-6)) + 1) / T];
+    const [a, b] = [section(lo), section(hi)];
+    const at = (t - lo) * T;
+    const [x, y, z] = mix(mix(a.gun, b.gun, at), mix(a.chine, b.chine, at), k);
+    return [s * (x * wide + lift), y, z * length];
+  };
+  /** Flat on her, `w` metres wide in life about (0, z) of the standard boat. */
+  const flat = (w: number, z: number, n: number, m: number, on: (x: number, z: number) => V): Patch => ({ n, m, at: (u, v) => {
+    const [x, y, zz] = on(((0.5 - u) * w) / wide, z + ((0.5 - v) * w) / SHEET / length);
+    return [x * wide, y, zz * length];
+  } });
+  const roof = o.canopy === 'temuai' ? flat(1.12 * wide, -0.15, 1, 1, (x, z) => [x, 1.842, z])
+    : o.canopy === 'saloon' ? flat(1.5 * wide, -0.1, 8, 1, (x, z) => { const [a, b, c] = saloonAt(x, z); return [a, b + 0.012, c]; })
+      : flat(1.36 * wide, -0.15, 10, 8, (x, z) => { const [a, b, c] = awningAt(x / 0.8, (z - AWNING[0]) / (AWNING[1] - AWNING[0])); return [a, b + 0.014, c]; });
+  const near = 0.7 / LEN / length; // how much of her length a design on her quarter takes
+  const all: Record<Exclude<MarkKey, 'engine'>, () => Patch[]> = {
+    wrap: () => [-1, 1].map((s) => ({ n: T, m: 1, tiles: Math.round(7 * length), at: (u, v) => side(s, s < 0 ? u : 1 - u, 0.02 + v * 0.96, 0.007) })),
+    quarter: () => [-1, 1].map((s) => ({ n: 4, m: 1, at: (u, v) => side(s, 0.16 + (u - 0.5) * -s * near * 1.6, 0.04 + v * 0.8, 0.0095) })),
+    deck: () => [flat(0.72 * wide, 2.62, 4, 4, (x, z) => [x, lines((z - STERN) / LEN).top + 0.012, z])],
+    roof: () => [roof],
+    stern: () => [-1, 1].map((s) => ({ n: 1, m: 1, at: (u, v) => [(s * 0.4 + (0.5 - u) * 0.34) * wide, 0.35 - (v * 0.34 * wide) / SHEET, STERN * length - 0.014] })),
+  };
+  return o.marks.flatMap((k) => (k === 'engine' || (k === 'roof' && (o.canopy === 'none' || o.canopy === 'wings')) || HULLS[o.hull].jet ? [] : all[k]()));
+}
+
 /** The big flag: the top of its pole, by the port quarter, and its cloth in metres. */
 const BANNER: V = [0.58, 2.95, -3.55];
 const CLOTH = 0.98;
@@ -1295,6 +1498,41 @@ const PROPS: Record<PropKey, Prop> = {
     s.box([0.2, SEAT_Y + 0.305, -2.1], [0.49, 0.06, 0.35], '#f2f4f5');
     s.box([0.2, SEAT_Y + 0.35, -2.1], [0.2, 0.025, 0.04], '#c9ccd0');
   },
+  guide: (s) => {
+    // A board with the day's route on an easel, facing the guests, and a loudhailer hung on it.
+    const [x, z] = [-0.02, -1.82];
+    for (const e of [-0.2, 0.2]) s.rod([x + e, SEAT_Y, z], [x + e * 0.8, SEAT_Y + 1.02, z - 0.04], 0.013, 0.013, '#b98350', 6);
+    s.box([x, SEAT_Y + 0.72, z + 0.01], [0.56, 0.42, 0.02], '#7a5230');
+    s.box([x, SEAT_Y + 0.72, z + 0.022], [0.51, 0.37, 0.01], '#cfe6ee');
+    for (const [dx, dy, w, h] of [[-0.17, 0.1, 0.13, 0.12], [0.14, -0.09, 0.18, 0.14], [0.16, 0.13, 0.12, 0.07]]) s.box([x + dx, SEAT_Y + 0.72 + dy, z + 0.029], [w, h, 0.004], '#7fb06a');
+    const way: V[] = [[-0.2, -0.12, 0], [-0.06, -0.03, 0], [0.02, 0.09, 0], [0.09, 0.05, 0]].map(([a, b]): V => [x + a, SEAT_Y + 0.72 + b, z + 0.033]);
+    for (let i = 1; i < way.length; i++) s.bar(way[i - 1], way[i], 0.012, 0.012, '#c8302a');
+    for (const v of way) s.ball(v, 0.016, '#c8302a', [1, 1, 0.5], 6);
+    s.rod([x + 0.3, SEAT_Y + 0.52, z - 0.02], [x + 0.3, SEAT_Y + 0.52, z + 0.2], 0.03, 0.09, '#f4f1e6', 12);
+    s.rod([x + 0.3, SEAT_Y + 0.52, z + 0.2], [x + 0.3, SEAT_Y + 0.52, z + 0.215], 0.094, 0.094, '#e0542a', 12);
+    s.box([x + 0.3, SEAT_Y + 0.45, z + 0.01], [0.025, 0.1, 0.03], '#23262b');
+  },
+  derrick: (s, _, { paint: p }) => {
+    // A mast on the port quarter, its boom over the hold, hook and all.
+    const [x, z, top] = [0.46, -2.55, 2.75];
+    const head: V = [0.05, 3.05, -0.75];
+    s.rod([x, 0.1, z], [x, top, z], 0.05, 0.038, p.stripe, 10);
+    for (const y of [0.9, 1.7]) s.rod([x, y, z], [x, y + 0.08, z], 0.056, 0.056, '#23262b', 10);
+    s.bar([x, 1.35, z], head, 0.06, 0.07, p.stripe);
+    for (const e of [-0.03, 0.03]) s.rod([x + e, top, z], [head[0] + e, head[1], head[2]], 0.008, 0.008, '#3a3f44', 4);
+    s.rod([x, 0.75, z + 0.06], [x, 0.75, z + 0.24], 0.09, 0.09, '#53575c', 12); // the winch
+    s.rod([x - 0.02, 0.75, z + 0.26], [x + 0.14, 0.86, z + 0.26], 0.012, 0.012, '#c9ccd0', 5);
+    s.rod(head, [head[0], 2.35, head[2]], 0.008, 0.008, '#3a3f44', 4);
+    s.box([head[0], 2.32, head[2]], [0.07, 0.1, 0.05], '#e2b22c');
+    s.add(new THREE.TorusGeometry(0.05, 0.014, 6, 10, Math.PI * 1.5), '#c9ccd0', place([head[0], 2.22, head[2]], [0, 0, Math.PI]), true);
+  },
+  hotbox: (s) => {
+    s.pad([-0.02, SEAT_Y + 0.2, -2.47], [0.44, 0.36, 0.3], 0.035, '#0f8a72');
+    s.box([-0.02, SEAT_Y + 0.39, -2.47], [0.4, 0.02, 0.27], '#0a5f4f');
+    for (const e of [-1, 1]) s.box([-0.02, SEAT_Y + 0.24, -2.47 + e * 0.152], [0.445, 0.05, 0.006], '#e6eef0');
+    s.box([-0.02, SEAT_Y + 0.13, -2.47 - 0.153], [0.16, 0.09, 0.006], '#ffd23f');
+    s.tube([[-0.12, SEAT_Y + 0.4, -2.47], [-0.02, SEAT_Y + 0.46, -2.47], [0.08, SEAT_Y + 0.4, -2.47]], [0.012, 0.012, 0.012], '#1d1f24', 6);
+  },
   speaker: (s, lit, { neon }) => {
     s.box([-0.2, SEAT_Y + 0.19, -2.1], [0.36, 0.36, 0.24], '#17191d');
     for (const [y, r] of [[0.13, 0.095], [0.29, 0.05]]) {
@@ -1348,6 +1586,7 @@ function trimmings(o: BoatOptions): THREE.Group {
     g.add(cloth);
   }
   if (o.props.includes('spot')) g.add(beam([SPOT[0], SPOT[1], SPOT[2] * length], 2.6, 14, 0.112));
+  if (o.drawing) for (const m of marked(o.drawing, patchesOf(o))) g.add(m);
   const sides = new THREE.Group();
   sides.scale.set(wide, 1, length);
   g.add(sides);
@@ -1396,16 +1635,16 @@ export interface Boat {
 }
 
 /** A boat as someone has her: for buildBoat, or `wear` on one already built. */
-export const optionsOf = ({ boat, engine, roof, style: { paint, ...trim }, wear }: Look): Partial<Omit<BoatOptions, 'paint'>> & { paint: Partial<BoatPaint> } => ({ ...fitOf(boat, engine, roof), paint, ...trim, wear });
+export const optionsOf = ({ boat, engine, roof, inside, style: { paint, ...trim }, wear }: Look): Partial<Omit<BoatOptions, 'paint'>> & { paint: Partial<BoatPaint> } => ({ ...fitOf(boat, engine, roof, inside), paint, ...trim, wear });
 /** What goes in the slots of this hull: a rowed boat has thwarts and an oar, a cruiser her own canopy, a seaplane her wings. */
-export const fitOf = (hull: HullKey, engine: EngineKey, roof: RoofKey): Pick<Fit, 'hull' | 'deck' | 'bow' | 'engine' | 'canopy' | 'seats' | 'extras'> => {
+export const fitOf = (hull: HullKey, engine: EngineKey, roof: RoofKey, inside = insideOf(hull)): Pick<Fit, 'hull' | 'deck' | 'bow' | 'engine' | 'canopy' | 'seats' | 'extras'> => {
   const { paddled, roofed, jet, wings } = HULLS[hull];
   if (jet) return { hull, deck: 'none', bow: 'none', engine: 'none', canopy: 'none', seats: 'none', extras: 'none' };
   const deck = { deck: 'boards', bow: 'foredeck' } as const;
   if (wings) return { ...deck, hull, engine: 'rudder', canopy: 'wings', seats: 'cushions', extras: 'none' };
   return paddled
     ? { ...deck, hull, engine: 'oar', canopy: 'none', seats: 'thwarts', extras: 'none' }
-    : { ...deck, hull, engine, canopy: roofed && roof === 'none' ? 'awning' : roof, seats: hull === 'tourist' ? 'cushions' : 'benches', extras: 'working' };
+    : { ...deck, hull, engine, canopy: roofed && roof === 'none' ? (hull === 'ferry' ? 'saloon' : 'awning') : roof, seats: inside, extras: 'working' };
 };
 
 /** Build a boat. Anything not given comes from BASE_BOAT. */
@@ -1483,14 +1722,18 @@ export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: 
       options[slot] = part as never;
       fill(slot);
       if (slot === 'canopy' || slot === 'hull') adorn(); // the lights hang from it
-      if (slot === 'hull') fill('engine'); // her tiller reaches the helm
+      if (slot !== 'hull') return;
+      fill('engine'); // her tiller reaches the helm
+      fill('seats'); // and there is room for so many
     },
     dress(trim) {
       const { name, wear } = options;
-      const was = JSON.stringify(options);
+      const cowl = () => (options.marks.includes('engine') ? options.drawing : '');
+      const [was, had] = [JSON.stringify(options), cowl()];
       Object.assign(options, trim);
       if (options.wear !== wear) scar();
       if (options.name !== name) fill('bow');
+      if (cowl() !== had) fill('engine');
       if (JSON.stringify({ ...options, wear, name }) !== was) adorn();
     },
     repaint(paint) {
@@ -1500,7 +1743,7 @@ export function buildBoat(opts: Partial<Omit<BoatOptions, 'paint'>> & { paint?: 
     },
     wear(look) {
       const { paint, ...rest } = optionsOf(look);
-      const slotted = fitOf(look.boat, look.engine, look.roof);
+      const slotted = fitOf(look.boat, look.engine, look.roof, look.inside);
       const trim = Object.fromEntries(Object.entries(rest).filter(([k]) => !(k in slotted)));
       const want = { ...BASE_BOAT.paint, ...paint };
       for (const [slot, part] of Object.entries(slotted) as [Slot, never][]) if (options[slot] !== part) boat.fit(slot, part);

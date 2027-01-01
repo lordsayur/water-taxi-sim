@@ -4,9 +4,10 @@ import { RAMP, RAMPS, deckAt, type Ramp } from '../shared/ramps';
 import type { Vessel } from '../shared/traffic';
 import { SHIP, TAXI_NAMES } from '../shared/traffic';
 import { WIND, shipLie, type Lie } from '../shared/waves';
+import type { Good } from '../shared/goods';
 import { HULLS } from '../shared/rig';
 import { aboard, helmOf, LAMP, LIVERIES, SEATS, beam, boatGeometry, buildBoat, facing, fitOf, lettering, signwriting, waterMask, type Boat, type BoatPaint, type Fit } from './boatModel';
-import { BOMBA, POLICE, assistance, bomba, onDuty, type Beacon } from './patrol';
+import { BOMBA, POLICE, RESCUE, assistance, bomba, onDuty, type Beacon } from './patrol';
 import { Cloth } from './cloth';
 import { flagMesh } from './flag';
 import { buildPerson } from './people';
@@ -15,7 +16,7 @@ import { lightAtNight } from './weather';
 
 // What shares the river with the player: the other boats, the cruise ship, the hoops to steer through.
 
-export type CraftKind = 'taxi' | 'fisher' | 'police' | 'bomba' | 'launch' | 'racer' | 'regatta' | 'jetski';
+export type CraftKind = 'taxi' | 'fisher' | 'police' | 'bomba' | 'launch' | 'cargo' | 'wreck' | 'racer' | 'regatta' | 'jetski';
 export interface Craft {
   root: THREE.Group;
   /** Works her blue or orange lamps, if she has any. */
@@ -24,6 +25,8 @@ export interface Craft {
   guns?: THREE.Group[];
   /** All of her but what is fitted on, to blacken. */
   hull?: THREE.Mesh;
+  /** Keeps the river out of her: to be hidden while she is upside down. */
+  mask?: THREE.Object3D;
   /** Paddles, for a rowed boat (see Boat.stroke). */
   stroke?: Boat['stroke'];
 }
@@ -34,8 +37,9 @@ const LOOKS: Record<CraftKind, { fit: Partial<Fit>; paint?: Partial<BoatPaint> }
   fisher: { fit: { engine: 'longtail' } },
   police: { fit: fitOf(POLICE.boat, POLICE.engine, POLICE.roof), paint: POLICE.style.paint },
   bomba: { fit: fitOf(BOMBA.boat, BOMBA.engine, BOMBA.roof), paint: BOMBA.style.paint },
-  // ponytail: drawn on the speedboat's hull but sails as a plank boat, 6 % longer; give Tow.v that shape if it ever shows.
-  launch: { fit: fitOf('speed', 'outboard150', 'none'), paint: { strake: '#f2600c', stripe: '#f4f6f8', band: '#23272c', inside: '#cfd6da', seat: '#4a5563', wood: '#dfe4e8', cowl: '#1b1e23' } },
+  launch: { fit: fitOf(RESCUE.boat, RESCUE.engine, RESCUE.roof), paint: RESCUE.style.paint },
+  cargo: { fit: { engine: 'longtail', extras: 'none' } },
+  wreck: { fit: { engine: 'outboard60' }, paint: { strake: '#e8dcc0', band: '#2d6cb5', stripe: '#c0392b' } },
   racer: { fit: { engine: 'outboard90', extras: 'none' } },
   regatta: { fit: fitOf('regatta', 'outboard60', 'none'), paint: { ...HULLS.regatta.paint, strake: '#b3261e', band: '#f0c22e' } },
   jetski: { fit: fitOf('jetski', 'outboard60', 'none') },
@@ -77,6 +81,7 @@ export function buildCraft(kind: CraftKind, i: number): Craft {
     s.box([0, 0.3, -2.1], [0.5, 0.35, 0.4], '#e9eef2'); // ice box, on the platform
     whole.add(man, s.mesh());
   }
+  if (kind === 'cargo') whole.add(goodsMesh([[0, -0.2, 1.7, 'sack'], [0, -0.2, 0.75, 'crate'], [0, -0.2, -0.3, 'box'], [0, 0.35, 0.75, 'box'], [0, 0.2, 1.7, 'sack']]));
   const root = new THREE.Group();
   const hull = new THREE.Mesh(baked(whole), PAINT);
   hull.receiveShadow = true;
@@ -91,7 +96,35 @@ export function buildCraft(kind: CraftKind, i: number): Craft {
     root.add(sides);
   }
   if (kind === 'bomba') return { root, hull, ...bomba(root) };
-  return { root, hull, beacon: kind === 'police' ? onDuty(root) : kind === 'launch' ? assistance(root) : null };
+  return { root, hull, mask, beacon: kind === 'police' ? onDuty(root) : kind === 'launch' ? assistance(root) : null };
+}
+
+/** Goods as they lie in a boat, each at its place: tied sacks, an open crate, parcels. */
+export function goodsMesh(all: [x: number, y: number, z: number, look: Good['look'] | 'meal'][]): THREE.Mesh {
+  const s = new Solid();
+  for (const [x, y, z, look] of all) {
+    if (look === 'sack') for (const [dx, dy] of [[-0.24, 0], [0.24, 0], [0, 0.24]]) {
+      s.pad([x + dx, y + 0.14 + dy, z], [0.46, 0.26, 0.74], 0.11, dy ? '#d9c79c' : '#cdb98a');
+      s.box([x + dx, y + 0.14 + dy, z + 0.3], [0.47, 0.27, 0.03], '#8f3b38');
+    } else if (look === 'meal') {
+      // Paper bags, folded over, with the service's green on them.
+      for (const [dx, h] of [[-0.12, 0.3], [0.13, 0.24]]) {
+        s.box([x + dx, y + h / 2, z], [0.2, h, 0.15], '#c9a470');
+        s.box([x + dx, y + h + 0.012, z], [0.2, 0.03, 0.05], '#b08a58');
+        s.box([x + dx, y + h * 0.5, z - 0.077], [0.12, 0.08, 0.004], '#0f8a72');
+      }
+    } else if (look === 'crate') {
+      for (let i = 0; i < 3; i++) for (const e of [-1, 1]) {
+        s.box([x, y + 0.08 + i * 0.17, z + e * 0.33], [0.86, 0.13, 0.035], '#c09a68');
+        s.box([x + e * 0.43, y + 0.08 + i * 0.17, z], [0.035, 0.13, 0.66], '#b08a58');
+      }
+      for (let i = 0; i < 9; i++) s.ball([x - 0.28 + (i % 3) * 0.28, y + 0.42, z - 0.2 + Math.floor(i / 3) * 0.2], 0.12, ['#5d9b42', '#c9473f', '#d9a531'][i % 3], [1, 0.9, 1], 7);
+    } else {
+      s.box([x, y + 0.24, z], [0.78, 0.48, 0.62], '#b98a5a');
+      s.box([x, y + 0.24, z], [0.79, 0.49, 0.08], '#e4d3b0');
+    }
+  }
+  return s.mesh();
 }
 
 const up = new THREE.Vector3(0, 1, 0);

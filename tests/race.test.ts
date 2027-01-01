@@ -35,7 +35,7 @@ for (const course of COURSES) {
     const times = race.racers.slice(1).map((r) => `${r.name} ${r.finished?.toFixed(1) ?? `stuck at gate ${r.gate} (${r.boat.pos.map((n) => n.toFixed(0))})`}`);
     console.log(`${course.name}: ${len.toFixed(0)} m, ${times.join(', ')}`);
     assert.ok(race.racers.slice(1).every((r) => r.finished !== null), times.join(', '));
-    assert.equal(standings(race)[3].name, 'me', 'the one who never left is last');
+    assert.equal(standings(race).at(-1)!.name, 'me', 'the one who never left is last');
   });
 }
 
@@ -44,8 +44,8 @@ test('rivals with the biggest engine still get through the canals', () => {
     const slot = gridSlot(course, 0);
     const race = createRace(course, createBoat([slot.x, 0, slot.z], slot.yaw), 'me', grid, ENGINES.outboard150.power);
     const wake = createWake();
-    for (let t = 0; t < 130 && race.racers.slice(1).some((r) => r.finished === null); t += 1 / 120) stepRace(race, 1 / 120, t, () => (x, z, s) => waterAt(x, z, s, wake, 1), world);
-    const times = race.racers.slice(1).map((r) => r.finished?.toFixed(0) ?? `stuck at gate ${r.gate}`);
+    for (let t = 0; t < 330 && race.racers.slice(1).some((r) => r.finished === null); t += 1 / 120) stepRace(race, 1 / 120, t, () => (x, z, s) => waterAt(x, z, s, wake, 1), world);
+    const times = race.racers.slice(1).map((r) => r.finished?.toFixed(0) ?? `stuck at gate ${r.gate} (${r.boat.pos.map((n) => n.toFixed(0))})`);
     console.log(`${course.name}, 150 hp: ${times.join(', ')}`);
     assert.ok(race.racers.slice(1).every((r) => r.finished !== null), times.join());
   }

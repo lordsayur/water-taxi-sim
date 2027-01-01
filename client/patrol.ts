@@ -20,6 +20,13 @@ export const BOMBA: Omit<Look, 'wear'> = {
   style: { ...newStyle(), name: '', paint: { strake: '#c4161c', stripe: '#ffd21f', band: '#c4161c', inside: '#cfd6da', seat: '#4a5563', wood: '#f4f6f8', cowl: '#c4161c' } },
 };
 
+/** What the river assistance sails.
+ * ponytail: the launch that comes for the player is drawn on this hull but sails as a plank boat, 6 % longer; give Tow.v that shape if it ever shows. */
+export const RESCUE: Omit<Look, 'wear'> = {
+  boat: 'speed', engine: 'outboard150', roof: 'none',
+  style: { ...newStyle(), name: '', paint: { strake: '#f2600c', stripe: '#f4f6f8', band: '#23272c', inside: '#cfd6da', seat: '#4a5563', wood: '#dfe4e8', cowl: '#1b1e23' } },
+};
+
 /** Works her lamps, every frame, faster with the siren going, or puts them out; answers with the colour now on the water. */
 export type Beacon = (siren: boolean, lit?: boolean) => string;
 

@@ -19,6 +19,8 @@ export interface Course {
   craft?: 'jetski' | 'regatta';
   /** Straight down a lane each, over the lines the gates stand on. */
   lanes?: boolean;
+  /** Times the usual prizes: the longer, the more. */
+  purse?: number;
 }
 
 const PI = Math.PI;
@@ -26,22 +28,25 @@ const PI = Math.PI;
 const LAP = [[478, -352, 16], [538, -352, 16], [571, -385, 16], [538, -418, 16], [478, -418, 16], [418, -418, 16], [385, -385, 16], [418, -352, 16]];
 export const COURSES: Course[] = [
   {
-    name: 'Waterfront Sprint',
-    about: 'Past Yayasan and the Waterfront, round the point to the RIPAS bridge',
+    name: 'Waterfront Run',
+    about: 'Along the city front, round the point, and home behind Kg Saba Darat and through Kg Peramu',
+    purse: 1.5,
     start: { x: -268, z: 190, yaw: PI },
-    gates: [[-266, 110, 16], [-266, 10, 16], [-262, -100, 16], [-228, -190, 16], [-130, -290, 16], [20, -325, 16], [140, -285, 18]].map(([x, z, r]) => ({ x, z, r })),
+    gates: [[-266, 110, 16], [-266, 10, 16], [-262, -100, 16], [-228, -190, 16], [-130, -290, 16], [20, -325, 16], [72, -268, 12], [26, -238, 9], [-14, -165, 10], [-14, -75, 10], [-14, 2, 12], [-110, 8, 9], [-215, 30, 16], [-266, 130, 18]].map(([x, z, r]) => ({ x, z, r })),
   },
   {
-    name: 'Long Canal',
-    about: 'Through the canal of Kg Bolkiah, under three flyovers, and back between the rows',
+    name: 'Canal to the Bridge',
+    about: 'Through the canal of Kg Bolkiah and back between the rows, then past Kg Setia to the RIPAS bridge',
+    purse: 1.3,
     start: { x: 690, z: -520, yaw: 1.52 },
-    gates: [[755, -517, 14], [851, -580, 9], [947, -642, 12], [890, -677, 10], [775, -625, 12], [690, -520, 16]].map(([x, z, r]) => ({ x, z, r })),
+    gates: [[755, -517, 14], [851, -580, 9], [947, -642, 12], [890, -677, 10], [775, -625, 12], [690, -520, 16], [590, -425, 16], [500, -325, 16], [425, -312, 16], [215, -262, 18]].map(([x, z, r]) => ({ x, z, r })),
   },
   {
-    name: 'Burong Pingai Round',
-    about: 'Up river, through the canal of Kg Burong Pingai, and home by the main channel',
+    name: 'Round Jong Batu',
+    about: 'Through the canal of Kg Burong Pingai, up river round the rock of the legend, and home',
+    purse: 1.3,
     start: { x: 10, z: 352, yaw: 1.8 },
-    gates: [[115, 330, 14], [180, 399, 9], [240, 465, 12], [205, 510, 16], [110, 455, 16], [10, 352, 14]].map(([x, z, r]) => ({ x, z, r })),
+    gates: [[115, 330, 14], [180, 399, 9], [240, 465, 12], [205, 510, 16], [215, 555, 14], [275, 640, 13], [320, 684, 14], [368, 655, 14], [330, 615, 12], [265, 590, 12], [212, 545, 14], [110, 455, 16], [10, 352, 14]].map(([x, z, r]) => ({ x, z, r })),
   },
   {
     name: 'Jet Ski Jump',
@@ -58,6 +63,20 @@ export const COURSES: Course[] = [
     craft: 'regatta',
     lanes: true,
   },
+  {
+    name: 'Kampong Slalom',
+    about: 'In and out between the houses: Kg Lurong Sikuna, Kg Peramu, Kg Ujong Kelinik and Kg Saba',
+    purse: 1.5,
+    start: { x: -215, z: 25, yaw: PI / 2 },
+    gates: [[-136, 2, 11], [-136, -80, 10], [-136, -155, 10], [-105, -188, 12], [-78, -160, 9], [-78, -80, 8], [-78, -2, 9], [-16, 2, 12], [-14, -80, 10], [-14, -170, 12], [26, -238, 9], [25, -300, 16], [-65, -292, 16], [-97, -226, 9], [-130, -186, 9], [-215, -140, 16], [-225, -20, 18]].map(([x, z, r]) => ({ x, z, r })),
+  },
+  {
+    name: 'Brunei River Marathon',
+    about: 'The whole river, past every village: from Kg Burong Pingai down to Kg Bolkiah',
+    purse: 2.5,
+    start: { x: 205, z: 510, yaw: -2.1 },
+    gates: [[110, 455, 16], [10, 352, 16], [-60, 265, 16], [-50, 140, 16], [-16, 8, 12], [-14, -80, 10], [-10, -180, 14], [26, -238, 9], [60, -290, 16], [215, -262, 18], [425, -312, 16], [560, -380, 16], [690, -520, 16], [775, -625, 12], [890, -677, 12], [960, -690, 16]].map(([x, z, r]) => ({ x, z, r })),
+  },
 ];
 /** Crews go all out in a regatta race: more than on the way to it, as a share of the standard engine. */
 export const RACE_PUSH = 0.95;
@@ -65,12 +84,17 @@ export const RACE_PUSH = 0.95;
 export const racePower = ({ craft }: Course): number | undefined => craft && (craft === 'regatta' ? RACE_PUSH : powerOf({ boat: craft, engine: 'outboard60' }));
 
 export const RIVALS = [
-  { name: 'Awang Mamat', skill: 0.97 },
-  { name: 'Dayang Siti', skill: 0.9 },
-  { name: 'Pg Damit', skill: 0.82 },
+  { name: 'Awang Mamat', skill: 1 },
+  { name: 'Dayang Siti', skill: 0.96 },
+  { name: 'Pg Damit', skill: 0.91 },
+  { name: 'Kapten Zul', skill: 0.98 },
+  { name: 'Mak Cik Ros', skill: 0.93 },
 ];
+/** Who turns up: fewer where the boats are lent. */
+export const rivalsOf = (c: Course) => (c.craft ? RIVALS.slice(0, 3) : RIVALS);
 /** Prize money in sen, by finishing place. */
-export const PRIZES = [2000, 1000, 500];
+const PRIZES = [5000, 2500, 1000];
+export const prizesOf = ({ purse = 1 }: Course): number[] => PRIZES.map((p) => p * purse);
 export const COUNTDOWN = 4;
 
 export interface Racer {
@@ -83,7 +107,7 @@ export interface Racer {
   /** Race time at the finish, or null. */
   finished: number | null;
   /** AI only. */
-  ai: { skill: number; power: number; path: [number, number][]; at: number; slow: number; back: number; crew?: Crew } | null;
+  ai: { skill: number; power: number; path: [number, number][]; at: number; slow: number; back: number; tries?: number; crew?: Crew } | null;
 }
 
 export interface Race {
@@ -242,7 +266,7 @@ export function createRace(course: Course, player: Body, name: string, grid: Flo
     t: -COUNTDOWN,
     racers: [
       racer(name, player, null),
-      ...RIVALS.map((r, i) => {
+      ...rivalsOf(course).map((r, i) => {
         const s = gridSlot(course, i + 1);
         // Each keeps to a line of their own where there is one: their lane, or their part of the ramp.
         const [ox, oz] = course.lanes ? [s.x - course.start.x, s.z - course.start.z] : [0, course.craft ? (i - 1) * 2.4 : 0];
@@ -260,19 +284,31 @@ const headingOf = (b: Body) => {
 };
 
 /** An AI boatman's hands: look ahead along the route, turn to it, ease off for the bends. */
-export function drive(r: Racer, dt: number): BoatInput {
+export function drive(r: Racer, dt: number, gate?: Course['gates'][number]): BoatInput {
   const { ai, boat } = r;
   if (!ai) return { throttle: 0, steer: 0 };
   const [x, z] = [boat.pos[0], boat.pos[2]];
   const speed = horizontalSpeed(boat);
   const off = (i: number) => Math.hypot(ai.path[i][0] - x, ai.path[i][1] - z);
-  for (let i = ai.at; i < Math.min(ai.path.length, ai.at + 12); i++) if (off(i) < off(ai.at)) ai.at = i;
+  // Never past the next gate before it is passed: whoever misses it turns back for it.
+  const held = (i: number) => !!gate && Math.hypot(ai.path[i][0] - gate.x, ai.path[i][1] - gate.z) < gate.r * 0.5;
+  for (let i = ai.at; i < Math.min(ai.path.length, ai.at + 12) && !held(Math.max(0, i - 1)); i++) if (off(i) < off(ai.at)) ai.at = i;
   let look = ai.at;
-  while (look < ai.path.length - 1 && off(look) < 5 + speed * 1.1) look++;
+  while (look < ai.path.length - 1 && off(look) < 5 + speed * 1.1 && !held(Math.max(ai.at, look - 2))) look++;
   const err = wrap(Math.atan2(ai.path[look][0] - x, ai.path[look][1] - z) - headingOf(boat));
   // Wedged against something: back off, then try again.
-  ai.slow = speed < 0.7 ? ai.slow + dt : 0;
-  if (ai.slow > 2.5) [ai.slow, ai.back] = [0, 2];
+  const over = rotate(boat.q, [0, 1, 0])[1] < 0.3;
+  ai.slow = speed < 0.7 || over ? ai.slow + dt : 0;
+  if (speed > 3) ai.tries = 0;
+  if (ai.slow > 2.5) {
+    [ai.slow, ai.back, ai.tries] = [0, 2, (ai.tries ?? 0) + 1];
+    // Three times is enough, and once if she has turned over: the marshals set them back on the course.
+    if (over || ai.tries > 3) {
+      const [[px, pz], [nx, nz]] = [ai.path[ai.at], ai.path[Math.min(ai.at + 3, ai.path.length - 1)]];
+      Object.assign(boat, createBoat([px, 0, pz], Math.atan2(nx - px, nz - pz), boat.hull));
+      [ai.back, ai.tries] = [0, 0];
+    }
+  }
   if (ai.back > 0) {
     ai.back -= dt;
     return { throttle: BOAT.reverse, steer: Math.max(-1, Math.min(1, err * 2)) };
@@ -280,7 +316,7 @@ export function drive(r: Racer, dt: number): BoatInput {
   const steer = Math.max(-1, Math.min(1, -err * 2.2));
   if (ai.crew) return { throttle: drum(ai.crew, ai.skill, off(ai.path.length - 1), dt), power: ai.power, steer };
   const bend = Math.min(1, Math.abs(err) / 0.9);
-  return { throttle: ai.skill * (1 - 0.55 * bend), power: ai.power, steer };
+  return { throttle: ai.skill * (1 - 0.45 * bend), power: ai.power, steer };
 }
 
 /** Whether racer `r` should ease off: touching or about to touch a boat whose middle is ahead of
@@ -293,6 +329,32 @@ const givesWay = (r: Racer, all: Racer[]): boolean => {
     const [ahead, beside] = [dx * Math.sin(h) + dz * Math.cos(h), Math.abs(dx * Math.cos(h) - dz * Math.sin(h))];
     return o !== r.boat && ahead > 0 && ahead < 9.5 && beside < 2.2;
   });
+};
+
+/** What sailing in the smooth water close behind another gives. */
+export const TOW = 1.1;
+/** Whether `r` is in somebody's slipstream: astern of them, and going the same way. */
+export function inTow(r: Racer, all: Racer[]): boolean {
+  const h = headingOf(r.boat);
+  if (horizontalSpeed(r.boat) < 5) return false;
+  return all.some(({ boat: o }) => {
+    const [dx, dz] = [o.pos[0] - r.boat.pos[0], o.pos[2] - r.boat.pos[2]];
+    const [ahead, beside] = [dx * Math.sin(h) + dz * Math.cos(h), Math.abs(dx * Math.cos(h) - dz * Math.sin(h))];
+    return o !== r.boat && ahead > 7 && ahead < 24 && beside < 2.8 && horizontalSpeed(o) > 4 && Math.cos(headingOf(o) - h) > 0.8;
+  });
+}
+/** Metres still to go, gate to gate. */
+function toGo({ course }: Race, r: Racer): number {
+  if (r.finished !== null) return 0;
+  let [x, z, sum] = [r.boat.pos[0], r.boat.pos[2], 0];
+  for (const g of course.gates.slice(r.gate)) [sum, x, z] = [sum + Math.hypot(g.x - x, g.z - z), g.x, g.z];
+  return sum;
+}
+/** They race the player, not the clock: a little more from whoever is behind, a little less from whoever is well clear. */
+const KEEN = { more: 0.1, less: 0.07, over: 70 };
+const keenness = (race: Race, r: Racer): number => {
+  const gap = Math.max(-1, Math.min(1, (toGo(race, r) - toGo(race, race.racers[0])) / KEEN.over));
+  return 1 + gap * (gap > 0 ? KEEN.more : KEEN.less);
 };
 
 /** Whether a boat at (x, z) is through the course's gate `i`: near enough, or over its line in a lane. */
@@ -309,7 +371,8 @@ export function stepRace(race: Race, dt: number, sea: number, water: (i: number)
   const go = race.t >= 0;
   race.racers.forEach((r, i) => {
     if (!r.ai) return;
-    const input = go && r.finished === null ? drive(r, dt) : { throttle: 0, steer: 0 };
+    const input = go && r.finished === null ? drive(r, dt, race.course.gates[r.gate]) : { throttle: 0, steer: 0 };
+    if (input.power && !race.course.craft) input.power *= keenness(race, r) * (inTow(r, race.racers) ? TOW : 1);
     if (input.throttle > 0 && givesWay(r, race.racers)) input.throttle *= 0.45;
     stepBoat(r.boat, dt, sea, input, overRamps(water(i)));
     collidePillars(r.boat, world.pillars);

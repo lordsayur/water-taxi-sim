@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { PONTOON, SERVICES, type Service } from '../shared/harbour';
 import { QUAY } from '../shared/islands';
 import { bengkel } from './bengkel';
+import { addPlaces } from './places';
+import { station } from './stations';
 import { DECK_Y } from '../shared/prefabs';
 import { LIVERIES, boatGeometry, buildBoat } from './boatModel';
 import { TRIM, casement, cooler, hang, hip, newKit, raise, sign, type Kit, type Wall } from './city';
@@ -120,7 +122,8 @@ function pontoon(k: Kit, v: Service): void {
     for (const y of [0.4, 0.95]) s.bar(at(-3.35, D + y, -3.93), at(-1.15, D + y, -3.93), 0.05, 0.05, TRIM);
     lifebuoy(3.14, D + 1.9, 4.6);
     s.lathe(at(2.9, D + 0.5, -4.3), [[0.11, 0], [0.12, 0.05], [0.12, 0.45], [0.04, 0.55], [0.01, 0.6]], '#b8322a', 12);
-  } else if (!v.showroom) {
+  } else if (v.kind !== 'workshop') station(k, v, v.kind, D);
+  else if (!v.showroom) {
     shelter(BLUE, -6, 3, 4.3);
     name('BENGKEL PERAHU', '#21405c', 5.3, -1.5, 7, 3.6);
     // The back in boards, one end in old sheets of tin.
@@ -204,5 +207,6 @@ function pontoon(k: Kit, v: Service): void {
 export function addServices(scene: THREE.Scene): void {
   const k = newKit();
   SERVICES.forEach((v, i) => (v.house ? bengkel(k, v, v.house, i % 2) : pontoon(k, v)));
+  addPlaces(k);
   raise(k, scene, DECK_Y - D);
 }

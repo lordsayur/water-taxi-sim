@@ -270,8 +270,9 @@ function route(open: Set<number>, parent: Map<number, number>, from: number): [n
 }
 
 /** The customer-walk layout for each dock: its wait spot, and every building in
- * its village that the walkways reach, each with its walk to the wait spot. */
-export function villageLayouts(m: VillageManifest = VILLAGE_MANIFEST): DockLayout[] {
+ * its village that the walkways reach, each with its walk to the wait spot. `more` are places built on to the end of a
+ * walkway (shared/places.ts), with the way from inside each to that end; they come last. */
+export function villageLayouts(m: VillageManifest = VILLAGE_MANIFEST, more: { stairs: string; place: number; way: [number, number][] }[] = []): DockLayout[] {
   const open = walkCells(m);
   return m.docks.map((d) => {
     const stair = stairFor('tambing', d.x, d.z, d.yaw, DECK_Y);
@@ -287,7 +288,11 @@ export function villageLayouts(m: VillageManifest = VILLAGE_MANIFEST): DockLayou
       const legs = route(open, parent, from).slice(0, -1);
       buildings.push({ centre: [b.x, b.z], path: [[b.x, b.z], door, ...legs] });
     }
-    return { wait, buildings };
+    const guests = more.find((q) => q.stairs === d.name);
+    const from = guests && nearestReached(parent, guests.way.at(-1)!);
+    if (!guests || from === undefined) return { wait, buildings };
+    buildings.push({ centre: guests.way[0], path: [...guests.way, ...route(open, parent, from).slice(0, -1)] });
+    return { wait, buildings, place: { i: guests.place, first: buildings.length - 1 } };
   });
 }
 

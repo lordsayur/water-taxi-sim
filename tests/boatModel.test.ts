@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { BASE_BOAT, HELM, LIVERIES, PARTS, SEATS, STICKER_ART, aboard, buildBoat, facing, lines, seatsOf, type Slot } from '../client/boatModel';
+import { BASE_BOAT, HELM, LIVERIES, PARTS, SEATS, STICKER_ART, aboard, buildBoat, facing, lines, seatsOf, holdOf, type Slot } from '../client/boatModel';
 import { HULL_RADIUS } from '../shared/boat';
-import { HULLS, PROPS, STICKERS, lookOf, newRig, newStyle, readRig, type HullKey, type PropKey } from '../shared/rig';
+import { HULLS, INSIDES, PROPS, STICKERS, fixed, holdIn, seatsIn, type InsideKey, lookOf, newRig, newStyle, readRig, type HullKey, type PropKey } from '../shared/rig';
 
 const slots = Object.keys(PARTS) as Slot[];
 const meshes = (o: THREE.Object3D) => {
@@ -22,8 +22,8 @@ test('the drawn hull matches the physics hull: 8 m long, no wider than the colli
 test('every part of every slot builds, and swapping one leaves the others alone', () => {
   const boat = buildBoat();
   for (const slot of slots) {
-    // A longer hull comes with a longer tiller, so the engine is made again with it.
-    const rest = slots.filter((s) => s !== slot && !(slot === 'hull' && s === 'engine'));
+    // A longer hull comes with a longer tiller and room for other seats, so those are made again with it.
+    const rest = slots.filter((s) => s !== slot && !(slot === 'hull' && (s === 'engine' || s === 'seats')));
     const others = rest.map((s) => meshes(boat.root.getObjectByName(s)!)[0]?.uuid);
     for (const part of Object.keys(PARTS[slot])) {
       boat.fit(slot, part as never);
@@ -101,18 +101,39 @@ test('a style read back from storage keeps what is sound and paid for, and drops
 
 test('each hull is as big as its physics says, seats everyone, and comes with its engine on the transom', () => {
   assert.deepEqual(Object.keys(STICKER_ART).sort(), Object.keys(STICKERS).sort());
-  for (const [key, { shape, seats }] of Object.entries(HULLS) as [HullKey, (typeof HULLS)[HullKey]][]) {
+  for (const [key, { shape }] of Object.entries(HULLS) as [HullKey, (typeof HULLS)[HullKey]][]) {
     const boat = buildBoat();
     boat.wear({ ...lookOf(newRig()), boat: key, wear: 3 });
     boat.root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(boat.root.getObjectByName('BoatHull')!.children[0]);
     assert.ok(Math.abs(box.max.z - box.min.z - 8 * shape.length) < 0.35, `${key} is ${box.max.z - box.min.z} m`);
     assert.ok(Math.abs(boat.engine.position.z + 4 * shape.length) < 0.1, key);
-    assert.equal(seatsOf(key).length, seats);
     assert.equal(boat.crew.children.length > 0, !!HULLS[key].paddled, `${key}: a crew only where there are paddles`);
     boat.stroke(0.3, 1);
     for (const [x, , z] of [...seatsOf(key), aboard(HELM, key)]) {
       assert.ok(Math.abs(x) + 0.12 < lines((z / shape.length + 4) / 8).b * shape.beam, `${key}: seat at ${x}, ${z}`);
+    }
+  }
+});
+
+test('however she is fitted out, people sit inside her and clear of each other, and goods stand in the hold behind them', () => {
+  for (const [key, { shape: { beam, length } }] of Object.entries(HULLS) as [HullKey, (typeof HULLS)[HullKey]][]) {
+    if (fixed(key)) continue;
+    for (const inside of Object.keys(INSIDES) as InsideKey[]) {
+      const [seats, hold, name] = [seatsOf(key, inside), holdOf(key, inside), `${key}, ${inside}`];
+      assert.equal(seats.length, seatsIn({ boat: key, inside }), name);
+      assert.equal(hold.length, holdIn({ boat: key, inside }), name);
+      const half = (z: number) => lines((z / length + 4) / 8).b * beam;
+      for (const [i, [x, , z]] of seats.entries()) {
+        assert.ok(Math.abs(x) + 0.12 < half(z), `${name}: seat at ${x}, ${z}`);
+        for (const [a, , c] of seats.slice(i + 1)) assert.ok(Math.abs(z - c) > 0.5 || Math.abs(x - a) > 1.2 || inside === 'benches', `${name}: ${x}, ${z} and ${a}, ${c}`);
+      }
+      const last = Math.min(...seats.map(([, , z]) => z));
+      for (const [i, [x, y, z]] of hold.entries()) {
+        assert.ok(Math.abs(x) + 0.4 < half(z) + 0.06 && z < last - 0.3 && z > -1.75 * length && y < 1.4, `${name}: load at ${x}, ${y}, ${z}`);
+        for (const [a, b, c] of hold.slice(i + 1)) assert.ok(Math.abs(x - a) > 0.78 || Math.abs(y - b) > 0.45 || Math.abs(z - c) > 0.65, `${name}: loads in each other`);
+      }
+      buildBoat().wear({ ...lookOf(newRig()), boat: key, inside });
     }
   }
 });

@@ -1,5 +1,62 @@
 [
   {
+    "version": "1.21.0",
+    "date": "2027-01-01",
+    "title": "Races through the villages, and a better map",
+    "notes": [
+      "Races are longer and harder: five rivals who stay close to you, bigger prizes, and two new ones, Kampong Slalom between the houses and the Brunei River Marathon past every village. Close behind another boat you go faster, and so do they.",
+      "The regatta drum shows its keys: Space on every beat (J, K and Enter work too), Q and E for the pace.",
+      "The map is sharp now. Drag to move, pinch or scroll to zoom, or let it fill the screen.",
+      "Visitors send you a message when they want a tour. Tap a reply: yes, later, what do you pay, or no.",
+      "Out of fuel? You can still paddle, very slowly. Fuel stations sell spare bottles for an emergency, and you can carry three.",
+      "A calmer view: only your passengers and the nearest stairs talk, and names show only when you are near. Fuel stations, workshops, restaurants and homestays have names over them now.",
+      "Listen to the gossip: people now tell you what there is to do on the river.",
+      "Goods wait on the landing, and people carry them down to your boat and up again at the other end, one by one. Hold the boat at the stairs until they are done. Food is handed over the same way."
+    ]
+  },
+  {
+    "version": "1.20.0",
+    "date": "2027-01-01",
+    "title": "Your own village and company",
+    "notes": [
+      "Build a village beside your house: houses, a kedai, restaurants, homestays and a mosque. They earn money for you, also while you are away, until the till is full after 8 hours. It is under My village on your phone.",
+      "Hire boatmen. Each needs a house in your village, and 30% of every fare they take is yours.",
+      "Put your own design on the village: flags, signboards, walls and the gate, and on the boats of those who work for you. Pick the colours of the walls and roofs too.",
+      "New places on the river: three restaurants, three homestays and two mangrove resorts with their own landing. Tourists ask to go there, pay more, and need a boat back to the city.",
+      "Boats, engines and accessories cost more now, so the big ones are something to work for. What you own stays yours."
+    ]
+  },
+  {
+    "version": "1.19.0",
+    "date": "2026-12-31",
+    "title": "Bigger boats, hot food and your own design",
+    "notes": [
+      "Two new boats at the workshops: the grand tour boat with 24 seats (B$4500), and the cargo boat with room for 23 loads (B$2200).",
+      "Tourists now also come in parties of up to 21 with one guide, and shops send bulk goods that fill a whole hold. Your visitors who ring may bring a party too.",
+      "Seats & hold, a new tab at the workshop: padded seats or lounge chairs for better fares from tourists, or fewer benches and more room for goods. Also a guide's loudspeaker, a cargo crane and a hot food box.",
+      "laparku, a new app on your phone: fetch hot meals in the city and bring them to the villages in your own boat. Be quick and do not bump, the tip is for hot food in one piece.",
+      "The drawing pad has lines, shapes, a paint bucket and pictures from your device.",
+      "Put your design on more than the flag: along the sides, the bow, the roof, the engine and the stern. It is under My design at the workshop.",
+      "Tap a billboard, then swipe to see the other adverts.",
+      "Less on the screen: one button at the stairs for all there is to do there, and food orders and calls from visitors wait on your phone, which shakes and shows how many."
+    ]
+  },
+  {
+    "version": "1.18.0",
+    "date": "2026-12-31",
+    "title": "Three careers on the river",
+    "notes": [
+      "River police, fire brigade and river assistance are real jobs now, each with its own station on the map. Go there, pay for the training and get certified. After that, change career any time under Work on your phone.",
+      "Police: look boats over with binoculars for missing life vests, check licences and insurance, and catch people fishing in closed water, inside the red and white buoys.",
+      "Fire brigade: boats and houses catch fire, and you aim the hoses yourself. You also fetch kittens off roofs and catch snakes in houses.",
+      "River assistance: turn capsized boats upright, and tow in the damaged and those out of fuel.",
+      "Tourists now need a licence and passenger insurance, and trade goods a cargo licence. Buy them under Work. The police check now and then.",
+      "With both tourist permits, visitors ring you to book a tour for a set time. Accept or decline.",
+      "Carry goods between the houses and the city: look for 📦 at the stairs.",
+      "New after dark: a tour to the fireflies, and to the crocodile's eyes shining in the water."
+    ]
+  },
+  {
     "version": "1.17.0",
     "date": "2026-12-31",
     "title": "New on the billboards",

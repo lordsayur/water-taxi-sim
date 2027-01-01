@@ -2,7 +2,11 @@
 // goes wherever its hearers are carried, by the player's boat or a rival's; pure, spoken in client/main.ts.
 
 export type Topic = 'fire' | 'bump' | 'snatch' | 'top' | 'slow' | 'wild' | 'capsized' | 'fell' | 'crashed' | 'won' | 'saved'
+  | Tip
   | 'dronesSoon' | 'dronesTonight' | 'dronesPast' | 'fireworksSoon' | 'fireworksTonight' | 'fireworksPast';
+/** Things one can do here that the player may not know of: told as hearsay until they have tried them. */
+export const TIPS = ['food', 'village', 'hire', 'careers', 'permits', 'goods', 'fishing', 'races', 'drum', 'seaplane', 'resorts', 'design', 'hens', 'coconuts', 'walk', 'bottles', 'berangan', 'friends'] as const;
+export type Tip = (typeof TIPS)[number];
 export interface Item { topic: Topic; who?: string }
 export interface News extends Item { at: number; heard: Set<number> }
 /** Seconds after which nobody talks of it any more, and how many things are talked of at once. */
@@ -47,6 +51,24 @@ const LINES: Record<Topic, [string[], string[]]> = {
   crashed: [['Ia ani yang malanggar tadi 🤕', 'Tiang pun dilanggarnya 🤦'], ['That one hits things 🤕']],
   won: [['Abarnya ia ani manang lumba! 🏆', 'Juara lumba bah ni! 😍'], ['That one won the race! 🏆']],
   saved: [['Abarnya ia ani manyalamatkan urang 🦸', 'Baik ati penambang ani 🥹'], ['That boatman saved someone 🦸']],
+  food: [['Abarnya bulih delivery makanan! 🍱', 'Lapar ku… ordar di laparku tah 🛵', 'Abarnya menghantar makanan banyak tip 🤑'], ['You can deliver food by boat here! 🍱']],
+  village: [['Abarnya bulih bina kampung sendiri! 🏘️', 'Sebalah rumah atu bulih bina masjid 🕌', 'Siapa bina kedai, usin masuk sendiri 💰'], ['They say you can build your own village! 🏘️']],
+  hire: [['Abarnya bulih ambil pemandu, dapat cut! 💼', 'Jadi towkay perahu, senang hidup 😎'], ['Some boatmen run a whole company 💼']],
+  careers: [['Abarnya bomba cari urang! 🚒', 'Kan jadi pulis? Balajar di balai 🚓', 'Bantuan sungai pun cari urang 🛟'], ['The fire brigade is hiring! 🚒']],
+  permits: [['Abarnya ada lesen, palancung tempah terus 📱', 'Tiada insurans? Kana denda tu 🧾'], ['With a licence, tourists message you 📱']],
+  goods: [['Kotak 📦 di tangga atu, bawa dapat upah 💵', 'Abarnya kedai cari perahu bawa barang 📦'], ['Those boxes pay well 📦']],
+  fishing: [['Abarnya bulih mamancing dari perahu! 🎣', 'Ikan jual di Tamu Kianggeh, mahal 🐟'], ['You can fish from the boat! 🎣']],
+  races: [['Abarnya lumba ani lalu dalam kampung! 🏁', 'Lumba dari hulu ke hilir, hadiah basar 🏆'], ['There are boat races through the villages! 🏁']],
+  drum: [['Abarnya regata cari tukang gandang 🥁', 'Dum, dum, dum! Ikut gandang 🥁'], ['They race to a drum here! 🥁']],
+  seaplane: [['Abarnya ada perahu bulih tarabang! 🛩️', 'Palancung bayar tiga kali kalau tarabang 🤑'], ['A boat that flies? I want that! 🛩️']],
+  resorts: [['Abarnya ada resort di Paya Bakau 🌴', 'Palancung cari homestay, bang 🏡'], ['Is there a resort in the mangroves? 🌴']],
+  design: [['Abarnya bulih lukis bendera sendiri! 🎨', 'Perahu siapa bisai banar tu? 🎨'], ['Draw your own flag at the workshop! 🎨']],
+  hens: [['Ayam di rumahnya lapas lagi! 🐔', 'Abarnya kana lompat baru dapat ayam 🐔'], ['Someone has chickens running loose 🐔']],
+  coconuts: [['Abarnya bulih panjat pokok kelapa 🥥', 'Dari atas pokok, nampak satu sungai 👀'], ['You can climb the palms here! 🥥']],
+  walk: [['Bulih turun bajalan di kampung, bang 🚶', 'Abarnya Yayasan bisai, singgah tah 🛍️'], ['You can step ashore and walk 🚶']],
+  bottles: [['Abarnya ada minyak dalam botol di stesen ⛽', 'Simpan botol minyak, jangan lagi bakayuh 🛶'], ['Keep a spare fuel bottle! ⛽']],
+  berangan: [['Abarnya bulih bayar pakai berangan 🍌', 'Nada tunai? Berangan saja 🍌'], ['Does he take berangan? 🍌']],
+  friends: [['Abarnya bulih main sama kawan! 👥', 'Ajak kawan, lumba basama 👥'], ['You can play with friends here! 👥']],
   dronesSoon: [['Abarnya malam Tahun Baru ada dron! 🛸', 'Dron pukul 9, 31 haribulan 🛸'], ['Drones on New Year\'s Eve, 9 pm! 🛸']],
   dronesTonight: [['Abarnya malam ani ada dron, pukul 9! 🛸', 'Jangan lupa liat langit, pukul 9 👀'], ['Drones tonight at 9! 🛸']],
   dronesPast: [['Bisai dron atu hari! 🛸😍', 'Nampak kau pisang tidur di langit? 🍌'], ['Those drones were amazing! 🛸']],

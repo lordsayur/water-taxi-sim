@@ -11,7 +11,7 @@ const ORIGINS = (process.env.ALLOWED_ORIGINS ?? 'https://lordsayur.github.io').s
 
 export function attachMultiplayer(http: HttpServer): Server {
   const room = new Room(MAX_PLAYERS);
-  const io = new Server(http, { serveClient: false, cors: { origin: ORIGINS }, maxHttpBufferSize: 10_000 });
+  const io = new Server(http, { serveClient: false, cors: { origin: ORIGINS }, maxHttpBufferSize: 16_000 });
 
   io.on('connection', (socket: Socket) => {
     // Volatile: a client that cannot keep up skips snapshots instead of queueing stale ones.

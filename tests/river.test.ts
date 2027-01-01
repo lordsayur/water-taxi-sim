@@ -134,7 +134,7 @@ test('nothing moored is in the way of anything', () => {
   const t = createTraffic(docks, grid, world);
   for (const f of t.fishers) assert.ok(clear(...f.at) > 6, `fisher at ${f.at}: ${clear(...f.at).toFixed(1)}`);
   for (const c of COURSES) assert.ok(clear(c.start.x, c.start.z) > 14, c.name);
-  assert.equal(smallBoats(t).length, 16);
+  assert.equal(smallBoats(t).length, 18);
   assert.ok(clear(...t.brigade.v.at) > 12, 'nor the fire boat');
 });
 

@@ -4,10 +4,11 @@ import { askMama } from '../client/mama';
 import { SKY, stepBird, takeOff } from '../shared/bird';
 import { WORLD_CENTER } from '../shared/islands';
 
-test('mama makes one police, a boatman again, or a bird', () => {
+test('mama makes one a bird or a boatman again, and sends whoever wants to be police to train', () => {
   const become = (text: string) => askMama(text).become;
-  assert.deepEqual(['ma mau jadi pulis', 'MAU PULIS', 'mau menambang', 'mau jadi burung ma'].map(become), ['police', 'police', 'taxi', 'bird']);
+  assert.deepEqual(['ma mau jadi pulis', 'MAU BOMBA', 'mau menambang', 'mau jadi burung ma'].map(become), [undefined, undefined, 'taxi', 'bird']);
   assert.deepEqual(['pulis', 'burung', 'mau makan', 'menambang', 'mau minta 5'].map(become), Array(5).fill(undefined));
+  assert.match(askMama('mau jadi pulis').reply, /headquarters/);
   assert.equal(askMama('mau minta 5').sen, 500);
 });
 
